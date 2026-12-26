@@ -102,6 +102,10 @@ def main(
         raise typer.Exit()
     if ctx.invoked_subcommand is None:
         typer.echo(ctx.get_help())
+        return
+    from chamber.cli.update_check import maybe_notify_update
+
+    ctx.call_on_close(maybe_notify_update)
 
 
 @app.command("version")

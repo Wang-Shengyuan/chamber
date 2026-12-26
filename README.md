@@ -1,5 +1,9 @@
 # Chamber
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
+[![Release](https://img.shields.io/github/v/tag/tsinghua-fib-lab/chamber?label=release)](https://github.com/tsinghua-fib-lab/chamber/tags)
+
 **Harbor for digital agents, Chamber for physical agents.** Chamber evaluates
 embodied agents in live simulators, runs high-throughput RL rollouts, and grades
 3D build tasks. Built on [Harbor](https://github.com/laude-institute/harbor)
@@ -72,8 +76,26 @@ On first use, `show`, `pull` and `run` use Git sparse checkout to cache the
 requested benchmark and shared files under `~/.cache/chamber/` (override with
 `CHAMBER_CACHE_DIR`). The catalog falls back to its cached copy during outages.
 A dataset version selects a manifest. New downloads follow the Hub's default
-branch unless the registry pins `git_commit_id`. Use
-`chamber datasets pull libero-spatial@1.0 --force` to refresh a cached checkout.
+branch unless the registry pins `git_commit_id`.
+
+### Upgrading Chamber & cached benchmarks
+
+Upgrading only pulls the new Python package or updated benchmark adapter—your
+cached dependencies and large simulator assets are **never re-downloaded**:
+
+```bash
+# Upgrade the Chamber CLI (reuses local wheel cache)
+uv tool upgrade chamber-framework
+# Or in a pip environment:
+# pip install -U git+https://github.com/tsinghua-fib-lab/chamber.git
+
+# Refresh a single cached benchmark from Chamber Hub (seconds, keeps simulator assets intact)
+chamber datasets pull libero-spatial@1.0 --force
+```
+
+*(Chamber checks GitHub Releases at most once per 24 hours on interactive
+terminals and prints a 1-line notice when a newer version is available. Set
+`CHAMBER_NO_UPDATE_CHECK=1` to disable.)*
 
 ### Option B — Offline use and contributions
 
