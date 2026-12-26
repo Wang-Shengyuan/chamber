@@ -423,7 +423,9 @@ async def _run_episode(worker, request, episode, cfg, adapter, model, cache_salt
 
     t = time.monotonic()
     try:
-        obs = await worker.reset(request.seed, {**request.metadata, **controller_options(cfg)})
+        obs = await worker.reset(
+            request.seed, {**request.physical_options, **controller_options(cfg)}
+        )
     except WorkerCallError as exc:
         raise WorkerCrashedError(f"reset failed: {exc}") from exc
     episode.reset_sec = time.monotonic() - t
@@ -582,12 +584,11 @@ def _reply(body: Any) -> tuple[str, str]:
 def world_broken(exc: BaseException) -> bool:
     """Whether a failed episode's warm world must be torn down and replaced.
 
-    The world's own failures (crash, failed reset, timeout, OS error) and interruptions
-    (cancellation) do; the model server's (`PolicyError`) and a rejected op
-    (`WorkerCallError`) do not. Anything else does, to be safe."""
+    Retire interrupted calls and infrastructure failures. Caller and policy errors
+    leave the worker available for a fresh reset."""
     if isinstance(exc, WorkerCallError):
         return not exc.retryable
-    return not isinstance(exc, PolicyError)
+    return isinstance(exc, (WorkerCrashedError, asyncio.CancelledError, OSError))
 
 
 RemoteRolloutConfig = EpisodeConfig

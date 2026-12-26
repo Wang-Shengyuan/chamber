@@ -887,7 +887,7 @@ async def run_mini_swe_agent_episode(
 
     t = time.monotonic()
     try:
-        obs = await worker.reset(request.seed, agent_options(request.metadata))
+        obs = await worker.reset(request.seed, agent_options(request.physical_options))
     except WorkerCallError as exc:
         raise WorkerCrashedError(f"reset failed: {exc}") from exc
     episode.reset_sec = time.monotonic() - t
@@ -903,7 +903,7 @@ async def run_mini_swe_agent_episode(
         seed=request.seed,
         observation=obs,
         workspace=workspace,
-        options=dict(request.metadata),
+        options=agent_options(request.physical_options),
         call_timeout_s=max(cfg.request_timeout_s, 600.0),
     )
     harness_sec = 0.0

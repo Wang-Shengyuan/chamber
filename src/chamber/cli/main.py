@@ -2138,6 +2138,59 @@ from chamber.cli.rollout import rollout_cmd  # noqa: E402 - deprecated `chamber 
 app.command("rollout", hidden=True)(rollout_cmd)
 
 
+@app.command("verify-warm-reset")
+def verify_warm_reset(
+    task: Annotated[Path, typer.Argument(exists=True, file_okay=False)],
+    actions: Annotated[
+        Path, typer.Option(exists=True, dir_okay=False, help="JSON array of actions.")
+    ],
+    seed: int = 0,
+    other_seed: int = 1,
+    reset_options: Annotated[
+        str, typer.Option(help="Physical reset options as a JSON object.")
+    ] = "{}",
+    other_init_state_idx: int | None = None,
+    world_python: Path | None = None,
+    sandbox: str = "auto",
+) -> None:
+    """Run a simulator and compare warm replays to an independent cold episode."""
+    from chamber.cli.rollout import _gpu_pool
+    from chamber.rollout.equivalence import probe_reset_equivalence
+    from chamber.rollout.warm_pool import WarmWorldPool, WorkerSpec, subprocess_worker_factory
+
+    async def probe():
+        sequence = json.loads(actions.read_text())
+        options = json.loads(reset_options)
+        if not isinstance(sequence, list) or not isinstance(options, dict):
+            raise ValueError("expected an action array and a reset options object")
+        spec = WorkerSpec.from_task(task, world_python=world_python, sandbox=sandbox)
+        factory = subprocess_worker_factory()
+        devices = _gpu_pool(None, 1, None)
+        cold = WarmWorldPool(spec, factory, devices, mode="eval")
+        warm = WarmWorldPool(spec, factory, devices)
+        # Boot warm only after the cold process has released its GPU lease.
+        async with cold:
+            try:
+                return await probe_reset_equivalence(
+                    cold,
+                    warm,
+                    seed,
+                    other_seed,
+                    sequence,
+                    reset_options=options,
+                    other_init_state_idx=other_init_state_idx,
+                )
+            finally:
+                await warm.close()
+
+    try:
+        result = asyncio.run(probe())
+    except (OSError, ValueError, RuntimeError) as exc:
+        _fail(str(exc))
+    typer.echo(json.dumps(result))
+    raise typer.Exit(int(not result["passed"]))
+
+
 @app.command("serve-rollout")
 def serve_rollout_command(
     registry: Annotated[Path, typer.Option(exists=True)],

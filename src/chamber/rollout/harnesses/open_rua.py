@@ -915,7 +915,7 @@ async def run_open_rua_episode(
     episode = EpisodeResult(started_at=_now())
     start = time.monotonic()
     try:
-        obs = await worker.reset(request.seed, agent_options(request.metadata))
+        obs = await worker.reset(request.seed, agent_options(request.physical_options))
     except WorkerCallError as exc:
         raise WorkerCrashedError(f"reset failed: {exc}") from exc
     episode.reset_sec = time.monotonic() - start
@@ -929,7 +929,7 @@ async def run_open_rua_episode(
             seed=request.seed,
             observation=obs,
             workspace=workspace,
-            options=request.metadata,
+            options=agent_options(request.physical_options),
         ) as bridge:
             startup = HarnessStart(start_limiter)
             async with _gateway(

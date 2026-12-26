@@ -22,7 +22,7 @@ same pool; the scheduler drives them in lockstep.
 * `WarmWorldPool.auto_size(...)` sizes a pool with `chamber.rollout.packing.auto_pack_plan`
   (fill GPUs to `target_vram_utilization`, leaving the collocated policy its share).
   With `calibrate_vram=True` the declared `vram_gb` is only the opening guess: `start()`
-  boots one probe worker, `reset(0)`s it, measures what it really allocated on its GPU
+  boots one probe worker, resets it, measures what it really allocated on its GPU
   (`vram_reader`, default `nvidia-smi`), re-plans the pool with that figure and keeps the
   probe as worker #1 (`boots == size`); `summary()["vram_calibration"]` records it.
 """
@@ -37,6 +37,7 @@ from typing import Any, Literal
 
 from chamber.gpu.pool import GpuDevice, GpuLease, GpuPool
 from chamber.rollout.admission import LiveAdmission
+from chamber.rollout.lease import WorldSession, lease_session
 from chamber.rollout.packing import (
     PackingDecision,
     auto_pack_plan,
@@ -48,6 +49,7 @@ from chamber.rollout.protocol import (
     ROLLOUT_MODES,
     RolloutError,
     RolloutMode,
+    RolloutRequest,
     TopologyMode,
 )
 from chamber.rollout.worker_group import (
@@ -387,13 +389,17 @@ class WarmWorldPool:
         if before is None:
             cal.fall_back(f"vram_reader gave no reading of GPU {gpu}: static plan")
             return slot
+        bounds = self.spec.options.get("allowed_init_range")
+        seed = self.spec.options.get("init_state_idx", bounds[0] if bounds else 0)
         try:
             if getattr(slot.worker.capabilities, "vectorized", False):
-                await slot.worker.reset_batch([0] * self.spec.num_envs)
+                await slot.worker.reset_batch([seed] * self.spec.num_envs)
             else:
-                await slot.worker.reset(0)
+                await slot.worker.reset(seed)
         except Exception as exc:  # noqa: BLE001 - a broken probe is replaced by a fresh boot
-            cal.fall_back(f"the probe's reset(0) failed ({type(exc).__name__}: {exc}): static plan")
+            cal.fall_back(
+                f"the probe's reset({seed}) failed ({type(exc).__name__}: {exc}): static plan"
+            )
             await self.teardown(slot)
             return None
         after = cal.after_gb = await _read_vram(cal.reader, gpu)
@@ -604,6 +610,12 @@ class WarmWorldPool:
                 [(self, seed)], options, lambda _: slots, capacity=self.size
             )["scheduled"]
         )
+
+    def lease_session(
+        self, request: RolloutRequest
+    ) -> contextlib.AbstractAsyncContextManager[WorldSession]:
+        """Lease a reset scalar world until the context exits."""
+        return lease_session(self, request)
 
     def scalar_hint(self, task_dir):
         return self.spec.num_envs == 1

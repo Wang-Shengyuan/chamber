@@ -721,7 +721,7 @@ class AsyncRolloutPool:
             tm.boot_sec = slot.worker.boot_sec
         t = time.monotonic()
         try:
-            obs = await slot.worker.reset(req.seed, req.metadata)
+            obs = await slot.worker.reset(req.seed, req.physical_options)
         except WorkerCallError as exc:
             # A simulator that fails reset() itself is poisoned and must be rebooted.
             raise WorkerCrashedError(f"reset failed: {exc}") from exc
@@ -762,7 +762,9 @@ class AsyncRolloutPool:
         start = time.monotonic()
         t = time.monotonic()
         try:
-            observations = await worker.reset_batch([r.seed for r in reqs], dict(reqs[0].metadata))
+            observations = await worker.reset_batch(
+                [r.seed for r in reqs], reqs[0].physical_options
+            )
         except WorkerCallError as exc:
             raise WorkerCrashedError(f"reset_batch failed: {exc}") from exc
         for traj, obs in zip(trajs, observations, strict=False):
@@ -838,7 +840,8 @@ class AsyncRolloutPool:
             picked = [
                 item
                 for item in todo
-                if task_key(item[0].task_dir) == key and item[0].metadata == first.metadata
+                if task_key(item[0].task_dir) == key
+                and item[0].physical_options == first.physical_options
             ][:room]
             if take:
                 for item in picked:

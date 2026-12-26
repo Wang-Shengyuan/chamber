@@ -65,6 +65,11 @@ def _new_id(prefix: str) -> str:
 # --------------------------------------------------------------------------- requests
 
 
+def physical_options(options: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Keep sibling order on the policy side of the reset boundary."""
+    return {k: v for k, v in (options or {}).items() if k != "group_index"}
+
+
 @dataclass(frozen=True)
 class RolloutRequest:
     """One episode: a task at a seed. `group_id` ties GRPO siblings together."""
@@ -77,6 +82,12 @@ class RolloutRequest:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     session_id: str = field(default_factory=lambda: _new_id("sess"))
     reset_seeds: tuple[int, ...] | None = None
+    reset_options: dict[str, Any] | None = None
+
+    @property
+    def physical_options(self) -> dict[str, Any]:
+        """An explicit empty dict opts out of legacy metadata-based resets."""
+        return physical_options(self.metadata if self.reset_options is None else self.reset_options)
 
     @property
     def routing_key(self) -> str:
@@ -95,6 +106,7 @@ class GrpoGroupRequest:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     max_turns: int | None = None
     group_id: str = field(default_factory=lambda: _new_id("grp"))
+    reset_options: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.group_size < 1:
@@ -109,6 +121,7 @@ class GrpoGroupRequest:
                 group_id=self.group_id,
                 max_turns=self.max_turns,
                 metadata={**self.metadata, "group_index": i},
+                reset_options=self.reset_options,
                 session_id=f"{self.group_id}/{i}",
             )
             for i in range(self.group_size)

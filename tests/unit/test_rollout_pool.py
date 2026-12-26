@@ -203,6 +203,23 @@ def test_grpo_group_expands_to_siblings_sharing_one_routing_key() -> None:
         GrpoGroupRequest(task_dir="t", seed=0, group_size=0)
 
 
+def test_group_consumes_both_prepared_replicas() -> None:
+    async def run():
+        worlds = make_pool(size=2)
+        options = {"init_state_idx": 2}
+        group = GrpoGroupRequest("t", 42, 2, metadata={"label": "pair"}, reset_options=options)
+        async with AsyncRolloutPool(worlds, FakePolicy(), max_turns=1) as rollout:
+            for _ in range(2):
+                assert await rollout.prefetch("t", 42, options)
+            results = await rollout.run(group.expand())
+            assert {r.request.metadata["group_index"] for r in results} == {0, 1}
+            assert all(r.error is None for r in results)
+            assert worlds.counters.prefetched_resets == 2
+            assert worlds.prefetch_queue.counts["displaced"] == 0
+
+    asyncio.run(run())
+
+
 def test_trajectory_mask_is_strict_and_aligned() -> None:
     req = RolloutRequest(task_dir="t", seed=0)
     traj = RolloutTrajectory(request=req)

@@ -25,6 +25,7 @@ from importlib import import_module
 from typing import Any
 
 _EXPORTS = {
+    "WorldSession": "chamber.rollout.lease",
     **dict.fromkeys(
         ["ActionField", "ActionSpec", "ObservationSpec"], "chamber.rollout.action_spec"
     ),

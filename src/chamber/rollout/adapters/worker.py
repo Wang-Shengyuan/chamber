@@ -327,6 +327,9 @@ class AdapterHandler:
         lane: int | None = None,
     ) -> None:
         self.adapter = adapter
+        self.commands = (
+            getattr(adapter, "commands", None) if num_envs == 1 and lane is None else None
+        )
         self.native_chunk = getattr(adapter, "step_chunk", None) if lane is None else None
         if callable(self.native_chunk):
             try:
@@ -550,7 +553,10 @@ class AdapterHandler:
         return {}, _numbers(raw) or [], {}
 
     def _note_info(self, info: Mapping[str, Any]) -> None:
-        self.last_info = {str(k): jsonable(v) for k, v in info.items()}
+        self.last_info = {
+            str(k): v if k == "receipt" and isinstance(v, Mapping) else jsonable(v)
+            for k, v in info.items()
+        }
         flag = _flag(info)
         if flag is not None:
             self.success = flag
@@ -618,13 +624,23 @@ class AdapterHandler:
         if spans is not None:
             started = time.monotonic()
         try:
-            if chunk and self.controller:
+            if chunk and (self.controller or callable(self.commands)):
                 # A closed-loop controller needs current proprioception after every
                 # native step. Keep that feedback on the worker and render once.
                 for action in chunk:
-                    for command in self.controller.commands(self.adapter, action):
-                        self._check(command)
-                        result = self.adapter.step(command, render=False)
+                    ticks = (
+                        self.controller.commands(self.adapter, action)
+                        if self.controller
+                        else self.commands(action)
+                    )
+                    for command in ticks:
+                        if self.controller:
+                            self._check(command)
+                        if self.render_flag:
+                            result = self.adapter.step(command, render=False)
+                        else:
+                            self.pace()
+                            result = self.adapter.step(command)
                         self.steps += 1
                         applied += 1
                         raw, r = self._apply(result)
@@ -633,8 +649,9 @@ class AdapterHandler:
                             break
                     if self.terminal:
                         break
-                self.pace()
-                refresh = True
+                if self.render_flag:
+                    self.pace()
+                    refresh = True
             elif chunk and callable(self.native_chunk):
                 # Native aggregate follows step's contract plus applied_steps for early exits.
                 self.pace()
@@ -884,9 +901,12 @@ def _is_chunk(value: Any) -> bool:
 
 
 def _small(info: Mapping[str, Any]) -> dict[str, Any]:
-    """Scalar `info` entries only (a step reply stays small)."""
+    """Keep scalar diagnostics and the adapter's structured action receipt."""
     return {
-        k: v for k, v in info.items() if isinstance(v, bool | int | float | str) and k != "success"
+        k: v
+        for k, v in info.items()
+        if (k == "receipt" and isinstance(v, Mapping))
+        or (isinstance(v, bool | int | float | str) and k != "success")
     }
 
 

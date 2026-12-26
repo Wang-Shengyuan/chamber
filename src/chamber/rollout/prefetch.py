@@ -11,7 +11,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from chamber.rollout.protocol import RolloutRequest, WorldWorker
+from chamber.rollout.protocol import RolloutRequest, WorldWorker, physical_options
 
 if TYPE_CHECKING:
     from chamber.rollout.single_pool import WarmWorldPool
@@ -26,13 +26,14 @@ class ResetKey:
     @classmethod
     def of(cls, seed: int | Sequence[int], options: Mapping[str, Any] | None):
         return cls(
-            (seed,) if isinstance(seed, int) else tuple(seed), copy.deepcopy(dict(options or {}))
+            (seed,) if isinstance(seed, int) else tuple(seed),
+            copy.deepcopy(physical_options(options)),
         )
 
     @classmethod
     def request(cls, request):
         if isinstance(request, RolloutRequest):
-            return cls.of(request.reset_seeds or request.seed, request.metadata)
+            return cls.of(request.reset_seeds or request.seed, request.physical_options)
         return None
 
 
@@ -296,7 +297,7 @@ class PreparedWorker:
             await asyncio.shield(asyncio.gather(self.pending, return_exceptions=True))
             self.intent = self.pending = None
 
-    async def _consume(self, key, reset, seed, options):
+    async def _consume(self, key, reset, seed):
         item = self.intent
         if item and not item.revoked and key == item.key:
             item.pool.prefetch_queue.finish(item, "consumed")
@@ -313,12 +314,10 @@ class PreparedWorker:
             self.reset_wait_ms = min(self.reset_wait_ms, max(0, -saved) * 1000)
             return obs
         await self.drain()
-        return await self._reset(reset, seed, options)
+        return await self._reset(reset, seed, key.options)
 
     async def reset(self, seed, options=None):
-        return await self._consume(ResetKey.of(seed, options), self.worker.reset, seed, options)
+        return await self._consume(ResetKey.of(seed, options), self.worker.reset, seed)
 
     async def reset_batch(self, seeds, options=None):
-        return await self._consume(
-            ResetKey.of(seeds, options), self.worker.reset_batch, seeds, options
-        )
+        return await self._consume(ResetKey.of(seeds, options), self.worker.reset_batch, seeds)

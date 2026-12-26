@@ -83,6 +83,24 @@ def assert_leases_consistent(worlds: WarmWorldPool, pool: GpuPool) -> None:
         assert slot.lease.vram_gb == pytest.approx(worlds.vram_per_worker_gb)
 
 
+def test_probe_respects_allowed_initial_states() -> None:
+    async def main():
+        gpu = FakeGpu()
+        spec = WorkerSpec("restricted", vram_gb=4, options={"allowed_init_range": [7, 10]})
+        pool = WarmWorldPool.auto_size(
+            spec,
+            factory(gpu, 1),
+            gpus(),
+            calibrate_vram=True,
+            vram_reader=gpu.reader,
+            max_workers=1,
+        )
+        async with pool, pool.checkout() as slot:
+            assert slot.worker.resets == [7]
+
+    asyncio.run(main())
+
+
 def test_a_light_scene_scales_up_and_the_probe_is_worker_one() -> None:
     async def main() -> None:
         pool, gpu = gpus(), FakeGpu()

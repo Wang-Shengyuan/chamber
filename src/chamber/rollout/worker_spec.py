@@ -238,7 +238,10 @@ class WorkerSpec:
             "sandbox": launch.sandbox,
             "warm_reset": True,
         }
-        return cls(**{**fields, **overrides})
+        fields.update(overrides)
+        if bounds := task.meta.world.adapter_kwargs.get("allowed_init_range"):
+            fields["options"] = {"allowed_init_range": bounds, **fields.get("options", {})}
+        return cls(**fields)
 
     def cpu_only(self) -> "WorkerSpec":
         """This recipe with no GPU demand (a host without GPUs runs it on CPU)."""

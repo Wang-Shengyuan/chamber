@@ -376,7 +376,7 @@ async def run_agent2act_episode(
 
     episode = EpisodeResult(started_at=_now())
     start = time.monotonic()
-    options = agent_options(request.metadata)
+    options = agent_options(request.physical_options)
     obs = await worker.reset(request.seed, options)
     episode.reset_done_at = _now()
     episode.reset_sec = time.monotonic() - start

@@ -4,15 +4,21 @@ import argparse
 import asyncio
 import json
 import math
+from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
+from typing import Any
+
+from chamber.rollout.lease import WorldSession
+from chamber.rollout.protocol import RolloutRequest
 
 
-async def _reset_trace(worker, seed, actions):
+async def _reset_trace(session: WorldSession, actions):
     # In-process workers may reuse their observation buffers or mutate an action.
-    trace = [(deepcopy(await worker.reset(seed)), None)]
+    trace = [(deepcopy(session.initial_observation), None)]
     for action in actions:
-        step = await worker.step(deepcopy(action))
+        step = await session.step(deepcopy(action))
         outcome = (
             step.reward,
             step.terminated,
@@ -20,9 +26,13 @@ async def _reset_trace(worker, seed, actions):
             step.end_reason,
             step.applied_steps,
         )
-        trace.append((deepcopy(step.observation), outcome))
+        observation = deepcopy(step.observation)
+        if "receipt" in step.info:
+            observation["receipt"] = deepcopy(step.info["receipt"])
+        trace.append((observation, outcome))
         if step.done:
             break
+    trace[-1][0]["verify"] = asdict(await session.verify())
     return trace
 
 
@@ -43,7 +53,16 @@ def _first_difference(reference, trace):
     return None
 
 
-async def probe_reset_equivalence(cold, warm, seed, other_seed, actions):
+async def probe_reset_equivalence(
+    cold,
+    warm,
+    seed: int,
+    other_seed: int,
+    actions,
+    *,
+    reset_options: dict[str, Any] | None = None,
+    other_init_state_idx: int | None = None,
+) -> dict[str, Any]:
     """Check exact replay against a fresh scalar pool, reporting the first drift per case.
 
     Use a dedicated one-slot warm pool for the same task. Step zero is the reset
@@ -54,26 +73,71 @@ async def probe_reset_equivalence(cold, warm, seed, other_seed, actions):
         raise ValueError("need a cold pool and a single warm scalar slot")
     if cold.spec.num_envs != 1 or warm.spec.num_envs != 1:
         raise ValueError("reset replay requires scalar workers")
-    if seed == other_seed or not actions:
-        raise ValueError("need distinct seeds and a nonempty action sequence")
-    async with cold.checkout() as slot:
-        reference = await _reset_trace(slot.worker, seed, actions)
+    task = warm.spec.task_dir or warm.spec.name
+    target = RolloutRequest(task, seed, reset_options=reset_options)
+    alternate = target.physical_options
+    if other_init_state_idx is not None or "init_state_idx" in alternate:
+        alternate["init_state_idx"] = (
+            other_seed if other_init_state_idx is None else other_init_state_idx
+        )
+    other = RolloutRequest(task, other_seed, reset_options=alternate)
+    if not actions or target.physical_options.get("init_state_idx", seed) == alternate.get(
+        "init_state_idx", other_seed
+    ):
+        raise ValueError("need distinct seeds or initial states and a nonempty action sequence")
+    async with cold.lease_session(target) as session:
+        reference = await _reset_trace(session, actions)
+        cold_pid = getattr(session._checkout.worker, "pid", None)
 
-    async def compare(worker):
-        return _first_difference(reference, await _reset_trace(worker, seed, actions))
+    identity = None
 
-    async with warm.checkout() as slot:
-        await _reset_trace(slot.worker, seed, actions)
-        repeated = await compare(slot.worker)
-        await _reset_trace(slot.worker, other_seed, actions)
-        reordered = await compare(slot.worker)
-    if not await warm.prefetch(warm.spec.name, other_seed):
-        raise ValueError("could not schedule speculative reset")
-    async with warm.checkout() as slot:
-        await asyncio.shield(slot.worker.pending)
-        missed = await compare(slot.worker)
-    cases = {"warm": repeated, "out_of_order": reordered, "prefetch_miss": missed}
-    return {"passed": not any(cases.values()), "differences": cases}
+    @asynccontextmanager
+    async def reuse(request):
+        nonlocal identity
+        async with warm.lease_session(request) as session:
+            worker = session._checkout.worker
+            pid = getattr(worker, "pid", None)
+            current = (worker.worker_id, pid)
+            if pid is not None and pid == cold_pid:
+                raise RuntimeError("cold and warm probes share a worker process")
+            if identity is not None and identity != current:
+                raise RuntimeError("warm worker or PID changed during replay")
+            identity = current
+            yield session
+
+    async def replay(request):
+        async with reuse(request) as session:
+            return await _reset_trace(session, actions)
+
+    async def prepare(request):
+        if not await warm.prefetch(task, request.seed, request.physical_options):
+            raise RuntimeError("could not schedule speculative reset")
+        (intent,) = warm.prefetch_queue.items
+        await asyncio.shield(intent.owner.pending)
+
+    cases = {}
+    await replay(target)
+    cases["warm"] = _first_difference(reference, await replay(target))
+    await replay(other)
+    cases["out_of_order"] = _first_difference(reference, await replay(target))
+    await prepare(other)
+    cases["prefetch_miss"] = _first_difference(reference, await replay(target))
+    hits = warm.counters.prefetched_resets
+    await prepare(target)
+    cases["prefetch_hit"] = _first_difference(reference, await replay(target))
+    if warm.counters.prefetched_resets != hits + 1:
+        raise RuntimeError("prepared reset was not consumed")
+
+    class CallerAbort(Exception):
+        pass
+
+    with suppress(CallerAbort):
+        async with reuse(target) as session:
+            if (await session.step(deepcopy(actions[0]))).done:
+                raise ValueError("first action must leave the episode open for the abort probe")
+            raise CallerAbort
+    cases["after_abort"] = _first_difference(reference, await replay(target))
+    return {"passed": not any(cases.values()), "differences": cases, "warm_pid": identity[1]}
 
 
 def probe_vector_equivalence(

@@ -255,6 +255,56 @@ prepare their local registry and assets and select `--sandbox oci`. See the
 [SkyRL and veRL guide](docs/rollout-infra.md#remote-worlds-for-skyrl-and-verl)
 for request fields, sharding and capacity.
 
+### 4. Drive a scalar world from your own RL loop
+
+Both `WarmWorldPool` and `MultiTaskWorldPool` expose a local session. Camera
+arrays travel over the binary worker pipe without Base64 encoding. With a
+running pool, a task directory and your own `policy`, a turn looks like this.
+
+```python
+from chamber.rollout import RolloutRequest
+
+request = RolloutRequest(task_dir, seed=7, reset_options={})
+await pool.prefetch(task_dir, request.seed, request.physical_options)  # optional
+async with pool.lease_session(request) as env:
+    obs = env.initial_observation
+    while True:
+        result = await env.step(policy(obs))
+        if result.done:
+            break
+        obs = result.observation
+    verdict = await env.verify()
+```
+
+A completed prefetch supplies the initial observation immediately. Pass only
+world parameters in `reset_options`. Omitting it preserves legacy resets from
+`metadata`, excluding sibling order (`group_index`). Use `step_chunk(actions)`
+for several actions per turn. Verification finalizes the session and caches
+the verdict. Leaving the context returns the slot, including on a policy error.
+
+For structured actions, a native adapter can omit `dim` and `fields` from
+`action_space_info()` and implement `commands(action)`. For example, in a
+custom copy of the Hub's LIBERO adapter, select this subclass as the factory.
+
+```python
+class MyLiberoWorld(LiberoWorld):
+    def action_space_info(self):
+        return {"observation_spec": super().action_space_info()["observation_spec"]}
+
+    def commands(self, action):
+        yield from action["deltas"]
+```
+
+The worker counts each yielded tick, stops at termination or the step limit,
+and refreshes cameras once for adapters with render control. A nested
+`info["receipt"]` from the last tick is available in `result.info`.
+
+Run `chamber verify-warm-reset TASK_DIR --actions actions.json --sandbox local`
+on the simulator host. Supply a JSON array of actions whose first turn leaves
+the episode open. The check compares exact observations, outcomes, receipts
+and grades against a cold process after reuse, reordered resets, prefetch
+hits and misses, and a caller abort. It exits nonzero on drift.
+
 ## Deployment Topologies & Resource Management
 
 Choosing between **colocated** and **disaggregated** deployment depends on two

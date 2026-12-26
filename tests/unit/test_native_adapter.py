@@ -29,6 +29,7 @@ from chamber.rollout.adapters.task import (
     native_worker_launch,
 )
 from chamber.rollout.adapters.worker import AdapterHandler, png_rgb, to_frame
+from chamber.rollout.protocol import RolloutRequest
 from chamber.rollout.session_bridge import WarmWorldBridge, install_client
 from chamber.rollout.task_env import load_task_launch
 from chamber.rollout.warm_pool import WarmWorldPool, WorkerSpec, subprocess_worker_factory
@@ -461,6 +462,56 @@ class World:
     asyncio.run(run())
     if fast_exit:
         assert log.read_text().endswith("closed logged")
+
+
+@pytest.mark.parametrize("limit,terminal", [(3, False), (5, True)])
+def test_structured_commands_over_worker_pipe(tmp_path, limit, terminal):
+    task = write_native_task(tmp_path, "commands", 'adapter = "world.py:World"', max_steps=limit)
+    (task / "world.py").write_text("""
+import numpy as np
+
+class World:
+    def action_space_info(self):
+        return {"description": "repeat a delta"}
+
+    def reset(self, seed, options):
+        self.x = self.reads = 0
+        return {"proprio": [self.x]}
+
+    def commands(self, action):
+        for _ in range(action["count"]):
+            yield [action["delta"]]
+
+    def step(self, tick, render=True):
+        assert not render
+        self.x += tick[0]
+        receipt = {"motion": {"to": {"position": [self.x]}}}
+        return {"proprio": [self.x]}, 0.25, self.x == 4, False, {"receipt": receipt, "private": {}}
+
+    def render(self):
+        self.reads += 1
+        return np.full((8, 8, 3), self.reads, np.uint8)
+""")
+
+    async def run():
+        spec = WorkerSpec.from_task(task, sandbox="local")
+        pool = WarmWorldPool(spec, subprocess_worker_factory(), GpuPool([]))
+        async with pool, pool.lease_session(RolloutRequest(task, 0)) as env:
+            assert env.initial_observation["action_dim"] is None
+            command = {"count": 2, "delta": 1}
+            first = await env.step(command)
+            assert first.applied_steps == 2 and not first.done
+            result = await env.step_chunk([command, command])
+            assert result.terminated == terminal and result.truncated != terminal
+            end = 4 if terminal else limit
+            assert result.applied_steps == end - 2
+            assert result.reward == (end - 2) * 0.25
+            assert result.info["receipt"] == {"motion": {"to": {"position": [end]}}}
+            assert "private" not in result.info
+            assert result.observation["step"] == end
+            assert (result.observation["agentview"] == 3).all()
+
+    asyncio.run(run())
 
 
 def test_gymnasium_task_full_warm_pool_rollout(fake_gym_path: Path, tmp_path: Path) -> None:

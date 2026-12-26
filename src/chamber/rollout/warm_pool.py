@@ -9,6 +9,7 @@ from typing import Any
 
 from chamber.gpu.pool import GpuAdmissionTimeout, GpuLease, GpuPool, GpuRequest
 from chamber.rollout.admission import AdmissionOutcome, CapacityError, LiveAdmission
+from chamber.rollout.lease import WorldSession, lease_session
 from chamber.rollout.packing import (
     PackingDecision,
     auto_pack_plan,
@@ -19,6 +20,7 @@ from chamber.rollout.prefetch import Foreground, PrefetchQueue, ResetLimiter
 from chamber.rollout.protocol import (
     RolloutError,
     RolloutMode,
+    RolloutRequest,
     TopologyMode,
 )
 from chamber.rollout.single_pool import (
@@ -257,6 +259,12 @@ class MultiTaskWorldPool:
     @property
     def live_workers(self) -> int:
         return sum(p.live_workers for p in self.pools.values())
+
+    def lease_session(
+        self, request: RolloutRequest
+    ) -> contextlib.AbstractAsyncContextManager[WorldSession]:
+        """Lease a reset scalar world until the context exits."""
+        return lease_session(self, request)
 
     def scalar_hint(self, task_dir):
         return self.pool_for(task_dir).spec.num_envs == 1

@@ -2,10 +2,12 @@
 
 import asyncio
 import time
-from contextlib import nullcontext
-from dataclasses import replace
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
+from dataclasses import dataclass, replace
 
 from chamber.rollout.prefetch import PreparedWorker
+from chamber.rollout.protocol import RolloutRequest, WorldWorker
 from chamber.rollout.worker_group import CheckoutResult, WorkerSlot
 
 
@@ -149,6 +151,17 @@ class _Lane:
         return result
 
 
+@dataclass
+class Checkout:
+    worker: WorldWorker
+    broken: bool = False
+
+    def failed(self, exc: BaseException) -> None:
+        from chamber.rollout.episode import world_broken
+
+        self.broken |= world_broken(exc)
+
+
 class EpisodePool:
     """Expose a pool's vector slots as scalar episode callbacks."""
 
@@ -159,10 +172,17 @@ class EpisodePool:
         self.window = coalesce_window_ms
 
     async def run(self, request, episode, *, trace=None):
-        from chamber.rollout.episode import world_broken
+        async with self.checkout(request, trace=trace) as checkout:
+            return await episode(checkout.worker)
 
+    @asynccontextmanager
+    async def checkout(
+        self, request: RolloutRequest, *, trace=None, scalar_only: bool = False
+    ) -> AsyncIterator[Checkout]:
         key = str(request.task_dir)
         scalar = self.pool.scalar_hint(request.task_dir) is True
+        if scalar_only and (not scalar or request.reset_seeds is not None):
+            raise ValueError("interactive sessions require a scalar worker and a single seed")
         lock = nullcontext() if scalar else self.locks.setdefault(key, asyncio.Lock())
         started = time.monotonic()
         async with lock:
@@ -175,7 +195,11 @@ class EpisodePool:
             if group is None or group.sealed:
                 slot = await self.pool.acquire(request)
                 worker = slot.worker
-                if worker.capabilities.vectorized and worker.capabilities.num_envs > 1:
+                if (
+                    not scalar_only
+                    and worker.capabilities.vectorized
+                    and worker.capabilities.num_envs > 1
+                ):
                     group = CoalescingBatchCoordinator(worker, self.window, slot=slot)
                     self.groups[key] = group
                 else:
@@ -190,13 +214,16 @@ class EpisodePool:
             trace.boot_ms = checkout.boot_ms
             trace.worker_id = checkout.worker_id
             trace.stage = "episode"
-        broken = False
+        state = Checkout(worker)
         try:
-            result = await episode(worker)
+            if scalar_only and (
+                worker.capabilities.vectorized or worker.capabilities.num_envs != 1
+            ):
+                raise ValueError("interactive sessions require a scalar worker")
+            yield state
             slot.consecutive_call_errors = 0
-            return result
         except BaseException as exc:
-            broken = world_broken(exc)
+            state.failed(exc)
             raise
         finally:
             if trace:
@@ -215,6 +242,6 @@ class EpisodePool:
                                 group.task.cancel()
                             await asyncio.gather(group.task, return_exceptions=True)
                     finally:
-                        await self.pool.release(slot, broken=bool(group.failure) or broken)
+                        await self.pool.release(slot, broken=bool(group.failure) or state.broken)
             else:
-                await self.pool.release(slot, broken=broken)
+                await self.pool.release(slot, broken=state.broken)
