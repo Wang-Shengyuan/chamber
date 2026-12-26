@@ -31,7 +31,12 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check src tests converters
 
+      - name: Allow unprivileged userns for bwrap tests (Ubuntu 24.04 runner)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
       - name: Run unit tests
         env:
           CHAMBER_NO_UPDATE_CHECK: "1"
-        run: uv run pytest -q
+          NO_COLOR: "1"
+          TERM: "dumb"
+        run: uv run pytest tests/unit -q

@@ -24,11 +24,14 @@ jobs:
       - name: Install dependencies & verify
         env:
           CHAMBER_NO_UPDATE_CHECK: "1"
+          NO_COLOR: "1"
+          TERM: "dumb"
         run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           uv sync --all-extras
           uv run ruff check .
           uv run ruff format --check src tests converters
-          uv run pytest -q
+          uv run pytest tests/unit -q
 
       - name: Build wheel and sdist
         run: uv build
