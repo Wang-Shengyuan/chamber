@@ -1,8 +1,37 @@
 # Chamber
 
-Chamber evaluates embodied agents in live simulators and grades 3D build tasks.
-It builds on [Harbor](https://github.com/laude-institute/harbor) and supports
-both evaluation and reinforcement learning rollouts.
+**Harbor for digital agents, Chamber for physical agents.** Chamber evaluates
+embodied agents in live simulators, runs high-throughput RL rollouts, and grades
+3D build tasks. Built on [Harbor](https://github.com/laude-institute/harbor)
+under Apache-2.0.
+
+> **Active Development (`v0.1.x`) — Issues & Feedback Very Welcome!**
+> Chamber is under active development. If you run into any simulator friction,
+> GPU/VRAM scheduling edge cases, missing CLI workflows, or want a new benchmark
+> or cloud sandbox backend, please [open an issue](https://github.com/tsinghua-fib-lab/chamber/issues)
+> (or a [Chamber Hub issue](https://github.com/tsinghua-fib-lab/chamber-hub/issues)
+> for benchmark adapters). Your issues directly shape the roadmap.
+
+## Key Capabilities
+
+- **Zero-clone Harbor-style workflow**: install the CLI once, browse the public
+  [Chamber Hub](https://github.com/tsinghua-fib-lab/chamber-hub) (13 embodied
+  benchmarks / 2,433 tasks), and auto-cache only the suites you run (or use a
+  local clone offline with zero copy).
+- **Three deployment topologies**: run **colocated** on the same GPU node as
+  your model, **disaggregated** across separate model GPUs and simulator GPUs
+  (e.g., A800 + RTX 5090), or on **elastic cloud GPU containers** (Preview).
+- **Automatic GPU/VRAM & CPU resource protection**: live single-worker VRAM
+  calibration (`--calibrate-vram`), real-time VRAM/RAM headroom admission
+  (`--workers auto`, `--vram-headroom-gb`), startup/reset throttling, warm pool
+  reuse, and cross-batch background prefetch (`/v1/prefetch`).
+- **Model- and framework-neutral**: built-in harnesses (`open-rua`, `agent2act`,
+  `pear`, `mini-swe-agent`, OpenPI/HTTP VLA, Harbor coding agents) plus a
+  zero-invasive **`chamber.direct_vlm`** plugin hook for custom prompts and
+  action schemas.
+- **Unified Eval & RL kernel**: cold isolated evaluation (`--mode eval`),
+  warm-pool RL rollouts (`--mode rl`), ATIF v1.6 / veRL / LeRobot trajectory
+  export, and tamper-proof HMAC-signed verification.
 
 ## How Chamber and Chamber Hub work together
 
@@ -204,14 +233,112 @@ prepare their local registry and assets and select `--sandbox oci`. See the
 [SkyRL and veRL guide](docs/rollout-infra.md#remote-worlds-for-skyrl-and-verl)
 for request fields, sharding and capacity.
 
+## Deployment Topologies & Resource Management
+
+Different simulators have very different footprints: MuJoCo tasks like LIBERO
+typically take ~0.5–1.5 GiB VRAM per worker (so 8× RTX 5090 can easily be
+over-provisioned), whereas Isaac Sim tasks like Genie Sim 4 or RoboDojo take
+~7–10 GiB VRAM per worker (so colocating them with a large model can OOM).
+Pick the topology that fits your hardware—and let Chamber size the worker pool
+from live measurements instead of guessing.
+
+| Topology | Best For | How to Run | Status |
+| --- | --- | --- | --- |
+| **1. Colocated (same node / same GPUs)** | Lightweight simulators (LIBERO, RoboCasa, MuJoCo) sharing GPUs with your model server (e.g., A800/H100) for zero network overhead | `chamber run --policy-url http://127.0.0.1:8000/v1 --gpu-ids 0,1 --vram-headroom-gb 4` (or Mode 2 `--policy-share-gpu` / `--policy-exclusive-gpu`) | Production |
+| **2. Disaggregated (separate model & sim GPUs)** | Heavy simulators (Isaac Sim, Genie Sim 4, RoboDojo, RUA-Bench, SAPIEN/RoboTwin) or large RL clusters (e.g., A800 model + RTX 5090/L40S sim) so simulation never OOMs your model | Simulator node: `chamber serve-rollout --registry ... --sandbox local\|oci --workers auto --calibrate-vram`; cross-cloud optional: `chamber tunnel grant` | Production |
+| **3. Elastic Cloud Containers / vGPU** | Harbor-style per-concurrency isolated containers sized to exact CPU/RAM/VRAM quotas on demand | `chamber run --env blsc-ackcs` (vGPU containers) / `--env blsc` (GPU VMs) / `--env docker` | Preview (expanding cloud backends) |
+
+### 1. Colocated evaluation (same GPU node as your model)
+
+Leave enough VRAM headroom for your model server (`--vram-headroom-gb`) and let
+Chamber pack lightweight simulator workers into the remaining capacity:
+
+```bash
+chamber run -d libero-spatial@1.0 --mode eval --env local \
+  --world-python "$WORLD_PYTHON" --eval-lifecycle warm \
+  --gpu-ids 0,1,2,3 --vram-headroom-gb 4 --workers auto \
+  -a direct-vlm --harness-runtime pear \
+  --policy-url http://127.0.0.1:8000/v1 -m my-vlm --n-concurrent 16 --all-episodes
+```
+
+If Chamber launches the policy server for you (Mode 2, `--policy-model`), use
+`--policy-share-gpu` to share GPUs with lightweight worlds or
+`--policy-exclusive-gpu` to isolate policy GPUs from simulation GPUs.
+
+### 2. Disaggregated evaluation & RL (separate model GPUs + simulator GPUs)
+
+When running heavy simulators (Isaac Sim / Genie Sim 4 / RoboTwin) or feeding a
+dedicated training cluster, run Chamber's rollout server on separate simulator
+GPUs so simulation VRAM never competes with model weights or KV cache:
+
+```bash
+# On the simulator GPU host (e.g., 8x RTX 5090 or L40S):
+export CHAMBER_ROLLOUT_TOKEN="${CHAMBER_ROLLOUT_TOKEN:?Set a shared bearer token}"
+chamber serve-rollout --registry "$HUB_DIR" --sandbox oci \
+  --host 0.0.0.0 --port 8765 --gpu-ids 0,1,2,3,4,5,6,7 \
+  --workers auto --calibrate-vram \
+  --max-parallel-boots 8 --max-parallel-resets 16 \
+  --max-parallel-harness-starts 16
+```
+
+- **Cross-cloud / restricted networks**: when your model host and simulator host
+  are in different clouds without a shared VPC, use `chamber tunnel grant` on
+  the simulator host to authorize a time-limited, port-restricted SSH reverse
+  tunnel (`list` / `revoke` manage active grants).
+- **Hide reset latency between training steps**: trainers can call
+  `POST /v1/prefetch` at the start of policy gradient updates so simulators reset
+  in the background while GPUs train.
+
+### 3. Automatic resource adaptation (no manual VRAM guessing)
+
+- **`--calibrate-vram`**: boots one probe worker, measures its actual post-reset
+  VRAM peak on the live GPU (keeping it as worker #1), and computes safe packing
+  density automatically—preventing both GPU under-utilization on MuJoCo and OOM
+  crashes on Isaac Sim.
+- **`--workers auto` + `--per-episode-ram-gb`**: sizes concurrency jointly
+  against live GPU VRAM, host RAM, and CPU cores (preventing silent host-RAM
+  OOM when running 64–128 lightweight environments).
+- **Spike throttling (`--max-parallel-boots`, `--max-parallel-resets`,
+  `--max-parallel-harness-starts`)**: flattens simultaneous cold-start and
+  batch-reset CPU spikes without hurting steady-state throughput.
+- **Warm reuse (`--eval-lifecycle warm` / `--mode rl`)**: keeps verified
+  simulators hot across seeds of the same task, eliminating repeated 30–60s cold
+  starts.
+- **Preview — Elastic container clouds**: `--env blsc-ackcs` / `--env blsc`
+  demonstrate Harbor-style isolated per-job vGPU containers and PostPaid GPU
+  VMs (currently gated on upstream cloud OpenAPI availability; broader
+  container-cloud and Kubernetes backends are actively on the roadmap—let us
+  know your target platform in an Issue!).
+
+## CLI Command Reference
+
+Run `chamber <command> --help` for full option lists.
+
+| Command | Purpose & Common Examples |
+| --- | --- |
+| **`chamber datasets`** | Browse and cache benchmarks: `datasets list`, `datasets show <name>@<ver>`, `datasets pull <name>@<ver> [--force]`, `datasets registry [hub_root] [--check]` |
+| **`chamber run`** | Run evaluation (`--mode eval`, default) or warm-pool RL (`--mode rl`): supports `-d <dataset>@<ver>`, `-t <glob>`, `-k <attempts>` or `--all-episodes`, `-n/--n-concurrent`, `--workers auto\|<N>`, `--calibrate-vram`, `--gpu-ids`, `--vram-headroom-gb`, `--eval-lifecycle cold\|warm`, `--sandbox local\|oci\|bwrap\|docker`, `-a <agent>`, `--harness-runtime <plugin>`, `--policy-url`, `-m <model>`, `-c <job.yaml>`, `--print-config` |
+| **`chamber serve-rollout`** | Host a multi-GPU rollout HTTP server (`/v1/rollout`, `/v1/prefetch`, `/healthz`): `--registry`, `--sandbox local\|oci`, `--gpu-ids`, `--shards`, `--workers auto\|<N>`, `--calibrate-vram`, `--max-parallel-boots`, `--max-parallel-resets`, `--max-parallel-harness-starts`, `--per-episode-ram-gb`, `--private-shm`, `--callback-allowlist` |
+| **`chamber tunnel`** | Manage restricted SSH reverse tunnels for cross-cloud eval: `tunnel grant`, `tunnel list`, `tunnel revoke` |
+| **`chamber tasks` / `lint` / `init`** | Author and validate Chamber tasks: `tasks init <name>`, `tasks check <dir>` (alias `chamber lint`), `build`, `validate-scene` |
+| **`chamber engines`** | List and inspect built-in simulator engines (`engines list`) |
+| **`chamber assets`** | Pull and verify pinned benchmark assets (`assets pull`) |
+| **`chamber view` / `export`** | Inspect recorded jobs (`view jobs/`) or export standalone Harbor bundles (`export -d <suite> --harbor --out <dir>`) |
+| **`chamber cloud`** | Preview cloud GPU provisioning helpers (`cloud blsc`, `cloud ackcs`) for `--env blsc` / `--env blsc-ackcs` |
+
 ## FAQ and where to open issues
 
-| Symptom | First check or issue tracker |
+We are in active early development and **genuinely welcome GitHub Issues**—whether
+it's a simulator quirk, a resource-packing edge case, a confusing CLI flag, or a
+request for a new benchmark or cloud sandbox backend.
+
+| Symptom / Request | First check or issue tracker |
 | --- | --- |
-| Wrong prompt, malformed actions or unexpected decoding | Check the model server, action schema and your plugin's prompt and parser. |
-| Unknown dataset or missing task | Check `chamber datasets list`, the version, local overrides and `chamber datasets show NAME@VERSION`. |
-| CLI, worker scheduling, sandbox or runtime failure | [Chamber issues](https://github.com/tsinghua-fib-lab/chamber/issues) |
-| Benchmark adapter, assets, simulator setup or grading problem | [Chamber Hub issues](https://github.com/tsinghua-fib-lab/chamber-hub/issues) |
+| Wrong prompt, malformed actions or unexpected model decoding | Check your model server, action schema, and `chamber.direct_vlm` plugin's prompt/parser. |
+| OOM when colocating a heavy simulator (e.g., Isaac Sim) with a model | Switch to **Disaggregated mode** (`chamber serve-rollout`) or add `--calibrate-vram --vram-headroom-gb <GB>`. |
+| Unknown dataset or missing task | Check `chamber datasets list`, dataset `@version`, local overrides (`CHAMBER_REGISTRY`), and `chamber datasets show NAME@VERSION`. |
+| CLI, worker scheduling, VRAM/RAM admission, sandbox, tunnel, or cloud backend | [Open a Chamber Issue](https://github.com/tsinghua-fib-lab/chamber/issues) |
+| Benchmark adapter, assets, simulator setup, or native verifier grading | [Open a Chamber Hub Issue](https://github.com/tsinghua-fib-lab/chamber-hub/issues) |
 
 Include the smallest failing command, versions, task name, seed and relevant
 logs. Remove credentials before sharing.
