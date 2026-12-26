@@ -235,21 +235,34 @@ for request fields, sharding and capacity.
 
 ## Deployment Topologies & Resource Management
 
-Different simulators have very different footprints: MuJoCo tasks like LIBERO
-typically take ~0.5–1.5 GiB VRAM per worker (so 8× RTX 5090 can easily be
-over-provisioned), whereas Isaac Sim tasks like Genie Sim 4 or RoboDojo take
-~7–10 GiB VRAM per worker (so colocating them with a large model can OOM).
-Pick the topology that fits your hardware—and let Chamber size the worker pool
-from live measurements instead of guessing.
+Choosing between **colocated** and **disaggregated** deployment depends on two
+hardware constraints—**GPU rendering architecture (RT Cores)** and **VRAM footprint**:
 
-| Topology | Best For | How to Run | Status |
+> **Important GPU Hardware Note (A100 / A800 / H100 vs. RTX GPUs):**
+> **Isaac Sim requires NVIDIA RTX GPUs with hardware RT Cores** (e.g., RTX 4090,
+> RTX 5090, L40/L40S, RTX 6000 Ada / PRO 6000). Data-center training GPUs without
+> RT Cores (**A100 / A800 / H100 / H800 / H200**) **cannot run Isaac Sim
+> benchmarks** (`geniesim`, `robodojo`, `ruabench`, `mind2act`, `robowild`,
+> `robolab120`, `instructmove`).
+>
+> - **Colocated eval/RL on A100/A800/H100** works for **non-Isaac raster/EGL
+>   simulators** such as **MuJoCo** (`libero`, `libero-plus`, `libero-pro`,
+>   `robocasa`, ~0.5–1.5 GiB/worker) and raster **SAPIEN** (`robotwin`,
+>   `maniskill3`).
+> - **Isaac Sim benchmarks** require **Disaggregated mode** (`chamber serve-rollout`
+>   on RTX GPUs paired with your A100/A800/H100 model node) or running directly on
+>   an RTX host (each Isaac worker also takes ~7–10 GiB VRAM).
+
+| Topology | Supported Simulators & GPUs | How to Run | Status |
 | --- | --- | --- | --- |
-| **1. Colocated (same node / same GPUs)** | Lightweight simulators (LIBERO, RoboCasa, MuJoCo) sharing GPUs with your model server (e.g., A800/H100) for zero network overhead | `chamber run --policy-url http://127.0.0.1:8000/v1 --gpu-ids 0,1 --vram-headroom-gb 4` (or Mode 2 `--policy-share-gpu` / `--policy-exclusive-gpu`) | Production |
-| **2. Disaggregated (separate model & sim GPUs)** | Heavy simulators (Isaac Sim, Genie Sim 4, RoboDojo, RUA-Bench, SAPIEN/RoboTwin) or large RL clusters (e.g., A800 model + RTX 5090/L40S sim) so simulation never OOMs your model | Simulator node: `chamber serve-rollout --registry ... --sandbox local\|oci --workers auto --calibrate-vram`; cross-cloud optional: `chamber tunnel grant` | Production |
-| **3. Elastic Cloud Containers / vGPU** | Harbor-style per-concurrency isolated containers sized to exact CPU/RAM/VRAM quotas on demand | `chamber run --env blsc-ackcs` (vGPU containers) / `--env blsc` (GPU VMs) / `--env docker` | Preview (expanding cloud backends) |
+| **1. Colocated (same node / same GPUs)** | **Non-Isaac lightweight simulators** (LIBERO, RoboCasa, MuJoCo, raster SAPIEN) sharing A100/A800/H100 or RTX GPUs with your model server for zero network overhead | `chamber run --policy-url http://127.0.0.1:8000/v1 --gpu-ids 0,1 --vram-headroom-gb 4` (or Mode 2 `--policy-share-gpu` / `--policy-exclusive-gpu`) | Production |
+| **2. Disaggregated (separate model & sim GPUs)** | **Required for all Isaac Sim benchmarks** (Genie Sim 4, RoboDojo, RUA-Bench, Mind2Act, RoboWild, RoboLab120, InstructMove) when serving models on A100/A800/H100—and recommended for SAPIEN/RoboTwin or large RL clusters to avoid model OOM | Simulator node (**RTX GPU**, e.g. RTX 5090 / 4090 / L40S): `chamber serve-rollout --registry ... --sandbox local\|oci --workers auto --calibrate-vram`; cross-cloud optional: `chamber tunnel grant` | Production |
+| **3. Elastic Cloud Containers / vGPU** | Harbor-style per-concurrency isolated containers sized to exact CPU/RAM/VRAM quotas on demand (pick RTX vGPU flavors for Isaac Sim) | `chamber run --env blsc-ackcs` (vGPU containers) / `--env blsc` (GPU VMs) / `--env docker` | Preview (expanding cloud backends) |
 
-### 1. Colocated evaluation (same GPU node as your model)
+### 1. Colocated evaluation (same GPU node as your model — non-Isaac simulators)
 
+For **MuJoCo / LIBERO / RoboCasa** (which use standard NVIDIA EGL without RT
+Cores), you can run evaluation or RL directly on your A100/A800/H100 model node.
 Leave enough VRAM headroom for your model server (`--vram-headroom-gb`) and let
 Chamber pack lightweight simulator workers into the remaining capacity:
 
@@ -335,7 +348,8 @@ request for a new benchmark or cloud sandbox backend.
 | Symptom / Request | First check or issue tracker |
 | --- | --- |
 | Wrong prompt, malformed actions or unexpected model decoding | Check your model server, action schema, and `chamber.direct_vlm` plugin's prompt/parser. |
-| OOM when colocating a heavy simulator (e.g., Isaac Sim) with a model | Switch to **Disaggregated mode** (`chamber serve-rollout`) or add `--calibrate-vram --vram-headroom-gb <GB>`. |
+| Isaac Sim fails to boot or render on A100 / A800 / H100 / H800 | Isaac Sim requires hardware RT Cores (RTX 4090 / 5090 / L40S / RTX PRO 6000). Use **Disaggregated mode** (`chamber serve-rollout` on an RTX sim host paired with your A800/H100 model node). |
+| OOM when colocating a simulator with a model | Switch to **Disaggregated mode** (`chamber serve-rollout`) or add `--calibrate-vram --vram-headroom-gb <GB>`. |
 | Unknown dataset or missing task | Check `chamber datasets list`, dataset `@version`, local overrides (`CHAMBER_REGISTRY`), and `chamber datasets show NAME@VERSION`. |
 | CLI, worker scheduling, VRAM/RAM admission, sandbox, tunnel, or cloud backend | [Open a Chamber Issue](https://github.com/tsinghua-fib-lab/chamber/issues) |
 | Benchmark adapter, assets, simulator setup, or native verifier grading | [Open a Chamber Hub Issue](https://github.com/tsinghua-fib-lab/chamber-hub/issues) |
