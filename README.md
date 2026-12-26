@@ -1,5 +1,6 @@
 # Chamber
 
+[![CI](https://github.com/tsinghua-fib-lab/chamber/actions/workflows/ci.yml/badge.svg)](https://github.com/tsinghua-fib-lab/chamber/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
 [![Release](https://img.shields.io/github/v/tag/tsinghua-fib-lab/chamber?label=release)](https://github.com/tsinghua-fib-lab/chamber/tags)
