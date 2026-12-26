@@ -26,7 +26,8 @@ first root wins on a name clash. `resolve("name[@version]")` finds one dataset a
 
 A dataset not found under the local roots (or not at the requested version) falls back to
 the Chamber Hub registry (`chamber.registry`): `DatasetRegistry(registry=...)` (the
-`--registry` value), else `$CHAMBER_REGISTRY`. `resolve_dataset(ref, registry=...)` is the
+`--registry` value), else `$CHAMBER_REGISTRY`, else the public Hub. An empty string
+disables the fallback. `resolve_dataset(ref, registry=...)` is the
 one-call form.
 """
 
@@ -80,7 +81,7 @@ class DatasetRegistry:
     """Datasets discovered under `roots` (default: `default_roots()`), by name.
 
     `registry` (a `registry.json` path, a dir holding one, or an `http(s)://` URL; default
-    `$CHAMBER_REGISTRY`) is the Chamber Hub fallback of `resolve`."""
+    `$CHAMBER_REGISTRY` or the public Hub) is the fallback of `resolve`."""
 
     def __init__(
         self,
@@ -110,13 +111,13 @@ class DatasetRegistry:
 
     @property
     def hub(self) -> HubClient | None:
-        """The hub client (`registry`, else `$CHAMBER_REGISTRY`), None without one."""
+        """Load the catalog only on demand. An empty registry disables the Hub."""
         if not self._hub_loaded:
-            self._hub_loaded = True
             try:
                 self._hub = HubClient.from_env(self._registry)
             except HubError as exc:
                 raise DatasetError(str(exc)) from None
+            self._hub_loaded = True
         return self._hub
 
     def names(self) -> list[str]:

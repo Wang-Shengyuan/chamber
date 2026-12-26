@@ -308,7 +308,7 @@ RegistryOpt = Annotated[
     typer.Option(
         "--registry",
         help="Chamber Hub registry.json (file, dir or http(s) URL) that -d names fall back "
-        "to (default: $CHAMBER_REGISTRY).",
+        "to (default: $CHAMBER_REGISTRY, then the public Hub; empty disables lookup).",
     ),
 ]
 
@@ -330,7 +330,7 @@ def resolve_tasks(
 
     A path to a dataset dir or its `dataset.toml` (e.g. from `benchmarks/*/*`) selects that
     dataset's tasks. A `-d` name not found locally falls back to the hub `registry`
-    (else `$CHAMBER_REGISTRY`).
+    (else `$CHAMBER_REGISTRY`, then the public Hub).
     """
     from chamber.datasets import DATASET_FILE, DatasetError, DatasetRegistry, load_dataset
     from chamber.spec.dataset import _matches, filter_tags
@@ -1301,7 +1301,7 @@ def run_cmd(
         ),
     ] = False,
     harness_runtime: Annotated[
-        str | None, typer.Option("--harness-runtime", help="Coding agent runtime.")
+        str | None, typer.Option("--harness-runtime", help="Agent runtime or direct-vlm plugin.")
     ] = None,
     codex_multi_agent: Annotated[
         bool, typer.Option("--codex-multi-agent", help="Allow Codex subagents in Open-RUA.")
@@ -1786,8 +1786,13 @@ def datasets_main(ctx: typer.Context) -> None:
 
 
 @registry_app.command("build")
-def registry_build(hub_root: Path, output: Path | None = None, check: bool = False) -> None:
-    """Expand dataset manifests into registry.json, or check it for drift."""
+@datasets_app.command("registry")
+def registry_build(
+    hub_root: Annotated[Path, typer.Argument()] = Path("."),
+    output: Path | None = None,
+    check: bool = False,
+) -> None:
+    """Expand dataset manifests and optional registry.toml into registry.json, or check drift."""
     from chamber.registry import HubError, write_registry
 
     try:
@@ -1813,8 +1818,7 @@ def datasets_list(
     as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
     registry: RegistryOpt = None,
 ) -> None:
-    """List benchmark datasets: local (`benchmarks/*/dataset.toml`, `$CHAMBER_DATASETS_DIR`)
-    and, with `--registry` / `$CHAMBER_REGISTRY`, the hub's (`source` local | hub)."""
+    """List local datasets and the Hub catalog without downloading benchmarks."""
     from chamber.datasets import DATASETS_DIR_ENV
 
     found = _registry(registry)
@@ -1838,15 +1842,17 @@ def datasets_list(
             f"engines={','.join(config.engines)}\tmetric={config.primary_metric}\tsource=local"
         )
     for row in hub_rows:
-        where = row["path"] or f"not pulled ({row['git_url']})"
+        where = row["path"] or (
+            f"not pulled ({row['git_url']})" if row["git_url"] else "no git_url"
+        )
         typer.echo(f"{row['name']}@{row['version']}\tsource=hub\t{where}")
 
 
 def _dataset_info(name: str, registry: str | None, tags: list[str] | None) -> None:
-    from chamber.datasets import DatasetError
+    from chamber.datasets import DatasetError, DatasetRegistry
 
     try:
-        config = _registry(registry).resolve(name)
+        config = DatasetRegistry(registry=registry).resolve(name)
     except DatasetError as exc:
         _fail(str(exc))
     dirs = config.task_dirs(tags=tags or ())
@@ -1883,7 +1889,7 @@ def datasets_pull(
     ] = False,
     force: Annotated[bool, typer.Option("--force", help="Re-fetch a cached checkout.")] = False,
 ) -> None:
-    """Materialize a hub dataset into `$CHAMBER_CACHE_DIR/datasets/` and print its dir."""
+    """Print a dataset's local directory, fetching it into the cache if needed."""
     from chamber.datasets import DatasetError, hub_dataset
     from chamber.registry import HubError
 
@@ -1895,7 +1901,7 @@ def datasets_pull(
         )
     try:
         entry = hub.entry(name)
-        path = hub.pull(entry, force=force) if entry.git_url else hub.resolve(name)
+        path = hub.pull(entry, force=force)
         config = hub_dataset(hub, name)
     except (HubError, DatasetError) as exc:
         _fail(str(exc))
@@ -1923,14 +1929,14 @@ def datasets_pull(
 
 def _declared_assets(dataset: list[str] | None, path: list[Path] | None) -> list:
     from chamber.assets import AssetError, dataset_assets, task_assets, unique
-    from chamber.datasets import DatasetError
+    from chamber.datasets import DatasetError, DatasetRegistry
 
     if not dataset and not path:
         _fail("give -d/--dataset or -p/--path")
     decls = []
     try:
         if dataset:
-            registry = _registry()
+            registry = DatasetRegistry()
             for ref in dataset:
                 decls += dataset_assets(registry.resolve(ref))
         for task_dir in path or []:

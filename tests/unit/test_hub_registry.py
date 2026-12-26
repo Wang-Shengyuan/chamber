@@ -6,16 +6,21 @@ import json
 import os
 import shutil
 import subprocess
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 from typer.testing import CliRunner
 
 from chamber import registry as hub
 from chamber.cli.main import app
-from chamber.datasets import DatasetError, DatasetRegistry, resolve_dataset
+from chamber.datasets import DatasetError, DatasetRegistry, load_dataset, resolve_dataset
 from chamber.registry import HubClient, HubError, HubRegistry
-from tests.unit.test_native_adapter import make_slider_suite
+from chamber.rollout.adapters import adapter_file
+from chamber.rollout.adapters.task import native_world_config
+from tests.unit.test_native_adapter import SUITE_ADAPTER, make_slider_suite, write_native_task
 
 runner = CliRunner()
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs the git CLI")
@@ -25,7 +30,6 @@ needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs the gi
 def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CHAMBER_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(tmp_path / "no-local"))
-    monkeypatch.delenv("CHAMBER_REGISTRY", raising=False)
     monkeypatch.chdir(tmp_path)  # No ./benchmarks here.
 
 
@@ -92,6 +96,49 @@ def test_local_registry_both_formats_resolve_in_place(tmp_path: Path, harbor_lis
         HubRegistry.parse({"oops": 1}, source="x")
 
 
+def test_local_git_entry_stays_in_place_even_on_forced_pull(tmp_path: Path, monkeypatch):
+    root = tmp_path / "hub"
+    suite = make_slider_suite(root)
+    write_registry(root, [{"name": suite.name, "path": suite.name, "git_url": "file:///unused"}])
+    monkeypatch.setattr(hub, "_git", lambda *a: pytest.fail("unexpected git invocation"))
+    client = HubClient(root)
+    assert client.rows()[0]["available"]
+    assert client.resolve(suite.name) == suite.resolve()
+    result = runner.invoke(
+        app, ["datasets", "pull", suite.name, "--registry", str(root), "--force"]
+    )
+    assert result.exit_code == 0 and str(suite.resolve()) in result.output
+    assert not client.cache_dir.exists()
+
+
+def test_default_offline_and_overrides(tmp_path: Path, monkeypatch):
+    calls = []
+
+    def offline(url, timeout):
+        calls.append(url)
+        raise OSError("no network")
+
+    monkeypatch.setattr(hub.urllib.request, "urlopen", offline)
+    monkeypatch.delenv("CHAMBER_REGISTRY")
+    result = runner.invoke(app, ["datasets", "list"])
+    assert result.exit_code == 1
+    assert "export CHAMBER_REGISTRY=/path/to/local/chamber-hub" in result.output
+    assert calls == [hub.DEFAULT_REGISTRY]
+    local = tmp_path / "local"
+    make_slider_suite(local)
+    monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(local))
+    assert runner.invoke(app, ["datasets", "show", "slider-suite"]).exit_code == 0
+    monkeypatch.setenv("CHAMBER_REGISTRY", "")
+    assert HubClient.from_env() is None
+    assert runner.invoke(app, ["datasets", "list"]).exit_code == 0
+    first = write_registry(tmp_path / "first", [{"name": "first"}])
+    second = write_registry(tmp_path / "second", [{"name": "second"}])
+    monkeypatch.setenv("CHAMBER_REGISTRY", str(first))
+    assert HubClient.from_env().registry.names() == ["first"]
+    assert HubClient.from_env(second).registry.names() == ["second"]
+    assert calls == [hub.DEFAULT_REGISTRY]
+
+
 def test_dataset_registry_falls_back_to_the_hub(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "chamber-hub"
     make_slider_suite(root)
@@ -135,6 +182,70 @@ def test_url_registry_is_cached_for_offline_use(tmp_path: Path, monkeypatch) -> 
 
 
 # --------------------------------------------------------------------------- git
+
+
+@needs_git
+def test_remote_catalog_sparse_suite_and_standalone(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    view = repo / "libero/suites/spatial"
+    view.mkdir(parents=True)
+    (view / "tasks").symlink_to("../../tasks/spatial", target_is_directory=True)
+    for name, folder, pattern in [
+        ("libero-spatial", view, "tasks/*"),
+        ("libero", repo / "libero", "tasks/*/*"),
+        ("robotwin", repo / "robotwin", "tasks/*"),
+    ]:
+        folder.mkdir(exist_ok=True)
+        (folder / "dataset.toml").write_text(f'[dataset]\nname = "{name}"\ntasks = ["{pattern}"]\n')
+    for name in ("libero", "robotwin"):
+        (repo / name / "adapter.py").write_text(SUITE_ADAPTER)
+    for suite in ("spatial", "goal"):
+        write_native_task(
+            repo / "libero/tasks" / suite, suite, 'adapter = "../../../adapter.py:make_world"'
+        )
+    write_native_task(repo / "robotwin/tasks", "lift", 'adapter = "../../adapter.py:make_world"')
+    (repo / "registry.toml").write_text(f'git_url = "{repo.as_uri()}"\n')
+    monkeypatch.chdir(repo)
+    for args in ([], ["--check"]):
+        result = runner.invoke(app, ["datasets", "registry", *args])
+        assert result.exit_code == 0, result.output
+    git(repo, "init", "-q")
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "datasets")
+
+    handler = partial(SimpleHTTPRequestHandler, directory=str(repo))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/registry.json"
+            monkeypatch.setattr(hub, "DEFAULT_REGISTRY", url)
+            monkeypatch.delenv("CHAMBER_REGISTRY")
+            client = HubClient.from_env()
+        finally:
+            server.shutdown()
+            thread.join()
+    assert client.registry.root is None
+    assert not any(row["available"] for row in client.rows())
+    for name, task, other in [
+        ("robotwin", "lift", "libero"),
+        ("libero-spatial", "spatial", "robotwin"),
+    ]:
+        entry = client.entry(name)
+        assert entry.git_url == repo.as_uri() and entry.git_commit_id is None
+        directory = client.resolve(entry.ref)
+        checkout = client.cache_path(entry)
+        assert directory == checkout / entry.path
+        assert not (checkout / other).exists()
+        assert not (checkout / "libero/tasks/goal").exists()
+        if name == "libero-spatial":
+            assert (directory / "tasks").is_symlink()
+        (selected,) = load_dataset(directory / "dataset.toml").task_dirs()
+        assert selected.name == task
+        cfg = native_world_config(selected)
+        adapter = adapter_file(cfg["adapter"], Path(cfg["task_dir"]), Path(cfg["root"]))
+        assert adapter.is_file() and adapter.read_text() == SUITE_ADAPTER
 
 
 @needs_git

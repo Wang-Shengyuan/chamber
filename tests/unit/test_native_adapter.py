@@ -523,7 +523,6 @@ def test_shared_file_adapter_suite_chamber_run_rl_and_eval(
 ) -> None:
     suite = make_slider_suite(tmp_path / "hub")
     monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(suite.parent))
-    monkeypatch.delenv("CHAMBER_REGISTRY", raising=False)
     jobs = tmp_path / "jobs"
     rl = runner.invoke(
         app,

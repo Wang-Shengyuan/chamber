@@ -43,8 +43,8 @@ from typing import Annotated, Any
 
 import typer
 
-from chamber.cli.run_config import HARNESS_POLICY, POLICIES, RolloutJobConfig
-from chamber.rollout.harnesses import RUNNERS, run_agent_episode
+from chamber.cli.run_config import EPISODE_HARNESSES, HARNESS_POLICY, POLICIES, RolloutJobConfig
+from chamber.rollout.harnesses import controller_options, run_agent_episode
 from chamber.rollout.session_bridge import agent_options
 from chamber.spec.resolve import ChamberTask, resolution_scope, resolve_task
 
@@ -89,9 +89,9 @@ def build_policy(name: str, *, url: str | None, model: str | None, chunk: int, s
         if not model:
             raise typer.BadParameter("--policy vla-lerobot needs --policy-model")
         return policies.VlaPolicyClient.from_lerobot_pretrained(model)
-    if name in RUNNERS:
+    if name in EPISODE_HARNESSES:
         raise typer.BadParameter(
-            f"--policy {name} is a coding harness, not a PolicyClient "
+            f"--policy {name} is an episode harness, not a PolicyClient "
             "(run_rollout drives it through run_world_harness_rollout)"
         )
     raise typer.BadParameter(f"--policy must be one of {POLICIES}, got {name!r}")
@@ -140,8 +140,8 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
             ensure_efe_image(task)
     worlds = [t for t in task_dirs if launches[t].kind != "build"]
     builds = [t for t in task_dirs if launches[t].kind == "build"]
-    harness_worlds = bool(worlds) and opts.get("policy") in RUNNERS
-    if builds and opts.get("policy") in RUNNERS and opts["policy"] != HARNESS_POLICY:
+    harness_worlds = bool(worlds) and opts.get("policy") in EPISODE_HARNESSES
+    if builds and opts.get("policy") in EPISODE_HARNESSES and opts["policy"] != HARNESS_POLICY:
         raise ValueError("build tasks need the mini-swe-agent harness")
     install = _harness_install(opts) if opts.get("policy") == HARNESS_POLICY or builds else None
     try:
@@ -173,7 +173,7 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         if opts.get(k) is not None
     }
     return EpisodeConfig(
-        harness=opts["policy"] if opts.get("policy") in RUNNERS else HARNESS_POLICY,
+        harness=opts["policy"] if opts.get("policy") in EPISODE_HARNESSES else HARNESS_POLICY,
         harness_runtime=opts.get("harness_runtime"),
         codex_multi_agent=opts.get("codex_multi_agent", False),
         guard_host_processes=opts.get("guard_host_processes", True),
@@ -500,12 +500,8 @@ def _job_gpu_pool(opts: dict[str, Any]) -> Any:
 async def run_world_harness_rollout(
     task_dirs: list[Path], opts: dict[str, Any], *, install: Any = None
 ) -> dict[str, Any]:
-    """World episodes through upstream mini-swe-agent on warm workers (`-a mini-swe-agent`).
-
-    Every episode checks a warm worker out of the pool, runs one
-    `run_mini_swe_agent_episode` on it (graded by the world's verifier) and returns it; only
-    a `WorkerCrashedError` (or a cancelled episode) returns it `broken` (replaced). Closes
-    the pool, and an `install` made here, before returning."""
+    """Run one agent or direct VLM session per worker lease."""
+    from chamber.rollout.episode import run_episode
     from chamber.rollout.scheduler import execution_order
     from chamber.rollout.wire import WorkerCrashedError
 
@@ -515,10 +511,14 @@ async def run_world_harness_rollout(
     out.mkdir(parents=True, exist_ok=True)
     model = opts.get("policy_model") or "default"
     specs = _world_specs(task_dirs, opts)
-    requests = [
-        replace(r, metadata=agent_options(r.metadata))
-        for r in _episode_requests([s.task_dir for s in specs], opts)
-    ]
+    direct = cfg.harness == "direct-vlm"
+    requests = _episode_requests([s.task_dir for s in specs], opts)
+    if direct:
+        requests = [
+            replace(r, metadata={**r.metadata, **controller_options(cfg)}) for r in requests
+        ]
+    else:
+        requests = [replace(r, metadata=agent_options(r.metadata)) for r in requests]
     owned = install is None and cfg.harness == HARNESS_POLICY
     if owned:
         install = _harness_install(opts)
@@ -530,15 +530,13 @@ async def run_world_harness_rollout(
         broken, episode, error = True, None, None
         try:
             async with _episode_route(base_url) as (route, api_key):
-                episode = await run_agent_episode(
-                    slot.worker,
-                    request,
-                    base_url=route,
-                    api_key=api_key,
-                    model=model,
-                    cfg=cfg,
-                    harness_install=install,
-                )
+                endpoint = {"base_url": route, "api_key": api_key, "model": model}
+                if direct:
+                    episode = await run_episode(slot.worker, request, config=cfg, **endpoint)
+                else:
+                    episode = await run_agent_episode(
+                        slot.worker, request, cfg=cfg, harness_install=install, **endpoint
+                    )
             broken = False
         except WorkerCrashedError as exc:  # The world died: the pool replaces the worker.
             error = f"{type(exc).__name__}: {exc}"

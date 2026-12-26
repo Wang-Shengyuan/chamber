@@ -1,16 +1,21 @@
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
+from chamber.cli.main import app
 from chamber.rollout.episode import EpisodeConfig, run_episode
 from chamber.rollout.harnesses import direct_vlm
 from chamber.rollout.protocol import PolicyError, RolloutRequest, StepResult
 from chamber.rollout.v1 import EpisodeOptions
 from chamber.rollout.wire import WorkerCrashedError
+from tests.unit.test_native_adapter import make_slider_suite
+from tests.unit.test_rollout_policies import MockServer
 
 
 class World:
@@ -62,6 +67,35 @@ def episode(world, replies, **options):
         )
     )
     return result, calls
+
+
+def test_cli_direct_vlm_uses_plugin_with_native_worker(tmp_path, monkeypatch):
+    class SliderPolicy(direct_vlm.DirectVLM):
+        def parse_action(self, text, reasoning):
+            assert text.startswith("move:")
+            return [1.0]
+
+    def installed(*, group, name):
+        assert (group, name) == ("chamber.direct_vlm", "slider")
+        return [SimpleNamespace(load=lambda: SliderPolicy)]
+
+    monkeypatch.setattr(direct_vlm, "entry_points", installed)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    task = make_slider_suite(tmp_path) / "slide-b"
+    server = MockServer()
+    try:
+        result = CliRunner().invoke(
+            app,
+            ["run", "-p", str(task), "--mode", "eval", "--env", "local",
+             "-a", "direct-vlm", "--harness-runtime", "slider", "--policy-url",
+             server.url + "/v1", "-m", "example", "-o", str(tmp_path), "--job-name", "test"],
+        )  # fmt: skip
+    finally:
+        server.close()
+    assert result.exit_code == 0, result.output
+    world = json.loads((tmp_path / "test/stats.json").read_text())["world"]
+    assert not world["failed"] and world["success_rate"] == 1
+    assert server.calls[0][2]["model"] == "example"
 
 
 def test_image_encoding_off_event_loop(monkeypatch):

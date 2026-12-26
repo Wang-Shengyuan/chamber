@@ -23,7 +23,7 @@ Build tasks (`kind = "build"`) in an `rl` job run upstream mini-swe-agent
 `policy_model` (an OpenAI-compatible endpoint), `max_turns` steps and `episode_timeout_s`
 seconds at most, graded by the task's verifier.
 
-`registry` (`--registry`, else `$CHAMBER_REGISTRY`) is the Chamber Hub `registry.json`
+`registry` (`--registry`, else `$CHAMBER_REGISTRY`, else the public Hub) is the `registry.json`
 that `dataset` names fall back to (`chamber.registry`). Native adapter tasks
 (`chamber.rollout.adapters`) run their worker in `world_python` (`--world-python`, else
 `$CHAMBER_WORLD_PYTHON`, else this interpreter), or with `sandbox: docker` in their
@@ -48,6 +48,8 @@ PHYSICS = ("auto", "native", "reference")
 # `docker`: native adapter tasks only (their `world.deps.docker_image`).
 SANDBOXES = ("auto", "local", "bwrap", "oci", "docker")
 POLICIES = ("random", "openai-vlm", "local-vlm", "vla-http", "vla-lerobot", *HARNESSES)
+# These policies own the whole episode rather than sampling individual actions.
+EPISODE_HARNESSES = (*RUNNERS, "direct-vlm")
 #: The `policy` that runs world episodes through the upstream coding harness.
 HARNESS_POLICY = "mini-swe-agent"
 # Keys `--mode eval` takes from a config file (the rest are rollout knobs).
@@ -242,7 +244,7 @@ class RolloutJobConfig:
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip
-        if self.harness in RUNNERS:
+        if self.harness in EPISODE_HARNESSES:
             opts["policy"] = self.harness
         if self.agent in HARNESSES:
             opts["policy"] = self.agent

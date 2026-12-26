@@ -16,12 +16,12 @@ Benchmarks live outside the framework, in a hub repository (e.g. `chamber-hub/`)
   `http(s)://` URL (fetched with `urllib`, cached under `<cache>/registries/`; a cached
   copy is used when the URL is unreachable).
 * `HubClient.resolve("name[@version]")` -> the local dataset dir (it holds `dataset.toml`
-  and/or task dirs). An entry without `git_url` in a local registry resolves to
-  `<registry dir>/<path>` (zero copy). An entry with `git_url` is fetched once into
+  and/or task dirs). An existing `<registry dir>/<path>` wins even with `git_url`
+  (zero copy). Otherwise a git entry is fetched once into
   `<cache>/datasets/<name>@<version>-<hash12>/` (`git fetch --depth 1` of the pinned
   commit, sparse checkout of `path`); a later call is a cache hit with no git call.
-* `$CHAMBER_REGISTRY` names the default registry; `$CHAMBER_CACHE_DIR` the cache root
-  (default `~/.cache/chamber`).
+* `$CHAMBER_REGISTRY` overrides the public Hub (empty disables it). `$CHAMBER_CACHE_DIR`
+  sets the cache root (default `~/.cache/chamber`).
 
 Harbor's `tasks` list (`RegistryTaskId`s) is kept on each entry for interoperability.
 Stdlib + pydantic only (no Harbor): it imports anywhere `chamber.datasets` does.
@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import urllib.request
 from collections.abc import Mapping, Sequence
 from itertools import islice
@@ -46,6 +47,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from chamber.spec.dataset import DATASET_FILE, DatasetError, load_dataset
 
 REGISTRY_ENV = "CHAMBER_REGISTRY"
+DEFAULT_REGISTRY = (
+    "https://raw.githubusercontent.com/tsinghua-fib-lab/chamber-hub/main/registry.json"
+)
 CACHE_DIR_ENV = "CHAMBER_CACHE_DIR"
 REGISTRY_FILE = "registry.json"
 #: Written into a materialized git dataset once its checkout is complete.
@@ -59,8 +63,19 @@ class HubError(LookupError):
 
 
 def build_registry(hub_root: Path) -> list[dict[str, Any]]:
-    """Build local Harbor entries, resolving suite symlinks to canonical task paths."""
+    """Build Harbor entries with canonical task paths and an optional public Git origin."""
     root = Path(hub_root).resolve()
+    # Keep publication independent of the contributor's fork, SSH remote or checkout SHA.
+    config = root / "registry.toml"
+    origin = {}
+    if config.is_file():
+        try:
+            url = tomllib.loads(config.read_text()).get("git_url")
+        except (OSError, ValueError) as exc:
+            raise HubError(f"{config}: {exc}") from exc
+        if not isinstance(url, str) or not url.strip():
+            raise HubError(f"{config}: expected a non-empty git_url")
+        origin = {"git_url": url}
     entries = []
     seen = set()
     for path in sorted(root.rglob(DATASET_FILE)):
@@ -80,6 +95,7 @@ def build_registry(hub_root: Path) -> list[dict[str, Any]]:
                 "name": dataset.name,
                 "version": dataset.version,
                 "description": dataset.description,
+                **origin,
                 "path": subpath,
                 "tasks": [{"name": Path(d).name, "path": d} for d in dirs],
             }
@@ -218,9 +234,15 @@ def _fetch_json(url: str, cache_dir: Path) -> Any:
             body = resp.read()
         data = json.loads(body)
     except (OSError, ValueError) as exc:
-        if cached.is_file():
+        try:
             return json.loads(cached.read_text())
-        raise HubError(f"cannot fetch registry {url}: {exc}") from None
+        except (OSError, ValueError):
+            hint = (
+                f"\nFor offline use, export {REGISTRY_ENV}=/path/to/local/chamber-hub"
+                if url == DEFAULT_REGISTRY
+                else ""
+            )
+            raise HubError(f"cannot fetch registry {url}: {exc}{hint}") from None
     cached.parent.mkdir(parents=True, exist_ok=True)
     cached.write_bytes(body)
     return data
@@ -252,6 +274,8 @@ def _git_ok(args: Sequence[str], cwd: Path) -> str:
 def _safe_subpath(path: str | None, where: str) -> str | None:
     if path is None or path in ("", "."):
         return None
+    if not isinstance(path, str):
+        raise HubError(f"{where}: expected a relative path, got {path!r}")
     parts = Path(path).parts
     if Path(path).is_absolute() or ".." in parts:
         raise HubError(f"{where}: path {path!r} must be relative, without '..'")
@@ -269,9 +293,17 @@ def git_checkout(entry: RegistryDatasetEntry, dest: Path) -> str:
     _git_ok(["init", "-q"], dest)
     _git_ok(["remote", "add", "origin", entry.git_url], dest)
     if sub is not None:
-        _git_ok(["sparse-checkout", "set", "--no-cone", f"/{sub}/"], dest)
+        # Suite manifests can link to tasks outside their own directory. Cone mode
+        # also keeps files along each ancestor path (shared adapter and defaults).
+        paths = {sub}
+        for task in entry.tasks:
+            path = _safe_subpath(task.get("path"), entry.ref)
+            if path and not Path(path).is_relative_to(sub):
+                paths.add(path)
+        _git_ok(["sparse-checkout", "set", "--cone", "--", *sorted(paths)], dest)
     want = entry.git_commit_id or "HEAD"
-    if _git(["fetch", "-q", "--depth", "1", "origin", want], dest).returncode == 0:
+    fetch = ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", want]
+    if _git(fetch, dest).returncode == 0:
         target = "FETCH_HEAD"
     else:
         _git_ok(["fetch", "-q", "origin"], dest)
@@ -302,9 +334,9 @@ class HubClient:
         registry: str | os.PathLike[str] | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> "HubClient | None":
-        """`registry` (a `--registry` value), else `$CHAMBER_REGISTRY`; None when neither."""
+        """CLI > environment > public Hub. An explicit empty string disables the Hub."""
         env = os.environ if environ is None else environ
-        source = registry or env.get(REGISTRY_ENV)
+        source = registry if registry is not None else env.get(REGISTRY_ENV, DEFAULT_REGISTRY)
         if not source:
             return None
         return cls(source, cache_dir=env.get(CACHE_DIR_ENV) or None)
@@ -316,14 +348,18 @@ class HubClient:
         """Where a git entry's checkout lives in the cache."""
         return self.cache_dir / "datasets" / entry.cache_key()
 
+    def _in_place(self, entry: RegistryDatasetEntry) -> Path | None:
+        root = self.registry.root
+        if root is None or (entry.path is None and entry.git_url):
+            return None
+        path = root / (_safe_subpath(entry.path, entry.ref) or ".")
+        return path if path.is_dir() else None
+
     def local_path(self, entry: RegistryDatasetEntry) -> Path | None:
         """The dataset dir if it is available without any fetch, else None."""
-        if entry.git_url is None:
-            if self.registry.root is None:
-                return None
-            sub = _safe_subpath(entry.path, entry.ref)
-            path = self.registry.root / sub if sub else self.registry.root
-            return path if path.is_dir() else None
+        local = self._in_place(entry)
+        if local is not None or entry.git_url is None:
+            return local
         checkout = self.cache_path(entry)
         if not (checkout / MARKER_FILE).is_file():
             return None
@@ -332,8 +368,11 @@ class HubClient:
 
     def resolve(self, ref: str) -> Path:
         """The local dir of dataset `ref`, fetching a git entry into the cache once."""
-        entry = self.entry(ref)
-        found = self.local_path(entry)
+        return self.pull(self.entry(ref))
+
+    def pull(self, entry: RegistryDatasetEntry, *, force: bool = False) -> Path:
+        """Use a local dataset in place or materialize the git checkout in the cache."""
+        found = self._in_place(entry) if force else self.local_path(entry)
         if found is not None:
             return found
         if entry.git_url is None:
@@ -343,16 +382,8 @@ class HubClient:
                     f"(registry {self.registry.source})"
                 )
             raise HubError(f"{entry.ref}: {self.registry.root / (entry.path or '')} is not a dir")
-        return self.pull(entry)
-
-    def pull(self, entry: RegistryDatasetEntry, *, force: bool = False) -> Path:
-        """Materialize a git entry into the cache (atomic: a temp dir renamed into place)."""
         checkout = self.cache_path(entry)
         sub = _safe_subpath(entry.path, entry.ref)
-        if entry.git_url is None:
-            return self.resolve(entry.ref)
-        if (checkout / MARKER_FILE).is_file() and not force:
-            return checkout / sub if sub else checkout
         checkout.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{entry.name}-", dir=checkout.parent))
         try:
@@ -402,6 +433,7 @@ class HubClient:
 
 __all__ = [
     "CACHE_DIR_ENV",
+    "DEFAULT_REGISTRY",
     "MARKER_FILE",
     "REGISTRY_ENV",
     "REGISTRY_FILE",

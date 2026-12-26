@@ -39,6 +39,12 @@ def _has_compose_cli() -> bool:
 HAS_COMPOSE_CLI = _has_compose_cli()
 
 
+@pytest.fixture(autouse=True)
+def offline_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests opt in to a specific registry or explicitly exercise the public default."""
+    monkeypatch.setenv("CHAMBER_REGISTRY", "")
+
+
 def pytest_runtest_setup(item: pytest.Item) -> None:
     if item.get_closest_marker("compose_cli") and not HAS_COMPOSE_CLI:
         pytest.skip("Harbor's compose lint needs the docker CLI + compose plugin")
