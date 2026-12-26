@@ -1,0 +1,38 @@
+{
+ "cam_head": {
+  "before": {
+   "mean_abs_diff": 20.66,
+   "psnr_db": 16.71,
+   "gray_80x60_correlation": 0.8226
+  },
+  "after": {
+   "mean_abs_diff": 16.58,
+   "psnr_db": 18.53,
+   "gray_80x60_correlation": 0.8663
+  }
+ },
+ "cam_left_wrist": {
+  "before": {
+   "mean_abs_diff": 24.43,
+   "psnr_db": 15.23,
+   "gray_80x60_correlation": 0.8238
+  },
+  "after": {
+   "mean_abs_diff": 17.22,
+   "psnr_db": 18.3,
+   "gray_80x60_correlation": 0.9272
+  }
+ },
+ "cam_right_wrist": {
+  "before": {
+   "mean_abs_diff": 23.32,
+   "psnr_db": 16.78,
+   "gray_80x60_correlation": 0.8078
+  },
+  "after": {
+   "mean_abs_diff": 12.49,
+   "psnr_db": 22.36,
+   "gray_80x60_correlation": 0.958
+  }
+ }
+}

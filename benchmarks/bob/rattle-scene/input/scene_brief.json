@@ -1,0 +1,8 @@
+{
+  "bulb_diameter_mm": 50.0,
+  "handle_diameter_mm": 14.0,
+  "height_mm": 120.0,
+  "image_height": 96,
+  "image_width": 128,
+  "units": "mm"
+}

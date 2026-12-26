@@ -1,0 +1,30 @@
+schema_version = "1.4"
+
+[task]
+name = "libero-spatial/spatial-0"
+description = "LIBERO-Spatial task 0: pick up the black bowl between the plate and the ramekin and place it on the plate."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mujoco@3.2"
+robot = "franka_panda"
+controller = "osc_pose"
+max_steps = 220
+world = { scene = { assets = [{ name = "libero-assets", version = "8f1084e", format = "mjcf", optional = true }] } }
+
+[metadata.chamber.source]
+benchmark = "libero"
+upstream_ref = "8f1084e"
+task = "libero_spatial/0"
+converter = "libero"
+
+[metadata.chamber.observe]
+cameras = ["agentview", "robot0_eye_in_hand"]
+image_hw = [256, 256]
+
+[metadata.chamber.verify]
+reward_keys = ["success", "grasped_black_bowl"]

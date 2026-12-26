@@ -1,0 +1,533 @@
+{
+  "wave": "D4",
+  "host": "5090b",
+  "gpu": "CUDA_VISIBLE_DEVICES=7, --gpu-ids 7",
+  "environment": "bwrap (--ek engine_image=never)",
+  "command": "chamber run -d <dataset> -a {oracle,nop} -e bwrap --gpu-ids 7 --jobs-dir /tmp/chamber-waved/d4/jobs --ek engine_image=never",
+  "chamber_src": "worktree src/ (patched) on PYTHONPATH",
+  "bugs_fixed": [
+    {
+      "file": "src/chamber/environments/bwrap/environment.py",
+      "symptom": "every build-task verifier scored 0: blender venv imported a stale chamber 0.1.0 wheel without chamber.runtime.verify_runner; bob/cadquery/sculta (no toolchain venv) fell back to chamber-dev whose editable chamber source is not bound into the sandbox (ModuleNotFoundError: chamber)",
+      "fix": "build tasks on the host OS bind the host's Chamber package read-only at /chamber/py/chamber and set PYTHONPATH=/chamber/py in agent and verifier sandboxes"
+    },
+    {
+      "file": "src/chamber/format/stage.py",
+      "symptom": "`chamber lint` / `chamber run -p` on a `chamber export --harbor` bundle failed with 10 chamber/v04-source findings (bundle treated as a 0.4 source with generated dirs)",
+      "fix": "is_staged_bundle(): a task.toml starting with STAGED_HEADER is a compiled Harbor bundle; is_v04_task() excludes it; export_task copies such bundles as-is"
+    }
+  ],
+  "matrix": [
+    {
+      "dataset": "chamber-blender",
+      "tasks": [
+        "chamber-blender/bracket-build",
+        "chamber-blender/scene-stack"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 19.7,
+      "nop_job_wall_s": 2.1,
+      "engine_path": "Blender 4.2.23 (agent build + verifier Cycles renders)"
+    },
+    {
+      "dataset": "3dcodebench",
+      "tasks": [
+        "3dcodebench/image-to-table"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 1.8,
+      "nop_job_wall_s": 1.6,
+      "engine_path": "pure-Python oracle generator; verifier silhouette"
+    },
+    {
+      "dataset": "4dcodebench",
+      "tasks": [
+        "4dcodebench/video-to-bounce"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 3.0,
+      "nop_job_wall_s": 1.6,
+      "engine_path": "pure-Python oracle simulator + mp4 encode"
+    },
+    {
+      "dataset": "blendergym",
+      "tasks": [
+        "blendergym/lighting-match"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 2.4,
+      "nop_job_wall_s": 1.4,
+      "engine_path": "Blender 4.2.23 (agent render)"
+    },
+    {
+      "dataset": "bob",
+      "tasks": [
+        "bob/rattle-scene"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 1.5,
+      "nop_job_wall_s": 1.4,
+      "engine_path": "pure-Python reference kernel (shipped oracle)"
+    },
+    {
+      "dataset": "cadquery",
+      "tasks": [
+        "cadquery/flange-mount"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 1.5,
+      "nop_job_wall_s": 1.5,
+      "engine_path": "pure-Python reference backend (no CadQuery venv on 5090b)"
+    },
+    {
+      "dataset": "sculta",
+      "tasks": [
+        "sculta/mcp-gear"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 1.4,
+      "nop_job_wall_s": 1.4,
+      "engine_path": "pure-Python oracle"
+    },
+    {
+      "dataset": "bob (real Bob v1.0.2 binary)",
+      "tasks": [
+        "bob/rattle-scene-realbob"
+      ],
+      "oracle_success_mean": 1.0,
+      "nop_success_mean": 0.0,
+      "oracle_job_wall_s": 1.6,
+      "nop_job_wall_s": 1.4,
+      "engine_path": "real /tmp/bob v1.0.2 (bob eval + path tracer) in bwrap"
+    }
+  ],
+  "trials": [
+    {
+      "dataset": "chamber-blender",
+      "job": "chamber-blender-oracle",
+      "agent": "oracle",
+      "task": "chamber-blender/bracket-build",
+      "trial": "bracket-build__cTSRa8G",
+      "success": 1.0,
+      "rewards": {
+        "watertight": 1.0,
+        "bbox_score": 1.0,
+        "thickness_score": 1.0,
+        "volume_score": 1.0,
+        "clearance_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 19.7,
+      "rc": 0
+    },
+    {
+      "dataset": "chamber-blender",
+      "job": "chamber-blender-oracle",
+      "agent": "oracle",
+      "task": "chamber-blender/scene-stack",
+      "trial": "scene-stack__fWs27fv",
+      "success": 1.0,
+      "rewards": {
+        "object_count": 1.0,
+        "dims_score": 1.0,
+        "color_score": 1.0,
+        "placement_score": 1.0,
+        "contact_score": 1.0,
+        "penetration_score": 1.0,
+        "stability_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 19.7,
+      "rc": 0
+    },
+    {
+      "dataset": "chamber-blender",
+      "job": "chamber-blender-nop",
+      "agent": "nop",
+      "task": "chamber-blender/bracket-build",
+      "trial": "bracket-build__NFpvrx5",
+      "success": 0.0,
+      "rewards": {
+        "watertight": 0.0,
+        "bbox_score": 0.0,
+        "thickness_score": 0.0,
+        "volume_score": 0.0,
+        "clearance_score": 0.0,
+        "consistency_score": 0.0,
+        "render_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 2.1,
+      "rc": 0
+    },
+    {
+      "dataset": "chamber-blender",
+      "job": "chamber-blender-nop",
+      "agent": "nop",
+      "task": "chamber-blender/scene-stack",
+      "trial": "scene-stack__6a5nZzK",
+      "success": 0.0,
+      "rewards": {
+        "object_count": 0.0,
+        "dims_score": 0.0,
+        "color_score": 0.0,
+        "placement_score": 0.0,
+        "contact_score": 0.0,
+        "penetration_score": 0.0,
+        "stability_score": 0.0,
+        "consistency_score": 0.0,
+        "render_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 2.1,
+      "rc": 0
+    },
+    {
+      "dataset": "3dcodebench",
+      "job": "3dcodebench-oracle",
+      "agent": "oracle",
+      "task": "3dcodebench/image-to-table",
+      "trial": "image-to-table__TrGze9j",
+      "success": 1.0,
+      "rewards": {
+        "mesh_valid": 1.0,
+        "bbox_score": 1.0,
+        "silhouette_score": 1.0,
+        "structure_score": 1.0,
+        "params_score": 1.0,
+        "code_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 1.8,
+      "rc": 0
+    },
+    {
+      "dataset": "3dcodebench",
+      "job": "3dcodebench-nop",
+      "agent": "nop",
+      "task": "3dcodebench/image-to-table",
+      "trial": "image-to-table__FBJnGow",
+      "success": 0.0,
+      "rewards": {
+        "mesh_valid": 0.0,
+        "bbox_score": 0.0,
+        "silhouette_score": 0.0,
+        "structure_score": 0.0,
+        "params_score": 0.0,
+        "code_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.6,
+      "rc": 0
+    },
+    {
+      "dataset": "4dcodebench",
+      "job": "4dcodebench-oracle",
+      "agent": "oracle",
+      "task": "4dcodebench/video-to-bounce",
+      "trial": "video-to-bounce__DYa3tHE",
+      "success": 1.0,
+      "rewards": {
+        "media_valid": 1.0,
+        "trajectory_score": 1.0,
+        "params_score": 1.0,
+        "physics_score": 1.0,
+        "video_score": 1.0,
+        "feature_score": 1.0,
+        "code_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 3.0,
+      "rc": 0
+    },
+    {
+      "dataset": "4dcodebench",
+      "job": "4dcodebench-nop",
+      "agent": "nop",
+      "task": "4dcodebench/video-to-bounce",
+      "trial": "video-to-bounce__Z6rb7Ya",
+      "success": 0.0,
+      "rewards": {
+        "media_valid": 0.0,
+        "trajectory_score": 0.0,
+        "params_score": 0.0,
+        "physics_score": 0.0,
+        "video_score": 0.0,
+        "feature_score": 0.0,
+        "code_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.6,
+      "rc": 0
+    },
+    {
+      "dataset": "blendergym",
+      "job": "blendergym-oracle",
+      "agent": "oracle",
+      "task": "blendergym/lighting-match",
+      "trial": "lighting-match__eSsevEm",
+      "success": 1.0,
+      "rewards": {
+        "edit_valid": 1.0,
+        "render_valid": 1.0,
+        "photometric_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 2.4,
+      "rc": 0
+    },
+    {
+      "dataset": "blendergym",
+      "job": "blendergym-nop",
+      "agent": "nop",
+      "task": "blendergym/lighting-match",
+      "trial": "lighting-match__pw7rR3Z",
+      "success": 0.0,
+      "rewards": {
+        "edit_valid": 0.0,
+        "render_valid": 0.0,
+        "photometric_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.4,
+      "rc": 0
+    },
+    {
+      "dataset": "bob",
+      "job": "bob-oracle",
+      "agent": "oracle",
+      "task": "bob/rattle-scene",
+      "trial": "rattle-scene__kkoME9E",
+      "success": 1.0,
+      "rewards": {
+        "watertight": 1.0,
+        "single_body": 1.0,
+        "height_score": 1.0,
+        "bulb_score": 1.0,
+        "handle_score": 1.0,
+        "render_valid": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 1.5,
+      "rc": 0
+    },
+    {
+      "dataset": "bob",
+      "job": "bob-nop",
+      "agent": "nop",
+      "task": "bob/rattle-scene",
+      "trial": "rattle-scene__WzjMzPX",
+      "success": 0.0,
+      "rewards": {
+        "watertight": 0.0,
+        "single_body": 0.0,
+        "height_score": 0.0,
+        "bulb_score": 0.0,
+        "handle_score": 0.0,
+        "render_valid": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.4,
+      "rc": 0
+    },
+    {
+      "dataset": "cadquery",
+      "job": "cadquery-oracle",
+      "agent": "oracle",
+      "task": "cadquery/flange-mount",
+      "trial": "flange-mount__oN4F5c6",
+      "success": 1.0,
+      "rewards": {
+        "watertight": 1.0,
+        "single_body": 1.0,
+        "diameter_score": 1.0,
+        "thickness_score": 1.0,
+        "bore_score": 1.0,
+        "bolt_count_score": 1.0,
+        "bolt_circle_score": 1.0,
+        "bolt_hole_score": 1.0,
+        "code_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 1.5,
+      "rc": 0
+    },
+    {
+      "dataset": "cadquery",
+      "job": "cadquery-nop",
+      "agent": "nop",
+      "task": "cadquery/flange-mount",
+      "trial": "flange-mount__b7cLWvF",
+      "success": 0.0,
+      "rewards": {
+        "watertight": 0.0,
+        "single_body": 0.0,
+        "diameter_score": 0.0,
+        "thickness_score": 0.0,
+        "bore_score": 0.0,
+        "bolt_count_score": 0.0,
+        "bolt_circle_score": 0.0,
+        "bolt_hole_score": 0.0,
+        "code_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.5,
+      "rc": 0
+    },
+    {
+      "dataset": "sculta",
+      "job": "sculta-oracle",
+      "agent": "oracle",
+      "task": "sculta/mcp-gear",
+      "trial": "mcp-gear__YDEbg8s",
+      "success": 1.0,
+      "rewards": {
+        "watertight": 1.0,
+        "single_body": 1.0,
+        "diameter_score": 1.0,
+        "thickness_score": 1.0,
+        "bore_score": 1.0,
+        "teeth_score": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 1.4,
+      "rc": 0
+    },
+    {
+      "dataset": "sculta",
+      "job": "sculta-nop",
+      "agent": "nop",
+      "task": "sculta/mcp-gear",
+      "trial": "mcp-gear__kqcEFDF",
+      "success": 0.0,
+      "rewards": {
+        "watertight": 0.0,
+        "single_body": 0.0,
+        "diameter_score": 0.0,
+        "thickness_score": 0.0,
+        "bore_score": 0.0,
+        "teeth_score": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.4,
+      "rc": 0
+    },
+    {
+      "dataset": "bob (real Bob v1.0.2 binary)",
+      "job": "bob-realbob-oracle",
+      "agent": "oracle",
+      "task": "bob/rattle-scene-realbob",
+      "trial": "rattle-scene-realbob__q3oEYgq",
+      "success": 1.0,
+      "rewards": {
+        "watertight": 1.0,
+        "single_body": 1.0,
+        "height_score": 1.0,
+        "bulb_score": 1.0,
+        "handle_score": 1.0,
+        "render_valid": 1.0,
+        "success": 1.0
+      },
+      "exception": null,
+      "job_wall_s": 1.6,
+      "rc": 0
+    },
+    {
+      "dataset": "bob (real Bob v1.0.2 binary)",
+      "job": "bob-realbob-nop",
+      "agent": "nop",
+      "task": "bob/rattle-scene-realbob",
+      "trial": "rattle-scene-realbob__v7wfmF8",
+      "success": 0.0,
+      "rewards": {
+        "watertight": 0.0,
+        "single_body": 0.0,
+        "height_score": 0.0,
+        "bulb_score": 0.0,
+        "handle_score": 0.0,
+        "render_valid": 0.0,
+        "success": 0.0
+      },
+      "exception": null,
+      "job_wall_s": 1.4,
+      "rc": 0
+    }
+  ],
+  "source_tree_pollution": {
+    "checked": "/mnt/workspace/chamber/repo_v04/benchmarks (248 paths, md5 of every file before vs after all runs)",
+    "new_or_removed_paths": 0,
+    "changed_files": 0,
+    "generated_dirs_environment_tests_chamber_pycache": 0
+  },
+  "harbor_export": {
+    "command": "chamber export -d chamber-blender --harbor --out /tmp/chamber-waved/d4/export",
+    "lint_findings": 0,
+    "bwrap_oracle_on_bundle": {
+      "bracket-build": 1.0,
+      "scene-stack": 1.0
+    },
+    "bundle_unchanged_after_run": true
+  },
+  "real_bob_binary": {
+    "version": "bob 1.0.2",
+    "bobbuildtool": {
+      "available": true,
+      "backend": "cli",
+      "seconds": 0.063,
+      "watertight": true,
+      "mesh": {
+        "faces": 4480,
+        "components": 1,
+        "genus": 0,
+        "volume": 78179.201235529,
+        "bbox_min": [
+          -25.0,
+          -25.0,
+          0.0
+        ],
+        "bbox_max": [
+          25.0,
+          25.0,
+          120.0
+        ],
+        "watertight": true
+      }
+    },
+    "task": "copy of benchmarks/bob/rattle-scene whose solve.sh runs `bob eval --json --out rattle.stl --render render.png scene.pipe` (CHAMBER_ENGINE_VENV_BOB=/tmp/chamber-waved/d4/envs/bob holding bin/bob)",
+    "script": "bob_rattle_scene.pipe"
+  },
+  "caveats": [
+    "3dcodebench, 4dcodebench, sculta and the shipped bob oracle are pure Python and never call Blender/Bob; only chamber-blender and blendergym exercise real Blender in these trials",
+    "cadquery oracle ran on its pure-Python reference backend: no CadQuery venv exists on 5090b and installing one was out of disk budget",
+    "no build task requests a GPU, so GPU 7 was leased but unused (gpu_ids=[] in the sandbox records)",
+    "first real-Bob attempt scored render_valid=0 (object cover 0.84 > 0.8 with Bob's default framing); an explicit camera brought cover to 0.68 and success to 1.0"
+  ],
+  "gallery": "build_bwrap_live_gallery.png"
+}

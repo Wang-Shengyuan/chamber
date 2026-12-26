@@ -1,0 +1,37 @@
+schema_version = "1.4"
+
+[task]
+name = "blendergym/upstream-lighting11"
+description = "BlenderGym lighting11 (upstream CVPR 2025 instance, verbatim): relight the real PBR shelf scene in the read-only upstream lighting_11_20.blend so its Camera1 render matches the upstream goal render; deliver edit.py, lighting.json and a 512x512 render.png."
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 300.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "blender@3.6"
+source = { benchmark = "blendergym", upstream_ref = "richard-guyunqi/BG_bench_data@e519b50a:bench_data/lighting11", task = "lighting/lighting11" }
+
+# Upstream single_render_script.py renders Cycles on a CUDA GPU; the oracle does the same
+# (the verifier only compares images and needs none).
+[metadata.chamber.resources]
+gpus = 1
+vram_gb = 4.0
+
+[metadata.chamber.verify]
+reward_keys = ["edit_valid", "render_valid", "params_score", "photometric_score", "success"]
+
+# Upstream bytes, verbatim and never committed: resolved from the host asset store
+# ($CHAMBER_ASSETS_DIR/<name>/<version>; on 5090b /mnt/oss/chamber-assets/upstream-3d4d/store).
+[metadata.chamber.build]
+inputs = [
+  { name = "scene.blend", version = "bg-lighting_11_20", format = "blend", sha256 = "fc660e117c86e334f3a729285930c0decb20003061dc27e2418f8551019c062f" },
+  { name = "start.py", version = "bg-lighting11", format = "python", sha256 = "c61646e969f26a2c93be734ef9c91aca47bd3e42de42c9a97d0fc4a77cb37650" },
+  { name = "target.png", version = "bg-lighting11-goal-render1", media_type = "image/png", format = "png", sha256 = "086694d424f9a650f8dce3a79c8fc599f5e8749c1c92cab81592225109c3d967" },
+]
+deliverables = ["edit.py", "lighting.json", "render.png"]
+media = { "render.png" = { type = "image", width = 512, height = 512 } }

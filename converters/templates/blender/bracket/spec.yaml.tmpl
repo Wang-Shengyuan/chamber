@@ -1,0 +1,36 @@
+# Parametric L-bracket. Units: millimetres, 1 Blender unit = 1 mm.
+# Frame: the base plate lies on z = 0 and spans +x / +y from the origin; the upright
+# wall stands at x = 0 (its outer face on the x = 0 plane).
+units: mm
+deliverables:
+  blend: bracket.blend   # the modelling file (one renderable mesh object: the bracket)
+  stl: bracket.stl       # the same solid exported as a closed, consistently wound STL
+bbox:
+  min: [0.0, 0.0, 0.0]
+  size: [60.0, 40.0, 50.0]   # dx (base length), dy (width), dz (wall height)
+  tolerance_mm: 0.5
+base_plate:
+  thickness: 5.0            # z in [0, 5] over x in [0, 60]
+  probe_xy: [52.5, 20.0]    # measured along z here
+wall:
+  thickness: 5.0            # x in [0, 5] over z in [0, 50]
+  probe_yz: [20.0, 30.0]    # measured along x here
+thickness_tolerance_mm: 0.3
+holes:                      # M6 clearance holes, straight through the base plate
+  - name: M6-a
+    center: [40.0, 10.0, 2.5]   # mid-depth point on the hole axis
+    axis: [0.0, 0.0, 1.0]
+    diameter: 6.6
+    length: 5.0
+    tolerance: 0.15             # radial: clear to d/2 - 0.15, material at d/2 + 0.65
+    wall: 0.5
+  - name: M6-b
+    center: [40.0, 30.0, 2.5]
+    axis: [0.0, 0.0, 1.0]
+    diameter: 6.6
+    length: 5.0
+    tolerance: 0.15
+    wall: 0.5
+volume:
+  target_mm3: 20657.9        # 60*40*5 + 5*40*45 - 2 * pi * 3.3^2 * 5
+  tolerance: 0.05            # relative

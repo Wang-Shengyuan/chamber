@@ -1,0 +1,17 @@
+# Meta-World {{upstream_ref}} {{env_name}} (MT1 task 0) as a chamber/0.4 native scene: MuJoCo's
+# built-in world runs it (no pack). Meta-World's frame: the Sawyer base at the origin, the
+# table top at z = 0, the hand starting at {{hand_init}}. Units: metres; box sizes are half
+# extents. `success` is Meta-World's reach criterion (hand within 5 cm of the goal).
+instruction: {{instruction_sentence}}
+control_freq: 80
+objects:
+  table: {aabb: [[-0.5, 0.35, -0.05], [0.5, 1.0, 0.0]], fixed: true, rgba: [0.45, 0.33, 0.25, 1]}
+regions:
+  goal: {pos: {{goal}}, size: [0.02, 0.02, 0.02], visible: true, rgba: [0.9, 0.1, 0.1, 1]}
+init_state:
+  ee: {{hand_init}}
+  gripper: 0.0
+cameras:
+  corner: {pos: [1.1, -0.1, 0.9], lookat: [0.0, 0.7, 0.1], fovy: 45}
+  topview: {pos: [0.0, 0.7, 1.5], lookat: [0.0, 0.7, 0.0], fovy: 45}
+success: distance_lt(robot0_eef, goal, 0.05)

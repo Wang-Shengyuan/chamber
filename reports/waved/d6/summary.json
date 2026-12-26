@@ -1,0 +1,157 @@
+{
+ "wave": "D6",
+ "host": "5090b",
+ "gpu": "CUDA_VISIBLE_DEVICES=7 (Kit activeGpu=7)",
+ "isaacsim": "5.1 (RoboDojo conda env)",
+ "kit_cache": "/mnt/workspace/chamber/cache/isaacsim51-kit",
+ "loader": "src/chamber/engines/isaacsim/usd_loader.py",
+ "robodojo_general_pickup": {
+  "scene_file": "@robodojo-repo/Assets/Eval_Layout/RoboDojo/arx_x5/0/general_pickup_33.json",
+  "resolved": "/root/robodojo_xjb/RoboDojo/Assets/Eval_Layout/RoboDojo/arx_x5/0/general_pickup_33.json",
+  "original": {
+   "stack": "RoboDojo EvalEnv (IsaacLab 2.3) layout 33",
+   "build_s": 17.2,
+   "total_s": 36.0,
+   "instruction": "Pick up the shiny red bell pepper by 10 cm."
+  },
+  "native": {
+   "build_s": 17.1,
+   "total_s": 26.7,
+   "bound_objects": 11,
+   "spawned_objects": [],
+   "robots": [
+    "/World/Robots/robot0",
+    "/World/Robots/robot1"
+   ],
+   "physics_dt": 0.004,
+   "fk_vs_usd_link6_err_m": 8.342035988049045e-08
+  },
+  "contact_physics": {
+   "pepper_settle_z": {
+    "z_init": 0.794680118560791,
+    "z_after_0p5s": 0.7939584255218506
+   },
+   "grasp_pose": {
+    "tilt_deg": 0,
+    "jaw_sign": 1.0,
+    "ik_err_m": 2.1900415157206648e-07
+   },
+   "pepper_lift_m": 0.1478,
+   "lifted_gt_10cm": true,
+   "finger_gap_on_pepper_m": [
+    0.0254,
+    0.0229
+   ],
+   "robot_object_joints_or_attachments": [],
+   "control_steps": 245
+  }
+ },
+ "mind2act_pr1": {
+  "scene_file": "@mind2act-mini/layers/PR1/medium/station/station-relocation/0000.usda",
+  "resolved": "/mnt/workspace/chamber/assets/mind2act-mini/layers/PR1/medium/station/station-relocation/0000.usda",
+  "original": {
+   "stack": "mind2act_eval 1.0.7 IsaacSimulator + X5Robot + PR1 build()",
+   "build_s": 26.4,
+   "ohm_start": 10.0,
+   "instruction": "Adjust the resistance between the left terminal and wiper to 28.5 ohm, then release the slider and keep that reading for 0.5 seconds."
+  },
+  "native": {
+   "build_s": 22.3,
+   "total_s": 24.8,
+   "bound_objects": {
+    "table": "/World/Worktable"
+   },
+   "spawned_objects": [
+    "rheostat",
+    "guide_bar"
+   ],
+   "robots": [
+    "/World/RobotLeft/Asset",
+    "/World/RobotRight/Asset"
+   ]
+  },
+  "tier2_hook_live": {
+   "on_reset": {
+    "ohm": 10.0,
+    "flags": {
+     "resistance_in_range": false
+    }
+   },
+   "carriage_q_final_m": 0.285,
+   "resistance_ohm_final": 28.4999,
+   "resistance_in_range": true,
+   "first_in_range_control_step": 14,
+   "trace_q_ohm_inrange_every_15": [
+    [
+     0.1154,
+     11.5396,
+     false
+    ],
+    [
+     0.28435,
+     28.4348,
+     true
+    ],
+    [
+     0.285,
+     28.4998,
+     true
+    ],
+    [
+     0.285,
+     28.4999,
+     true
+    ],
+    [
+     0.285,
+     28.4999,
+     true
+    ],
+    [
+     0.285,
+     28.4999,
+     true
+    ]
+   ],
+   "actuation": "PhysX prismatic-joint drive (stiffness 200) to 0.285 m for 3 s, then released 0.5 s; not a robot push"
+  }
+ },
+ "visual_parity": {
+  "RoboDojo general_pickup/33 - cam_head": {
+   "original": "robodojo/original_cam_head.png",
+   "native": "robodojo_native/native_start_cam_head.png",
+   "mean_abs_diff": 18.79,
+   "psnr_db": 18.25,
+   "gray_80x60_correlation": 0.8645
+  },
+  "RoboDojo general_pickup/33 - cam_left_wrist": {
+   "original": "robodojo/original_cam_left_wrist.png",
+   "native": "robodojo_native/native_start_cam_left_wrist.png",
+   "mean_abs_diff": 18.46,
+   "psnr_db": 18.05,
+   "gray_80x60_correlation": 0.9261
+  },
+  "RoboDojo general_pickup/33 - cam_right_wrist": {
+   "original": "robodojo/original_cam_right_wrist.png",
+   "native": "robodojo_native/native_start_cam_right_wrist.png",
+   "mean_abs_diff": 14.03,
+   "psnr_db": 21.44,
+   "gray_80x60_correlation": 0.9501
+  },
+  "Mind2Act PR1_medium_04b8 - cam_head": {
+   "original": "mind2act/original_head.png",
+   "native": "mind2act_native/native_start_cam_head.png",
+   "mean_abs_diff": 10.64,
+   "psnr_db": 18.49,
+   "gray_80x60_correlation": 0.8924
+  },
+  "Mind2Act PR1_medium_04b8 - cam_left_wrist": {
+   "original": "mind2act/original_left_wrist.png",
+   "native": "mind2act_native/native_start_cam_left_wrist.png",
+   "mean_abs_diff": 13.35,
+   "psnr_db": 16.6,
+   "gray_80x60_correlation": 0.8572
+  }
+ },
+ "gallery": "reports/waved/d6/isaac_original_parity_gallery.png"
+}

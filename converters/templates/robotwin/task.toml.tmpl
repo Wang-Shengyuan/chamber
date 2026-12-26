@@ -1,0 +1,28 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "maniskill3@3.0"
+robot = "aloha_dual"
+controller = "bimanual_ee"
+max_steps = {{max_steps}}
+# A head camera and one wrist camera per arm, each at its own resolution.
+observe = { cameras = ["head_camera", "left_wrist", "right_wrist"], image_hw = [120, 160], camera_hw = { left_wrist = [64, 64], right_wrist = [64, 64] } }
+
+[metadata.chamber.source]
+benchmark = "robotwin"
+upstream_ref = "robotwin-2.0"
+task = "{{source_task}}"
+converter = "robotwin"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}
+stages = {{stages}}

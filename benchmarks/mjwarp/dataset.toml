@@ -1,0 +1,9 @@
+[dataset]
+name = "mjwarp"
+version = "1.0"
+description = "MuJoCo Warp (GPU-batched MuJoCo) Unitree G1 humanoid balance on Chamber's native vectorized MuJoCo Warp world."
+kind = "world"
+engines = ["mjwarp@0.1"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

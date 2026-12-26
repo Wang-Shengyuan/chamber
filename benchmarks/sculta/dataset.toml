@@ -1,0 +1,9 @@
+[dataset]
+name = "sculta"
+version = "1.0"
+description = "Sculta (headless polyhedral / B-rep modeller over MCP): parametric parts checked as watertight meshes."
+kind = "build"
+engines = ["sculta@0.1"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

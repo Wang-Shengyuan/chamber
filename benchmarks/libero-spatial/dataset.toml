@@ -1,0 +1,9 @@
+[dataset]
+name = "libero-spatial"
+version = "1.0"
+description = "LIBERO-Spatial (MuJoCo, Franka Panda): pick the black bowl a spatial relation names and place it on the plate; native chamber/0.4 scenes."
+kind = "world"
+engines = ["mujoco@3.2"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

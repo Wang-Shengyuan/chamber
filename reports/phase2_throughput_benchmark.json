@@ -1,0 +1,1191 @@
+{
+  "host": "5090b",
+  "date_utc": "2026-12-22",
+  "device": "RTX 5090",
+  "wheel_sha256": "db7bb0e7eafb7546d6aa1b595341d0747228d7dae9f3a05a4648c602ba9ea59d",
+  "original_phase2_wheel_sha256": "fc1e282bbb64efb9641f27853d9030f50dd8f57418e81631d6d9c255dad6f93c",
+  "skycap_entry_sha256": "69c898f1201730686344fed27c6a774a9ff83ca81be65b2cabd44e70bca7ffdd",
+  "installed_environments": [
+    "hub-test-venv",
+    "skyrl-venv"
+  ],
+  "method": {
+    "seed": 0,
+    "steps_per_lane": 5,
+    "cpu_threads_per_worker": 16,
+    "timing": "Wall time from first action to final observation via AdapterHandler. Excludes startup, reset, verifier and trace export. Short runs, not a sustained throughput estimate.",
+    "chunk": "After a warmup action, reset to the same seed. Compare five single steps against one five-action chunk. Each trial repeats the listed action. Compare final worker proprioception and full verified grades. Camera errors are per-channel mean absolute differences in 0–255 units.",
+    "repetitions": "Rates pool the same number of steps per trial over total elapsed time. Both RoboTwin trials are included. LIBERO also seeds Python and NumPy before each reset.",
+    "reset_history": "RoboDojo uses separate processes with matched reset counts. The additional same-process trial below compares the second reset with the third. It shows a small nonzero state difference and larger image differences.",
+    "cache": "Replay matched five-step scalar traces with reward cache disabled and enabled. Compare worker proprioception at all steps and official grades at the end. This does not cover every internal rigid-body pose.",
+    "gate": "Eight tiled lanes are allowed for RL only. RGB equivalence was not established. See multi_env_isolation for the current timing and historical comparisons.",
+    "scaling": "GPU 6, one warmup step then five rendered ticks without another reset. Count executed lane actions over the union of overlapping worker intervals. VRAM is the largest whole-device sample taken before and after timing, not a peak. Only the two-process run uses the shared render pacer.",
+    "http": "GPU 4, bearer-authenticated loopback POST /v1/rollout, direct harness, real LIBERO libero-spatial-0, seeds 0 and 1, chunk 2. Deterministic OpenAI-compatible endpoint checks PNG signatures and records frame byte lengths. No A800 network or model training involved.",
+    "limitations": "All live grades were unsuccessful with reward zero. Positive success was covered by synthetic tests only. Current camera capture does not imply bitwise-identical pixels on the ray tracer. Throughput at eight lanes is experimental and rejected for production."
+  },
+  "skip_intermediate_renders": {
+    "LIBERO": {
+      "task": "libero-spatial-0",
+      "gpu": 4,
+      "repeated_action": [
+        0.15,
+        0,
+        0.1,
+        0,
+        0,
+        0,
+        -1
+      ],
+      "baseline_steps_s": 55.539846321950094,
+      "chunk_steps_s": 58.41807013963845,
+      "speedup": 1.0518226824216264,
+      "grade_equal": true,
+      "max_abs_proprio_diff": 0,
+      "runs": [
+        {
+          "chunk_steps_s": 58.41807013963845,
+          "chunk_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "max_abs_proprio_diff": 0,
+          "mean_abs_pixel_diff_255": {
+            "agentview": 0,
+            "wrist": 0
+          },
+          "baseline_steps_s": 55.539846321950094,
+          "speedup": 1.0518226824216264,
+          "baseline_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "grade_equal": true
+        }
+      ]
+    },
+    "RoboDojo": {
+      "task": "stack_blocks",
+      "gpu": 6,
+      "repeated_action": [
+        0.10000000000051157,
+        -1.1561168578941706e-15,
+        1.7672687317415835e-17,
+        7.853411024860463e-16,
+        -9.987140238074121e-13,
+        2.5006567996865847e-12,
+        1,
+        -0.09999999999948844,
+        -1.1561144226744473e-15,
+        1.7668519981489792e-17,
+        7.853378731729349e-16,
+        -9.987125059243707e-13,
+        2.5006539807609363e-12,
+        1
+      ],
+      "baseline_steps_s": 8.24615748483491,
+      "chunk_steps_s": 13.370898070495045,
+      "speedup": 1.6214701326144674,
+      "grade_equal": true,
+      "max_abs_proprio_diff": 0,
+      "runs": [
+        {
+          "max_abs_proprio_diff": 0,
+          "mean_abs_pixel_diff_255": {
+            "cam_head": 1.048955078125,
+            "cam_left_wrist": 1.4020518663194443,
+            "cam_right_wrist": 1.7251150173611112
+          },
+          "chunk_steps_s": 13.370898070495045,
+          "chunk_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "raw_score": 0,
+              "steps": 5
+            }
+          },
+          "baseline_steps_s": 8.24615748483491,
+          "speedup": 1.6214701326144674,
+          "baseline_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "raw_score": 0,
+              "steps": 5
+            }
+          },
+          "grade_equal": true
+        }
+      ]
+    },
+    "RoboTwin": {
+      "task": "lift_pot",
+      "gpu": 5,
+      "repeated_action": [
+        0.09999996983384776,
+        -5.666987590302597e-7,
+        -0.000004835828804061748,
+        7.701128623693876e-8,
+        4.63164752773082e-7,
+        -8.158995683515968e-7,
+        1,
+        -0.10000003258066884,
+        -5.65274206110189e-7,
+        -0.000004838918357563671,
+        7.693390813301448e-8,
+        4.6469963876916154e-7,
+        -8.163781899384048e-7,
+        1
+      ],
+      "baseline_steps_s": 11.544839626155117,
+      "chunk_steps_s": 14.094564166197548,
+      "speedup": 1.2208540458427823,
+      "grade_equal": true,
+      "max_abs_proprio_diff": 0,
+      "runs": [
+        {
+          "chunk_steps_s": 11.655714746150508,
+          "chunk_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "max_abs_proprio_diff": 0,
+          "mean_abs_pixel_diff_255": {
+            "left_camera": 0,
+            "right_camera": 0,
+            "head_camera": 0,
+            "front_camera": 0
+          },
+          "baseline_steps_s": 11.891705520362336,
+          "speedup": 0.980155010245777,
+          "baseline_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "grade_equal": true
+        },
+        {
+          "chunk_steps_s": 17.824088079842376,
+          "chunk_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "max_abs_proprio_diff": 0,
+          "mean_abs_pixel_diff_255": {
+            "left_camera": 0,
+            "right_camera": 0,
+            "head_camera": 0,
+            "front_camera": 0
+          },
+          "baseline_steps_s": 11.217635495480357,
+          "speedup": 1.5889345029105102,
+          "baseline_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "grade_equal": true
+        }
+      ]
+    },
+    "RoboCasa": {
+      "task": "OpenDrawer",
+      "gpu": 3,
+      "repeated_action": [
+        0.1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "baseline_steps_s": 25.360284561871868,
+      "chunk_steps_s": 23.41122780357641,
+      "speedup": 0.9231453119723355,
+      "grade_equal": true,
+      "max_abs_proprio_diff": 0,
+      "runs": [
+        {
+          "chunk_steps_s": 23.41122780357641,
+          "chunk_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "max_abs_proprio_diff": 0,
+          "mean_abs_pixel_diff_255": {
+            "left": 0,
+            "right": 0,
+            "wrist": 0
+          },
+          "baseline_steps_s": 25.360284561871868,
+          "speedup": 0.9231453119723355,
+          "baseline_grade": {
+            "reward": 0,
+            "success": false,
+            "breakdown": {
+              "success": 0,
+              "steps": 5
+            }
+          },
+          "grade_equal": true
+        }
+      ]
+    }
+  },
+  "robodojo_same_process_additional_reset": {
+    "chunk_steps_s": 11.369614428486553,
+    "chunk_grade": {
+      "reward": 0,
+      "success": false,
+      "breakdown": {
+        "success": 0,
+        "raw_score": 0,
+        "steps": 5
+      }
+    },
+    "max_abs_proprio_diff": 9.805489753489383e-13,
+    "mean_abs_pixel_diff_255": {
+      "cam_head": 12.994603949652777,
+      "cam_left_wrist": 13.826956380208333,
+      "cam_right_wrist": 12.423522135416667
+    },
+    "baseline_steps_s": 8.24615748483491,
+    "speedup": 1.3787772607297197,
+    "baseline_grade": {
+      "reward": 0,
+      "success": false,
+      "breakdown": {
+        "success": 0,
+        "raw_score": 0,
+        "steps": 5
+      }
+    },
+    "grade_equal": true
+  },
+  "reward_read_cache": {
+    "max_abs_proprio_diff": 0,
+    "reward_diff": 0,
+    "grade_equal": true,
+    "cached_steps_s": 8.24615748483491,
+    "uncached_steps_s": 8.08152871115765
+  },
+  "multi_env_isolation": {
+    "max_envs": 8,
+    "verdict": "Reusing native tiled cameras reduced second-reset growth from 6024 to 95 MiB. Across three resets throughput fell from 42.1 to 38.2 steps/s and memory rose by 1059 MiB, remaining above the 22 GiB target. Both eval lifecycles use one environment per worker.",
+    "native_tiled_recheck": {
+      "gpu": 6,
+      "task": "stack_blocks",
+      "adapter_commit": "029965c",
+      "spacing_m": 12.0,
+      "reset_subtrees": ["Rooms"],
+      "render_pace_ms": 105,
+      "workers": 2,
+      "num_envs_per_worker": 8,
+      "warmup_steps_per_lane": 1,
+      "timed_steps_per_lane": 20,
+      "resets": [
+        {
+          "reset": 1,
+          "seed": 0,
+          "wall_seconds": 7.594144739909098,
+          "steps_s": 42.13772728327409,
+          "vram_mib": 23993,
+          "max_abs_proprio_diff": 7.057679e-10
+        },
+        {
+          "reset": 2,
+          "seed": 1,
+          "wall_seconds": 8.226809325860813,
+          "steps_s": 38.897218511444805,
+          "vram_mib": 24088,
+          "max_abs_proprio_diff": 4.4792614e-10,
+          "head_rgb_mae_vs_previous": 3.777741,
+          "min_rgb_delta_cosine_vs_scalar": 0.933060
+        },
+        {
+          "reset": 3,
+          "seed": 0,
+          "wall_seconds": 8.372317363042384,
+          "steps_s": 38.22119804160367,
+          "vram_mib": 25052,
+          "max_abs_proprio_diff": 4.802132e-10,
+          "head_rgb_mae_vs_previous": 2.715776,
+          "min_rgb_delta_cosine_vs_scalar": 0.928495
+        }
+      ],
+      "before_guard": {
+        "first_reset_steps_s": 43.195019056526924,
+        "first_reset_vram_mib": 25016,
+        "second_reset_vram_mib": 31040
+      },
+      "max_abs_proprio_diff": 7.057679e-10,
+      "reference": "Separate scalar replay of the same seed sequence and repeated action. Compare 14 proprioception values at each of 20 timed steps for all 16 lanes per reset. After warmup, all 16 head RGB frames changed on both transitions. Compare signed RGB changes against scalar changes by cosine similarity where any scalar channel changed by more than 60 of 255. Wrist images were not checked.",
+      "warm_eval": {
+        "lifecycle": "warm_reset",
+        "worker_boots": 1,
+        "num_envs": 1,
+        "sim_steps": 5,
+        "failed_episodes": 0
+      },
+      "measurement": "Two persistent AdapterHandler workers on 5090b with the installed wheel and synced adapter. Each retained three tiled cameras after every reset. Count 320 lane actions from earliest start to latest finish per round. Whole-device VRAM matched before and after each timed interval. Three resets do not establish steady-state memory."
+    },
+    "historical_scope": "The method, diagnostics and tasks below describe earlier experiments. The after measurements used separate render products, removed in the current wheel.",
+    "historical_wheel_sha256": "b351a8c520d1aef70d85ff515963cd2a5c11f1a523582184ce58527dd4b8f879",
+    "method": {
+      "reference": "GPU 6 diagnostic, seed 0. After one warmup step, reset to seed 0 and replay the five identical actions from skip_intermediate_renders.RoboDojo.repeated_action. Compare five post-step observations on the second reset. Repeat without process restart for reset 3. Native noise uses a second independent scalar process at reset 2.",
+      "release": "New wheel with build_handler and the synced hub. For probes only, override the allowed width in memory and set pacing to zero outside paired runs. Workers ran on GPUs 1–7 of 5090b. Scalar A and B on GPU 1 or 2, width 2 on GPU 3 or 2, width 4 on GPU 3, width 8 on GPU 4 or 5. Single-process timing on GPU 6 or 7, paired on GPU 4 or 5.",
+      "gate": "Require max absolute proprioception error <= 1e-5 and maximum first/last lane RGB MAE <= max(1.0, measured native MAE). No additive tolerance. The gate uses equal-sized RGB frames across five steps. Reset history is reported separately. Only seed 0 was tested, not all layouts or mixed seeds.",
+      "fields": "mae and camera_mae_255 are mean absolute uint8-channel errors. pose is the maximum absolute proprioception difference. Camera arrays are ordered head, left wrist, right wrist. capture and scalar timings pool five rendered steps per reset, with device samples in MiB.",
+      "timing": "throughput uses one warmup action then 20 rendered ticks per process on first reset. Steps/s counts lane actions over wall time, including the union of process intervals at 2x8 with 105 ms render pacing. MiB is the maximum whole-device sample immediately before or after timing. Different GPUs sometimes ran simultaneous probes. Short trials, not a controlled sustained-load estimate.",
+      "light_fixture": "None of the 9,720 non-sidecar JSON files under Assets/Eval_Layout specified Light. For align_blocks only, inject one Sphere in memory into the saved layout before upstream selection and Light.reset(). XYZ ranges [-0.3,0.3], [-0.2,0.2], [1.65,1.85] m, zero rotation, RGB [0.7,1], intensity [8000,14000], radius [0.06,0.09]. Seed 0 produced intensity 11500.2919921875 in every lane. This is a controlled variant, not an unmodified randomized-light task.",
+      "runtime": "Dataset limit 2, 1.0 GiB incremental reservation per lane, render pace 105 ms, CPU budget 16. The standalone timing harness set OMP, MKL and OpenBLAS to 16 threads. Kit inherited the adapter default PXR limit of 8.",
+      "history": "The original 16.301 first/last gate and the 12.995 head-camera reset result are retained below in vector_equivalence and robodojo_same_process_additional_reset. New runs compare all five frames for both resets, without a chunked action."
+    },
+    "diagnostics": {
+      "reset": "Reload runs every time. The asset named Simple_Room_nolight contains a RectLight at intensity 15000. Upstream deletes Room but creates Rooms. The number of coincident room lights per lane rose from 2 to 3 on resets 2 and 3. Clearing the temporary Rooms subtree before rebuilding keeps it at one. The upstream camera reset also appended new render products. Reusing the same camera initializer limits growth.",
+      "optics": "No neighboring table was visible in the inspected images. Changes spanned the table and both wrist cameras. With lane 7 fixed after reset 3, sample after 20 stationary captures, then after setting sibling light intensities to zero, then after hiding sibling geometry. Compare to the last scalar frame at reset 3. These interventions also change RTX sampling. They do not isolate dome shadows alone.",
+      "tiling": "With one shared stage at 12 m and no physics advance, head-camera MAE between lanes 0 and 7 was 8.19 tiled and 0.78 using two single-camera products. Reversing the tile order moved the large scalar error to the last tile (8.85 vs 1.61). The residual follows tile position even with linked lights. Capture settings showed auto-exposure off and RTSubframes 3. Disabling GI or changing antialiasing did not resolve it.",
+      "spacing": "Use 12 m cloner pitch and retain 7 m ground tiles. With links and shared tiles, 32 m still gave 7.148475043402779 on stack_blocks lane 7 and unstable physics on align_blocks lanes 0 and 6. No renderer quality overrides shipped.",
+      "runtime": "Final worker reuses products on soft resets, allocates one product per camera per lane, binds both USD collections under each lane, leaves the global dome intact and restores outer RNG state around the per-lane callback. Distinct per-lane dome textures are not provided."
+    },
+    "tasks": {
+      "stack_blocks": {
+        "before": {
+          "scalar": {
+            "native": {
+              "mae": 0.4313011429398148,
+              "pose": 0,
+              "cameras": [
+                0.4597816840277778,
+                0.40651779513888886,
+                0.4276039496527778
+              ]
+            },
+            "reset_2_vs_3": {
+              "mae": 13.174458188657411,
+              "pose": 1.4406396076083183e-9,
+              "cameras": [
+                13.020106553819446,
+                13.556047309027779,
+                12.947220703125002
+              ]
+            },
+            "mib_by_reset": [
+              9403,
+              9629
+            ],
+            "steps_s": 7.68014861676745,
+            "light_count": [
+              3,
+              4
+            ]
+          },
+          "eight": {
+            "passed": false,
+            "max_abs_proprio_diff": 7.450580596923828e-9,
+            "mean_abs_pixel_diff_255": 16.14188404224537,
+            "excess_pixel_diff_255": 15.710582899305555,
+            "pixel_limit_255": 1,
+            "lanes": {
+              "0": {
+                "max_abs_proprio_diff": 7.450580596923828e-9,
+                "mean_abs_pixel_diff_255": 2.5748801359953704,
+                "excess_pixel_diff_255": 2.1435789930555558,
+                "camera_mae_255": [
+                  2.729859809027778,
+                  2.4396638454861113,
+                  2.5551167534722223
+                ],
+                "reset_2_vs_3": {
+                  "mae": 12.704031322337963,
+                  "pose": 7.450580596923828e-9,
+                  "cameras": [
+                    12.465856770833334,
+                    12.892579644097221,
+                    12.753657552083332
+                  ]
+                }
+              },
+              "7": {
+                "max_abs_proprio_diff": 1.4988472685217857e-9,
+                "mean_abs_pixel_diff_255": 16.14188404224537,
+                "excess_pixel_diff_255": 15.710582899305555,
+                "camera_mae_255": [
+                  18.723920355902777,
+                  12.864041015625,
+                  16.83769075520833
+                ],
+                "reset_2_vs_3": {
+                  "mae": 4.4089149305555555,
+                  "pose": 7.450580596923828e-9,
+                  "cameras": [
+                    4.391508029513889,
+                    5.789875,
+                    3.0453617621527775
+                  ]
+                }
+              }
+            }
+          },
+          "capture": {
+            "mib_by_reset": [
+              15592,
+              18682
+            ],
+            "steps_s": 15.049327716707026,
+            "light_count": [
+              17,
+              25
+            ]
+          },
+          "lane7_fixed_frame_mae": {
+            "steady": 24.061216362847222,
+            "nolights": 23.242642505787035,
+            "hide": 11.058515263310184
+          },
+          "throughput": {
+            "1x1": {
+              "steps_s": 8.958143251153498,
+              "vram_mib": 8691
+            },
+            "1x8": {
+              "steps_s": 21.578324064179146,
+              "vram_mib": 12623
+            },
+            "2x8": {
+              "steps_s": 37.110105929178474,
+              "vram_mib": 24153
+            }
+          }
+        },
+        "linked_tiled": {
+          "worst_mae_at_7m": 8.853112847222222,
+          "worst_mae_at_12m": {
+            "2": 4.012093967013889,
+            "4": 12.15729542824074,
+            "8": 8.592879340277777
+          },
+          "warm_eight": {
+            "steps_s": 21.00246087304442,
+            "vram_mib": 12655
+          }
+        },
+        "after": {
+          "scalar": {
+            "native": {
+              "mae": 0.867068214699074,
+              "pose": 0,
+              "cameras": [
+                0.8966605902777778,
+                0.8265392795138888,
+                0.8780047743055557
+              ]
+            },
+            "reset_2_vs_3": {
+              "mae": 1.1762601996527777,
+              "pose": 1.4406396076083183e-9,
+              "cameras": [
+                1.2013300781249998,
+                1.1405627170138888,
+                1.1868878038194446
+              ]
+            },
+            "mib_by_reset": [
+              8600,
+              8602
+            ],
+            "steps_s": 8.308609767930985,
+            "light_count": [
+              2,
+              2
+            ]
+          },
+          "by_width": {
+            "2": {
+              "passed": true,
+              "max_abs_proprio_diff": 7.450580596923828e-9,
+              "mean_abs_pixel_diff_255": 0.9887057291666667,
+              "excess_pixel_diff_255": 0.12163751446759263,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 0.9887057291666667,
+                  "excess_pixel_diff_255": 0.12163751446759263,
+                  "camera_mae_255": [
+                    1.0435933159722222,
+                    0.9403567708333334,
+                    0.9821671006944446
+                  ]
+                },
+                "1": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 0.9529171730324074,
+                  "excess_pixel_diff_255": 0.08584895833333339,
+                  "camera_mae_255": [
+                    1.0211666666666666,
+                    0.862632595486111,
+                    0.9749522569444444
+                  ]
+                }
+              }
+            },
+            "4": {
+              "passed": false,
+              "max_abs_proprio_diff": 1.57160684466362e-9,
+              "mean_abs_pixel_diff_255": 1.1429384403935186,
+              "excess_pixel_diff_255": 0.2758702256944445,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 1.57160684466362e-9,
+                  "mean_abs_pixel_diff_255": 1.1429384403935186,
+                  "excess_pixel_diff_255": 0.2758702256944445,
+                  "camera_mae_255": [
+                    1.2824958767361112,
+                    1.0193183593750001,
+                    1.1270010850694445
+                  ]
+                },
+                "3": {
+                  "max_abs_proprio_diff": 1.57160684466362e-9,
+                  "mean_abs_pixel_diff_255": 1.0583879484953704,
+                  "excess_pixel_diff_255": 0.1913197337962964,
+                  "camera_mae_255": [
+                    1.1916996527777777,
+                    0.9556115451388889,
+                    1.0278526475694445
+                  ]
+                }
+              }
+            },
+            "8": {
+              "passed": false,
+              "max_abs_proprio_diff": 7.450580596923828e-9,
+              "mean_abs_pixel_diff_255": 1.515205439814815,
+              "excess_pixel_diff_255": 0.6481372251157409,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 1.3271725983796296,
+                  "excess_pixel_diff_255": 0.4601043836805556,
+                  "camera_mae_255": [
+                    1.5860683593750002,
+                    1.1736069878472222,
+                    1.2218424479166665
+                  ],
+                  "reset_2_vs_3": {
+                    "mae": 1.285167751736111,
+                    "pose": 1.6880221664905548e-9,
+                    "cameras": [
+                      1.3251204427083334,
+                      1.2046017795138888,
+                      1.325781032986111
+                    ]
+                  }
+                },
+                "7": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 1.515205439814815,
+                  "excess_pixel_diff_255": 0.6481372251157409,
+                  "camera_mae_255": [
+                    1.4693624131944445,
+                    1.4806223958333333,
+                    1.5956315104166667
+                  ],
+                  "reset_2_vs_3": {
+                    "mae": 1.2659630353009261,
+                    "pose": 1.6880221664905548e-9,
+                    "cameras": [
+                      1.3359622395833333,
+                      1.152244140625,
+                      1.3096827256944443
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "capture": {
+            "2": {
+              "mib_by_reset": [
+                9482
+              ],
+              "steps_s": 11.888497647339191,
+              "light_count": [
+                3
+              ]
+            },
+            "4": {
+              "mib_by_reset": [
+                10193
+              ],
+              "steps_s": 13.426427490665498,
+              "light_count": [
+                5
+              ]
+            },
+            "8": {
+              "mib_by_reset": [
+                11547,
+                11587
+              ],
+              "steps_s": 15.068026586739883,
+              "light_count": [
+                9,
+                9
+              ]
+            }
+          },
+          "throughput": {
+            "1x1": {
+              "steps_s": 8.810839481040052,
+              "vram_mib": 8691
+            },
+            "1x8": {
+              "steps_s": 12.21961219803586,
+              "vram_mib": 11200
+            },
+            "2x8": {
+              "steps_s": 29.48207715081541,
+              "vram_mib": 22525
+            }
+          }
+        }
+      },
+      "align_blocks": {
+        "before": {
+          "scalar": {
+            "native": {
+              "mae": 0.9729014756944445,
+              "pose": 0,
+              "cameras": [
+                0.9903439670138889,
+                0.9413409288194444,
+                0.98701953125
+              ]
+            },
+            "reset_2_vs_3": {
+              "mae": 13.012278356481481,
+              "pose": 9.167706593871117e-10,
+              "cameras": [
+                12.831219401041665,
+                13.343623914930555,
+                12.861991753472221
+              ]
+            },
+            "mib_by_reset": [
+              8826,
+              9436
+            ],
+            "steps_s": 7.580466982037862,
+            "light_count": [
+              4,
+              5
+            ]
+          },
+          "eight": {
+            "passed": false,
+            "max_abs_proprio_diff": 1.4901161193847656e-8,
+            "mean_abs_pixel_diff_255": 14.924465856481481,
+            "excess_pixel_diff_255": 13.951564380787037,
+            "pixel_limit_255": 1,
+            "lanes": {
+              "0": {
+                "max_abs_proprio_diff": 1.4901161193847656e-8,
+                "mean_abs_pixel_diff_255": 3.009536603009259,
+                "excess_pixel_diff_255": 2.0366351273148147,
+                "camera_mae_255": [
+                  3.2326434461805555,
+                  2.8700149739583334,
+                  2.925951388888889
+                ],
+                "reset_2_vs_3": {
+                  "mae": 12.536241898148148,
+                  "pose": 7.450580596923828e-9,
+                  "cameras": [
+                    12.48760134548611,
+                    12.736221354166668,
+                    12.384902994791668
+                  ]
+                }
+              },
+              "7": {
+                "max_abs_proprio_diff": 7.450580596923828e-9,
+                "mean_abs_pixel_diff_255": 14.924465856481481,
+                "excess_pixel_diff_255": 13.951564380787037,
+                "camera_mae_255": [
+                  14.727913411458335,
+                  13.471360243055557,
+                  16.574123914930556
+                ],
+                "reset_2_vs_3": {
+                  "mae": 3.524924696180555,
+                  "pose": 2.5902409106492996e-9,
+                  "cameras": [
+                    3.9584919704861106,
+                    3.686853949652778,
+                    2.9294281684027776
+                  ]
+                }
+              }
+            }
+          },
+          "capture": {
+            "mib_by_reset": [
+              15943,
+              19201
+            ],
+            "steps_s": 14.759357031165091,
+            "light_count": [
+              25,
+              33
+            ]
+          },
+          "lane7_fixed_frame_mae": {
+            "steady": 25.096199363425924,
+            "nolights": 24.50843605324074,
+            "hide": 11.973896122685185
+          },
+          "throughput": {
+            "1x1": {
+              "steps_s": 9.142124001265902,
+              "vram_mib": 8691
+            },
+            "1x8": {
+              "steps_s": 21.785047160924496,
+              "vram_mib": 12527
+            },
+            "2x8": {
+              "steps_s": 43.225257699042345,
+              "vram_mib": 24617
+            }
+          }
+        },
+        "linked_tiled": {
+          "worst_mae_at_7m": 8.552280888310186,
+          "worst_mae_at_12m": {
+            "2": 3.2123986545138887,
+            "4": 10.041655888310185,
+            "8": 8.672821831597222
+          },
+          "warm_eight": {
+            "steps_s": 20.052595554412754,
+            "vram_mib": 12463
+          }
+        },
+        "after": {
+          "scalar": {
+            "native": {
+              "mae": 0.39833883101851847,
+              "pose": 0,
+              "cameras": [
+                0.46455034722222227,
+                0.3650460069444444,
+                0.3654201388888889
+              ]
+            },
+            "reset_2_vs_3": {
+              "mae": 1.3045946180555557,
+              "pose": 7.450580596923828e-9,
+              "cameras": [
+                1.5186486545138886,
+                1.1852220052083333,
+                1.2099131944444443
+              ]
+            },
+            "mib_by_reset": [
+              8678,
+              9062
+            ],
+            "steps_s": 8.268366579031293,
+            "light_count": [
+              3,
+              3
+            ]
+          },
+          "by_width": {
+            "2": {
+              "passed": true,
+              "max_abs_proprio_diff": 7.450580596923828e-9,
+              "mean_abs_pixel_diff_255": 0.7944513165509259,
+              "excess_pixel_diff_255": 0.3961124855324074,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 0.7561318721064815,
+                  "excess_pixel_diff_255": 0.35779304108796295,
+                  "camera_mae_255": [
+                    1.0328422309027778,
+                    0.5943591579861112,
+                    0.6411942274305555
+                  ]
+                },
+                "1": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 0.7944513165509259,
+                  "excess_pixel_diff_255": 0.3961124855324074,
+                  "camera_mae_255": [
+                    1.1092065972222223,
+                    0.6058502604166666,
+                    0.668297092013889
+                  ]
+                }
+              }
+            },
+            "4": {
+              "passed": false,
+              "max_abs_proprio_diff": 2.0081643015146255e-9,
+              "mean_abs_pixel_diff_255": 1.1552701099537037,
+              "excess_pixel_diff_255": 0.7569312789351852,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 2.0081643015146255e-9,
+                  "mean_abs_pixel_diff_255": 0.9973993055555556,
+                  "excess_pixel_diff_255": 0.599060474537037,
+                  "camera_mae_255": [
+                    1.349779513888889,
+                    0.7578502604166667,
+                    0.8845681423611111
+                  ]
+                },
+                "3": {
+                  "max_abs_proprio_diff": 2.0081643015146255e-9,
+                  "mean_abs_pixel_diff_255": 1.1552701099537037,
+                  "excess_pixel_diff_255": 0.7569312789351852,
+                  "camera_mae_255": [
+                    1.2703127170138888,
+                    1.0652476128472221,
+                    1.1302499999999998
+                  ]
+                }
+              }
+            },
+            "8": {
+              "passed": false,
+              "max_abs_proprio_diff": 7.450580596923828e-9,
+              "mean_abs_pixel_diff_255": 1.8289815538194445,
+              "excess_pixel_diff_255": 1.430642722800926,
+              "pixel_limit_255": 1,
+              "lanes": {
+                "0": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 1.507246310763889,
+                  "excess_pixel_diff_255": 1.1089074797453704,
+                  "camera_mae_255": [
+                    1.6866338975694446,
+                    1.3549194878472224,
+                    1.4801855468750003
+                  ],
+                  "reset_2_vs_3": {
+                    "mae": 1.3692672164351853,
+                    "pose": 1.6880221664905548e-9,
+                    "cameras": [
+                      1.577480685763889,
+                      1.2486519097222222,
+                      1.2816690538194444
+                    ]
+                  }
+                },
+                "7": {
+                  "max_abs_proprio_diff": 7.450580596923828e-9,
+                  "mean_abs_pixel_diff_255": 1.8289815538194445,
+                  "excess_pixel_diff_255": 1.430642722800926,
+                  "camera_mae_255": [
+                    1.6795425347222224,
+                    1.8611078559027778,
+                    1.9462942708333333
+                  ],
+                  "reset_2_vs_3": {
+                    "mae": 1.2998749276620372,
+                    "pose": 1.6880221664905548e-9,
+                    "cameras": [
+                      1.4375855034722222,
+                      1.1679368489583333,
+                      1.2941024305555555
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "capture": {
+            "2": {
+              "mib_by_reset": [
+                9419
+              ],
+              "steps_s": 11.621569127329488,
+              "light_count": [
+                5
+              ]
+            },
+            "4": {
+              "mib_by_reset": [
+                10127
+              ],
+              "steps_s": 12.972682929933395,
+              "light_count": [
+                9
+              ]
+            },
+            "8": {
+              "mib_by_reset": [
+                11739,
+                11809
+              ],
+              "steps_s": 14.975146153628613,
+              "light_count": [
+                17,
+                17
+              ]
+            }
+          },
+          "throughput": {
+            "1x1": {
+              "steps_s": 9.001975538711447,
+              "vram_mib": 8787
+            },
+            "1x8": {
+              "steps_s": 11.998472828965523,
+              "vram_mib": 11168
+            },
+            "2x8": {
+              "steps_s": 31.775296011771932,
+              "vram_mib": 22235
+            }
+          }
+        }
+      }
+    }
+  },
+  "vector_equivalence": {
+    "passed": false,
+    "num_envs": 1,
+    "requested_num_envs": 8,
+    "max_abs_proprio_diff": 7.450580596923828e-9,
+    "mean_abs_pixel_diff_255": 16.301076244212965,
+    "lanes": {
+      "0": {
+        "max_abs_proprio_diff": 7.450580596923828e-9,
+        "mean_abs_pixel_diff_255": 2.5515248842592593
+      },
+      "7": {
+        "max_abs_proprio_diff": 1.4988472685217857e-9,
+        "mean_abs_pixel_diff_255": 16.301076244212965
+      }
+    },
+    "proprio_tol": 0.00001,
+    "pixel_tol_255": 1
+  },
+  "single_gpu_scaling": [
+    {
+      "processes": 1,
+      "lanes_per_process": 1,
+      "render_pace_ms": 0,
+      "applied_steps": 5,
+      "elapsed_s": 0.573822736972943,
+      "steps_s": 8.713492299688642,
+      "sampled_gpu_mib": 8722,
+      "process_steps_s": [
+        8.713492299688642
+      ]
+    },
+    {
+      "processes": 1,
+      "lanes_per_process": 8,
+      "render_pace_ms": 0,
+      "applied_steps": 40,
+      "elapsed_s": 1.894644038984552,
+      "steps_s": 21.11214517183834,
+      "sampled_gpu_mib": 12462,
+      "process_steps_s": [
+        21.11214517183834
+      ]
+    },
+    {
+      "processes": 2,
+      "lanes_per_process": 8,
+      "render_pace_ms": 105,
+      "applied_steps": 80,
+      "elapsed_s": 2.104974028887227,
+      "steps_s": 38.00521949541162,
+      "sampled_gpu_mib": 25048,
+      "process_steps_s": [
+        20.03779600316574,
+        19.285036275219536
+      ]
+    }
+  ],
+  "remote_http": {
+    "health": {
+      "ok": true
+    },
+    "stats": {
+      "boots": 1,
+      "reuses": 1,
+      "restarts": 0,
+      "active_episodes": 0,
+      "gpus": [
+        4
+      ]
+    },
+    "calls": [
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74108,
+          68681
+        ]
+      },
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74037,
+          68976
+        ]
+      },
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74018,
+          68890
+        ]
+      },
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74169,
+          67848
+        ]
+      },
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74198,
+          67790
+        ]
+      },
+      {
+        "path": "/v1/chat/completions",
+        "frames": [
+          74197,
+          67833
+        ]
+      }
+    ],
+    "episodes": [
+      {
+        "success": false,
+        "reward": 0,
+        "breakdown": {
+          "success": 0,
+          "steps": 6
+        },
+        "turns": 3,
+        "format_errors": 0,
+        "rejected_actions": 0,
+        "sim_steps": 6,
+        "stop_reason": "complete",
+        "reset_sec": 1.2770263920538127,
+        "policy_sec": 0.40324884885922074,
+        "sim_step_sec": 0.11142994393594563,
+        "verify_sec": 0.0001970520243048668,
+        "submitted": false,
+        "harness_exit_code": null,
+        "valid_agent_turns": 3,
+        "started_at": "2026-12-22T20:58:53.534218+00:00",
+        "reset_done_at": "2026-12-22T20:58:54.811266+00:00",
+        "agent_done_at": "2026-12-22T20:58:55.374186+00:00",
+        "finished_at": "2026-12-22T20:58:55.374388+00:00",
+        "raw_score": null,
+        "policy_calls": 3,
+        "error": null,
+        "error_kind": null
+      },
+      {
+        "success": false,
+        "reward": 0,
+        "breakdown": {
+          "success": 0,
+          "steps": 6
+        },
+        "turns": 3,
+        "format_errors": 0,
+        "rejected_actions": 0,
+        "sim_steps": 6,
+        "stop_reason": "complete",
+        "reset_sec": 1.0716395189519972,
+        "policy_sec": 0.06644395389594138,
+        "sim_step_sec": 0.10482565592974424,
+        "verify_sec": 0.000205551041290164,
+        "submitted": false,
+        "harness_exit_code": null,
+        "valid_agent_turns": 3,
+        "started_at": "2026-12-22T20:58:55.375340+00:00",
+        "reset_done_at": "2026-12-22T20:58:56.446995+00:00",
+        "agent_done_at": "2026-12-22T20:58:56.665027+00:00",
+        "finished_at": "2026-12-22T20:58:56.665237+00:00",
+        "raw_score": null,
+        "policy_calls": 3,
+        "error": null,
+        "error_kind": null
+      }
+    ]
+  },
+  "cleanup": {
+    "time_utc": "2026-12-22T21:53:46Z",
+    "gpu_indices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "utilization_percent_each": 0,
+    "memory_mib_each": 1,
+    "compute_processes": 0,
+    "rollout_workers_and_services": 0,
+    "listening_on_8765": false
+  }
+}

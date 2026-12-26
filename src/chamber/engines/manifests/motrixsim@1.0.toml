@@ -1,0 +1,36 @@
+# Engine manifest: MotrixSim 1.0, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities], [graphics] (implementations) and [host] do not.
+id = "motrixsim@1.0"
+kinds = ["world"]
+description = "MotrixSim 1.0 (Motphys: Rust multibody dynamics with MJCF / URDF scenes, CPU / GPU batched SceneData) with headless EGL rendering."
+
+[locked]
+# The world is `python -m chamber.runtime.world_main` with the knobs below, spelled out so
+# `default_adapter` stays out of the locked command (every existing engine_lock is kept);
+# world_main reads it from this manifest when a task names no `entry`.
+world_command = ["python", "-m", "chamber.runtime.world_main", "--gl", "motrixsim_egl"]
+image = "ghcr.io/chamber-framework/engine-motrixsim:1.0"
+task_world = true
+default_adapter = "chamber.engines.motrixsim.native:MotrixSimNativeWorld"
+# The engine's own GL backend (see [graphics]); only the name enters the lock.
+gl_backends = ["motrixsim_egl"]
+python = "3.12"
+
+# GL backends this engine ships (`chamber.runtime.gl` resolves them by name).
+[graphics]
+motrixsim_egl = "chamber.engines.motrixsim.gl:configure_egl"
+
+[capabilities]
+paradigm = "interactive_world"
+parallelism = "vectorized"
+max_envs = 64
+warm_reset = true        # `reset_batch` rewrites dof rows of the batched SceneData.
+prewarm_jit = false      # Ahead-of-time compiled Rust: nothing to JIT.
+headless_gl = "egl"
+transport = "http"
+typical_vram_gb = 1.0
+deterministic_seed = true
+
+[host]
+venv = "motrixsim"
+ready_timeout_sec = 60.0

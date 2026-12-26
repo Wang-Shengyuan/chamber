@@ -1,0 +1,71 @@
+{
+ "libero-spatial/spatial-0": {
+  "adapter": "chamber.engines.mujoco.native:MujocoNativeWorld",
+  "scene_entry": null,
+  "scene_config": "benchmarks/libero-spatial/spatial-0/world/scene.yaml",
+  "clock": "step",
+  "cameras": [
+   "agentview",
+   "robot0_eye_in_hand"
+  ],
+  "image_hw": [
+   256,
+   256
+  ],
+  "depth": false,
+  "keyframes": 8,
+  "rollout_mp4": true,
+  "assets": {},
+  "camera_hw": {},
+  "robot": "franka_panda",
+  "controller": "osc_pose",
+  "task_name": "libero-spatial/spatial-0",
+  "instruction": "LIBERO-Spatial task 0: pick up the black bowl between the plate and the ramekin and place it on the plate."
+ },
+ "metaworld/reach": {
+  "adapter": "chamber.engines.mujoco.native:MujocoNativeWorld",
+  "scene_entry": null,
+  "scene_config": "benchmarks/metaworld/reach/world/scene.yaml",
+  "clock": "step",
+  "cameras": [
+   "corner",
+   "topview"
+  ],
+  "image_hw": [
+   256,
+   256
+  ],
+  "depth": false,
+  "keyframes": 8,
+  "rollout_mp4": true,
+  "assets": {},
+  "camera_hw": {},
+  "robot": "sawyer",
+  "controller": "osc_position",
+  "task_name": "metaworld/reach",
+  "instruction": "Meta-World reach-v3 (Sawyer, MT1 task 0): move the gripper fingertips onto the small red sphere floating above the table."
+ },
+ "metaworld/button-press": {
+  "adapter": "chamber.engines.mujoco.native:MujocoNativeWorld",
+  "scene_entry": null,
+  "scene_config": "benchmarks/metaworld/button-press/world/scene.yaml",
+  "clock": "step",
+  "cameras": [
+   "corner",
+   "topview"
+  ],
+  "image_hw": [
+   256,
+   256
+  ],
+  "depth": false,
+  "keyframes": 8,
+  "rollout_mp4": true,
+  "assets": {},
+  "camera_hw": {},
+  "robot": "sawyer",
+  "controller": "osc_position",
+  "task_name": "metaworld/button-press",
+  "instruction": "Meta-World button-press-v3 (Sawyer, MT1 task 0): press the red button on the yellow box all the way in with the gripper."
+ }
+}

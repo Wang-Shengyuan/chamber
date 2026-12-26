@@ -1,0 +1,9 @@
+[dataset]
+name = "robotwin"
+version = "1.0"
+description = "RoboTwin 2.0 (SAPIEN 3, ALOHA dual-arm) bimanual manipulation: native chamber/0.4 scenes with ordered declarative stages."
+kind = "world"
+engines = ["maniskill3@3.0"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

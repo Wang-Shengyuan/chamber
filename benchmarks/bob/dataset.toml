@@ -1,0 +1,9 @@
+[dataset]
+name = "bob"
+version = "1.0"
+description = "Bob (single-binary modeller and path tracer): lathe-turned objects modelled, checked and rendered from one script."
+kind = "build"
+engines = ["bob@0.1"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

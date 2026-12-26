@@ -1,0 +1,1038 @@
+{
+ "vm": {
+  "provider": "BLSC ECS via chamber.cloud.blsc_host.BlscEcsHost (scripts/efe_bench/blsc_session.py)",
+  "zone": "cn-zhongwei-e",
+  "ecs_model": "ecs.sl-gpu.rtx5090.28c240g.2c64g",
+  "gpus": "2x RTX 5090 (32 GB each)",
+  "vcpus": 28,
+  "ram_gb": 235,
+  "cpu": "Intel Xeon Gold 6530 (AVX-512)",
+  "image": "Ubuntu-22.04-CMD",
+  "root_disk_gb": 200,
+  "eip": "Flow, 100 Mbps",
+  "hourly_price_cny": 11.2,
+  "lifetime_s": 4682.0,
+  "estimated_cost_cny": 14.57,
+  "failed_attempts_estimated_cost_cny": 4.67,
+  "teardown": "DeleteInstances confirmed; `chamber cloud blsc list` -> 0 instance(s)"
+ },
+ "model_endpoint": {
+  "model": "Qwen/Qwen3.5-2B",
+  "served_on": "5090b GPU 4 (vLLM, --no-mm-device-do-normalize)",
+  "path": "SSH reverse tunnel 5090b:127.0.0.1:18080 -> VM 127.0.0.1:18080",
+  "http_rtt_s_models": [
+   0.058,
+   0.126,
+   0.127,
+   0.127,
+   0.133
+  ],
+  "vm_gpu_vram_used": "no model weights on the VM; nvidia-smi 2 MiB on both GPUs during every run"
+ },
+ "parity": {
+  "metaworldplus": {
+   "frames_mae_max": 0.0,
+   "frames_psnr_min_db": Infinity,
+   "frames_integration_max_abs_diff": 0.0,
+   "action_space": {
+    "action_dim": 4,
+    "expected_dim": 4,
+    "low": -1.0,
+    "high": 1.0,
+    "names": [
+     "dx",
+     "dy",
+     "dz",
+     "grip"
+    ],
+    "instruction": "Place the nut onto the peg.",
+    "cameras": {
+     "front": [
+      240,
+      320,
+      3
+     ],
+     "topview": [
+      240,
+      320,
+      3
+     ]
+    }
+   },
+   "physical_response": {
+    "axis0_+1_x10": {
+     "eef_delta_m": [
+      0.06514,
+      -0.00329,
+      0.00027
+     ],
+     "qpos_l2_change": 0.16084908266310863
+    },
+    "axis1_+1_x10": {
+     "eef_delta_m": [
+      -0.00812,
+      0.06306,
+      -0.00023
+     ],
+     "qpos_l2_change": 0.22612056351310603
+    },
+    "axis2_+1_x10": {
+     "eef_delta_m": [
+      -0.00165,
+      0.00015,
+      0.06604
+     ],
+     "qpos_l2_change": 0.23530125065424662
+    },
+    "out_of_range_5.0_clipped_like_1.0": true,
+    "malformed_actions": {
+     "too_short": "rejected: audit-mw: ValueError: an action is 4 finite numbers [dx, dy, dz, grip]",
+     "nan": "rejected: audit-mw: ValueError: an action is 4 finite numbers [dx, dy, dz, grip]"
+    }
+   },
+   "warm_reset_zero_leak": {
+    "integration_max_abs_diff": 0.0,
+    "state_sha_ep1": "1248b1ff4de992b7fbaf7639b2ad2793c478918b76c280ed3a66c0119d6f108f",
+    "state_sha_ep10": "1248b1ff4de992b7fbaf7639b2ad2793c478918b76c280ed3a66c0119d6f108f",
+    "proprio_max_abs_diff": 0.0,
+    "pixel_mae_front": 0.0,
+    "pixel_mae_topview": 0.0,
+    "reset_sec": [
+     2.6696,
+     1.301,
+     1.2133,
+     1.2045,
+     1.2781,
+     1.2215,
+     1.3213,
+     1.1928,
+     1.2208,
+     1.2061
+    ],
+    "oracle_after_8_dirty_episodes": {
+     "success": true,
+     "state_sha_equal_ep1": true
+    }
+   },
+   "oracle": {
+    "chamber": {
+     "success": true,
+     "reward": 1.0,
+     "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33",
+     "steps": 95
+    },
+    "efe_verifier": {
+     "success": true,
+     "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    "efe_env_image_replay": {
+     "success": true,
+     "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    "success_match": true,
+    "state_sha_match": true,
+    "reward_match": true
+   },
+   "nop": {
+    "chamber": {
+     "success": false,
+     "reward": 0.0,
+     "state_sha": "05b9e3ab1aa316a358a8414fe68e2ae0f502426f43c8af48b28cca0a4dec5a72"
+    },
+    "efe_verifier": {
+     "success": false,
+     "state_sha": "05b9e3ab1aa316a358a8414fe68e2ae0f502426f43c8af48b28cca0a4dec5a72"
+    },
+    "success_match": true,
+    "state_sha_match": true
+   }
+  },
+  "libero_max": {
+   "frames_mae_max": 0.0,
+   "frames_psnr_min_db": Infinity,
+   "frames_integration_max_abs_diff": 0.0,
+   "action_space": {
+    "action_dim": 7,
+    "expected_dim": 7,
+    "low": -1.0,
+    "high": 1.0,
+    "names": [
+     "dx",
+     "dy",
+     "dz",
+     "drx",
+     "dry",
+     "drz",
+     "grip"
+    ],
+    "instruction": "Open the top layer of the drawer and put the bowl inside",
+    "cameras": {
+     "agentview": [
+      256,
+      256,
+      3
+     ],
+     "wrist": [
+      256,
+      256,
+      3
+     ]
+    }
+   },
+   "physical_response": {
+    "axis0_+1_x10": {
+     "eef_delta_m": [
+      0.10079,
+      0.00042,
+      -0.01613
+     ],
+     "qpos_l2_change": 0.44906889676921263
+    },
+    "axis1_+1_x10": {
+     "eef_delta_m": [
+      -0.0038,
+      0.11688,
+      -0.00148
+     ],
+     "qpos_l2_change": 0.30955728822949474
+    },
+    "axis2_+1_x10": {
+     "eef_delta_m": [
+      -0.00866,
+      -0.00016,
+      0.11522
+     ],
+     "qpos_l2_change": 0.37571434600942155
+    },
+    "out_of_range_5.0_clipped_like_1.0": true,
+    "malformed_actions": {
+     "too_short": "rejected: audit-lmx: RuntimeError: ValueError: actions must have shape (T, 7), got [1, 6]",
+     "nan": "rejected: audit-lmx: RuntimeError: ValueError: actions contain NaN or inf"
+    }
+   },
+   "warm_reset_zero_leak": {
+    "integration_max_abs_diff": 0.0,
+    "state_sha_ep1": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8",
+    "state_sha_ep10": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8",
+    "proprio_max_abs_diff": 0.0,
+    "pixel_mae_agentview": 0.0,
+    "pixel_mae_wrist": 0.0,
+    "reset_sec": [
+     0.8844,
+     1.0624,
+     1.0101,
+     1.0824,
+     1.08,
+     1.1515,
+     1.1345,
+     0.9429,
+     0.848,
+     0.8234
+    ],
+    "oracle_after_8_dirty_episodes": {
+     "success": true,
+     "state_sha_equal_ep1": true
+    }
+   },
+   "oracle": {
+    "chamber": {
+     "success": true,
+     "reward": 1.0,
+     "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae",
+     "steps": 247
+    },
+    "efe_verifier": {
+     "success": true,
+     "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+    },
+    "efe_env_image_replay": {
+     "success": true,
+     "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae",
+     "initial_state_sha": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8"
+    },
+    "success_match": true,
+    "state_sha_match": true,
+    "reward_match": true
+   },
+   "nop": {
+    "chamber": {
+     "success": false,
+     "reward": 0.0,
+     "state_sha": "0938d416a5eb1b9a1faea9e7cfe86885259449d98c8879c17d84dbc2330601bb"
+    },
+    "efe_verifier": {
+     "success": false,
+     "state_sha": "0938d416a5eb1b9a1faea9e7cfe86885259449d98c8879c17d84dbc2330601bb"
+    },
+    "success_match": true,
+    "state_sha_match": true
+   }
+  }
+ },
+ "layer1_oracle": {
+  "metaworldplus": {
+   "efe_harbor_serial_k4": {
+    "job": "efe_mw_serial_k4",
+    "n_trials": 4,
+    "n_with_reward": 4,
+    "n_exceptions": 0,
+    "exceptions": [],
+    "success_rate": 1.0,
+    "wall_sec_cli": 299.361,
+    "wall_sec_trials_span": 292.685,
+    "trial_total_sec": {
+     "mean": 73.128,
+     "std": 0.96,
+     "min": 71.902,
+     "max": 74.323
+    },
+    "environment_setup_sec": {
+     "mean": 8.404,
+     "std": 0.289,
+     "min": 8.116,
+     "max": 8.857
+    },
+    "agent_setup_sec": {
+     "mean": 0.0,
+     "std": 0.0,
+     "min": 0.0,
+     "max": 0.0
+    },
+    "agent_execution_sec": {
+     "mean": 5.313,
+     "std": 0.121,
+     "min": 5.148,
+     "max": 5.488
+    },
+    "verifier_sec": {
+     "mean": 38.495,
+     "std": 0.653,
+     "min": 37.664,
+     "max": 39.454
+    },
+    "state_shas": [
+     "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    ],
+    "telemetry": {
+     "wall_sec": 299.361,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 300
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 300
+      }
+     }
+    }
+   },
+   "efe_harbor_n8_k16": {
+    "job": "efe_mw_n8_k16",
+    "n_trials": 16,
+    "n_with_reward": 16,
+    "n_exceptions": 0,
+    "exceptions": [],
+    "success_rate": 1.0,
+    "wall_sec_cli": 203.798,
+    "wall_sec_trials_span": 196.22,
+    "trial_total_sec": {
+     "mean": 92.122,
+     "std": 6.416,
+     "min": 82.637,
+     "max": 106.529
+    },
+    "environment_setup_sec": {
+     "mean": 16.25,
+     "std": 6.526,
+     "min": 9.67,
+     "max": 31.202
+    },
+    "agent_setup_sec": {
+     "mean": 0.0,
+     "std": 0.0,
+     "min": 0.0,
+     "max": 0.001
+    },
+    "agent_execution_sec": {
+     "mean": 6.384,
+     "std": 0.284,
+     "min": 5.849,
+     "max": 6.973
+    },
+    "verifier_sec": {
+     "mean": 48.095,
+     "std": 1.428,
+     "min": 45.972,
+     "max": 50.862
+    },
+    "state_shas": [
+     "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    ],
+    "telemetry": {
+     "wall_sec": 203.798,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 204
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 204
+      }
+     }
+    }
+   },
+   "chamber_warm_pool_w8": {
+    "pool_size": 8,
+    "pool_boot_sec": 2.702,
+    "pool": {
+     "boots": 8,
+     "reuses": 24,
+     "restarts": 0,
+     "lifecycle": "warm_reset"
+    },
+    "passes": [
+     {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 9.637,
+      "wall_sec_excl_boot": 6.935,
+      "first_wave_done_sec": 5.006,
+      "mean_episode_sec": 2.9823,
+      "std_episode_sec": 0.9602,
+      "episodes_per_min": 138.44,
+      "success_rate": 1.0,
+      "reset_sec_mean": 2.3856,
+      "step_sec_mean": 0.5916,
+      "policy_sec_mean": 0.0028,
+      "verify_sec_mean": 0.002,
+      "state_shas": [
+       "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+      ]
+     },
+     {
+      "pass": 1,
+      "label": "pure warm reuse",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 5.231,
+      "wall_sec_excl_boot": 5.231,
+      "first_wave_done_sec": 2.633,
+      "mean_episode_sec": 2.064,
+      "std_episode_sec": 0.3704,
+      "episodes_per_min": 183.52,
+      "success_rate": 1.0,
+      "reset_sec_mean": 1.4341,
+      "step_sec_mean": 0.6249,
+      "policy_sec_mean": 0.0028,
+      "verify_sec_mean": 0.0021,
+      "state_shas": [
+       "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+      ]
+     }
+    ],
+    "telemetry": {
+     "wall_sec": 16.281,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 17
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 17
+      }
+     }
+    }
+   }
+  },
+  "libero_max": {
+   "efe_harbor_single_trial": {
+    "job": "warmup_lmx",
+    "n_trials": 1,
+    "n_with_reward": 1,
+    "n_exceptions": 0,
+    "exceptions": [],
+    "success_rate": 1.0,
+    "wall_sec_cli": null,
+    "wall_sec_trials_span": 834.998,
+    "trial_total_sec": {
+     "mean": 834.998,
+     "std": 0.0,
+     "min": 834.998,
+     "max": 834.998
+    },
+    "environment_setup_sec": {
+     "mean": 9.764,
+     "std": 0.0,
+     "min": 9.764,
+     "max": 9.764
+    },
+    "agent_setup_sec": {
+     "mean": 0.0,
+     "std": 0.0,
+     "min": 0.0,
+     "max": 0.0
+    },
+    "agent_execution_sec": {
+     "mean": 242.099,
+     "std": 0.0,
+     "min": 242.099,
+     "max": 242.099
+    },
+    "verifier_sec": {
+     "mean": 563.342,
+     "std": 0.0,
+     "min": 563.342,
+     "max": 563.342
+    },
+    "state_shas": [
+     "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+    ]
+   },
+   "chamber_warm_pool_w8": {
+    "pool_size": 8,
+    "pool_boot_sec": 53.105,
+    "pool": {
+     "boots": 8,
+     "reuses": 8,
+     "restarts": 0,
+     "lifecycle": "warm_reset"
+    },
+    "passes": [
+     {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 8,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 252.685,
+      "wall_sec_excl_boot": 199.58,
+      "first_wave_done_sec": 199.58,
+      "mean_episode_sec": 148.8058,
+      "std_episode_sec": 29.6978,
+      "episodes_per_min": 2.41,
+      "success_rate": 1.0,
+      "reset_sec_mean": 0.981,
+      "step_sec_mean": 147.8179,
+      "policy_sec_mean": 0.0041,
+      "verify_sec_mean": 0.0022,
+      "state_shas": [
+       "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+      ]
+     },
+     {
+      "pass": 1,
+      "label": "pure warm reuse",
+      "episodes": 8,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 161.662,
+      "wall_sec_excl_boot": 161.662,
+      "first_wave_done_sec": 161.662,
+      "mean_episode_sec": 137.143,
+      "std_episode_sec": 14.6906,
+      "episodes_per_min": 2.97,
+      "success_rate": 1.0,
+      "reset_sec_mean": 0.9114,
+      "step_sec_mean": 136.2249,
+      "policy_sec_mean": 0.0037,
+      "verify_sec_mean": 0.0025,
+      "state_shas": [
+       "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+      ]
+     }
+    ],
+    "telemetry": {
+     "wall_sec": 416.37,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 417
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 417
+      }
+     }
+    }
+   },
+   "chamber_try1_failed": "one 247-step chunk per wire call exceeded the 120 s call timeout with 8 workers (16/16 episodes failed); rerun with 64-step chunks"
+  }
+ },
+ "layer2_qwen": {
+  "metaworldplus": {
+   "chamber_w8_16_rollouts": {
+    "pool_size": 8,
+    "pool_boot_sec": 2.562,
+    "pool": {
+     "boots": 8,
+     "reuses": 8,
+     "restarts": 0,
+     "lifecycle": "warm_reset"
+    },
+    "passes": [
+     {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 20.045,
+      "wall_sec_excl_boot": 17.483,
+      "first_wave_done_sec": 10.467,
+      "mean_episode_sec": 8.1294,
+      "std_episode_sec": 1.3769,
+      "episodes_per_min": 54.91,
+      "success_rate": 0.0,
+      "reset_sec_mean": 2.3555,
+      "step_sec_mean": 3.186,
+      "policy_sec_mean": 2.5852,
+      "verify_sec_mean": 0.0019,
+      "state_shas": [
+       "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147"
+      ]
+     }
+    ],
+    "red_blue": {
+     "red": {
+      "answer": " red",
+      "correct": true,
+      "sec": 0.803
+     },
+     "blue": {
+      "answer": " blue",
+      "correct": true,
+      "sec": 0.09
+     }
+    },
+    "parse_stats": {
+     "ok": 96,
+     "fallback": 0
+    },
+    "qwen_rollout_parity": {
+     "n_actions": 6,
+     "chamber": {
+      "success": false,
+      "reward": 0.0,
+      "state_sha": "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147"
+     },
+     "efe_verifier": {
+      "success": false,
+      "state_sha": "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147",
+      "exit_code": 0,
+      "wall_s": 7.62,
+      "reward_json": {
+       "success": 0,
+       "deterministic": 1,
+       "determinism_checked": 0,
+       "replays": 1,
+       "replay_success": 0,
+       "missing_trajectory": 0,
+       "invalid_trajectory": 0,
+       "grader_error": 0,
+       "n_actions": 6,
+       "sim_steps": 6,
+       "video_rendered": 1,
+       "final_reward": 0.4099188899951448,
+       "verifier_wall_s": 2.12,
+       "resource_enforced": 0,
+       "limits_violation_observed": 0,
+       "resource_monitor_missing": 1,
+       "peak_gpu_memory_gb": 0.0,
+       "peak_memory_gb": 0.0,
+       "peak_processes": 0.0,
+       "peak_disk_gb": 0.0,
+       "peak_cpus": 0.0,
+       "peak_pids": 0.0,
+       "resource_memory_kills": 0,
+       "resource_pids_kills": 0,
+       "resource_disk_kills": 0,
+       "resource_gpu_memory_kills": 0,
+       "resource_monitor_kills": 0,
+       "resource_emergency_kills": 0,
+       "resource_limit_exceeded": 0,
+       "resource_cpu_throttles": 0,
+       "resource_cpu_throttled_sec": 0.0,
+       "resource_oom_kills": 0,
+       "resource_host_oom_kills": 0,
+       "resource_service_oom_kills": 0
+      }
+     },
+     "success_match": true,
+     "state_sha_match": true,
+     "distinct_action_sequences": 1,
+     "texts_sample": [
+      "[0.0, 0.0, 0.0, 1]",
+      "[0.0, 0.0, 0.0, 1]"
+     ]
+    },
+    "telemetry": {
+     "wall_sec": 30.801,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 31
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 31
+      }
+     }
+    }
+   },
+   "efe_harbor_terminus2_k4_n4": {
+    "job": "efe_qwen_terminus2_mw",
+    "n_trials": 4,
+    "n_with_reward": 0,
+    "n_exceptions": 4,
+    "exceptions": [
+     "RuntimeError: Command timed out after 120 seconds"
+    ],
+    "success_rate": 0.0,
+    "wall_sec_cli": null,
+    "wall_sec_trials_span": 159.434,
+    "trial_total_sec": {
+     "mean": 155.353,
+     "std": 2.817,
+     "min": 151.593,
+     "max": 159.222
+    },
+    "environment_setup_sec": {
+     "mean": 13.117,
+     "std": 2.746,
+     "min": 9.359,
+     "max": 16.776
+    },
+    "agent_setup_sec": {
+     "mean": 122.07,
+     "std": 0.116,
+     "min": 121.9,
+     "max": 122.181
+    },
+    "agent_execution_sec": null,
+    "verifier_sec": null,
+    "state_shas": [],
+    "telemetry": {
+     "wall_sec": 165.654,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 166
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 166
+      }
+     }
+    }
+   }
+  },
+  "libero_max": {
+   "chamber_w8_16_rollouts": {
+    "pool_size": 8,
+    "pool_boot_sec": 45.525,
+    "pool": {
+     "boots": 8,
+     "reuses": 8,
+     "restarts": 0,
+     "lifecycle": "warm_reset"
+    },
+    "passes": [
+     {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 71.996,
+      "wall_sec_excl_boot": 26.471,
+      "first_wave_done_sec": 14.63,
+      "mean_episode_sec": 11.9243,
+      "std_episode_sec": 1.0201,
+      "episodes_per_min": 36.27,
+      "success_rate": 0.0,
+      "reset_sec_mean": 1.01,
+      "step_sec_mean": 8.7714,
+      "policy_sec_mean": 2.1398,
+      "verify_sec_mean": 0.0021,
+      "state_shas": [
+       "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e",
+       "a7b19f70d9b38d8afa9bb40e54ffe50b92f1c90e19bec5b424d706ea26148179",
+       "ab1415bfa3eba1a222d1058c2fbd447d2b5a35f5be87215061c191b01ed8205d",
+       "b2c3cfb973fa93b8c301928abb700fb836900daf6d408a7174faa1e9486bb8c5",
+       "b463d28514d7b67076aafa82dbfc79f7212fdadb1da78b5ed83708134b7e3447",
+       "eb19aec04cd3ea59f12cb90b896c68677efdccf88cd9254ca2bb2dc6d812ea02"
+      ]
+     }
+    ],
+    "red_blue": {
+     "red": {
+      "answer": " red",
+      "correct": true,
+      "sec": 0.267
+     },
+     "blue": {
+      "answer": " blue",
+      "correct": true,
+      "sec": 0.073
+     }
+    },
+    "parse_stats": {
+     "ok": 96,
+     "fallback": 0
+    },
+    "qwen_rollout_parity": {
+     "n_actions": 6,
+     "chamber": {
+      "success": false,
+      "reward": 0.0,
+      "state_sha": "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e"
+     },
+     "efe_verifier": {
+      "success": false,
+      "state_sha": "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e",
+      "exit_code": 0,
+      "wall_s": 86.49,
+      "reward_json": {
+       "success": 0,
+       "deterministic": 1,
+       "determinism_checked": 0,
+       "replays": 1,
+       "missing_trajectory": 0,
+       "invalid_trajectory": 0,
+       "grader_error": 0,
+       "infra_error": 0,
+       "n_actions": 6,
+       "sim_steps": 6,
+       "event_fired": 0,
+       "video_rendered": 1,
+       "resource_enforced": 0,
+       "limits_violation_observed": 0,
+       "resource_monitor_missing": 1,
+       "peak_gpu_memory_gb": 0.0,
+       "peak_memory_gb": 0.0,
+       "peak_processes": 0.0,
+       "peak_disk_gb": 0.0,
+       "peak_cpus": 0.0,
+       "peak_pids": 0.0,
+       "resource_memory_kills": 0,
+       "resource_pids_kills": 0,
+       "resource_disk_kills": 0,
+       "resource_gpu_memory_kills": 0,
+       "resource_monitor_kills": 0,
+       "resource_emergency_kills": 0,
+       "resource_limit_exceeded": 0,
+       "resource_cpu_throttles": 0,
+       "resource_cpu_throttled_sec": 0.0,
+       "resource_oom_kills": 0,
+       "resource_host_oom_kills": 0,
+       "resource_service_oom_kills": 0
+      }
+     },
+     "success_match": true,
+     "state_sha_match": true,
+     "distinct_action_sequences": 6,
+     "texts_sample": [
+      "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1]",
+      "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1]"
+     ]
+    },
+    "telemetry": {
+     "wall_sec": 161.968,
+     "exit_code": 0,
+     "vram_mib": {
+      "0": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 162
+      },
+      "1": {
+       "peak": 2.0,
+       "mean": 2.0,
+       "samples": 162
+      }
+     }
+    }
+   },
+   "efe_harbor_terminus2": "not run (VM time budget; on MetaWorld+ terminus-2 never got past agent setup)"
+  }
+ },
+ "atif_v1_6": {
+  "chamber_lmx/atif/trajectories/sess-00212eb7b12c.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "agentview",
+    "wrist"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_lmx/atif/trajectories/sess-2159442782ad.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "agentview",
+    "wrist"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_lmx/atif/trajectories/sess-968ccd08b6f4.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "agentview",
+    "wrist"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_lmx/atif/trajectories/sess-ceb2db191846.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "agentview",
+    "wrist"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_mw/atif/trajectories/sess-31f7c7ae29c8.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "front",
+    "topview"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_mw/atif/trajectories/sess-51395bffc179.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "front",
+    "topview"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_mw/atif/trajectories/sess-9a191183053c.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "front",
+    "topview"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  },
+  "chamber_mw/atif/trajectories/sess-bd83180a9f76.atif.json": {
+   "valid": true,
+   "error": null,
+   "schema_version": "ATIF-v1.6",
+   "steps": 12,
+   "image_refs": 12,
+   "image_refs_exist": true,
+   "cameras": [
+    "front",
+    "topview"
+   ],
+   "agent_steps_with_act_tool": 6,
+   "reasoning_steps": 0,
+   "final_extra": {
+    "reward": 0.0,
+    "success": false,
+    "sim_steps": 6
+   }
+  }
+ }
+}

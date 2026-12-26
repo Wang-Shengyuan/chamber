@@ -1,0 +1,21 @@
+# Genesis {{source_task}}: a disc pusher and a foam block on a table, seen from
+# above, on Chamber's native (GPU-vectorized) Genesis world (no pack). Metres, z up; box
+# sizes are half extents.
+instruction: Push the red block onto the green goal, then move the pusher away.
+control_freq: 20
+objects:
+  table: {aabb: [[-0.4, -0.4, 0.0], [0.4, 0.4, 0.4]], fixed: true, rgba: [0.55, 0.45, 0.35, 1]}
+  block: {shape: box, size: [0.03, 0.03, 0.03], pos: [-0.1, 0.0, 0.43], mass: 0.05,
+          rgba: [0.85, 0.15, 0.15, 1]}
+regions:
+  goal: {pos: [0.12, 0.0, 0.43], size: [0.04, 0.04, 0.03], visible: true, rgba: [0.2, 0.75, 0.3, 0.6]}
+init_state:
+  ee: [-0.25, 0.0, 0.42]
+cameras:
+  top: {pos: [0.0, -0.001, 1.0], lookat: [0.0, 0.0, 0.4], fovy: 45}
+stages:
+  - name: contact
+    when: {distance_lt: [pusher_eef, block, 0.06]}
+  - name: at_goal
+    when: {inside: [block, goal]}
+success: {all: [{distance_lt: [block, goal, {{goal_radius}}]}, {not: {distance_lt: [pusher_eef, block, 0.06]}}]}

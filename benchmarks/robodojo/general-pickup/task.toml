@@ -1,0 +1,27 @@
+schema_version = "1.4"
+
+[task]
+name = "robodojo/general-pickup"
+description = "RoboDojo general_pickup (dual ARX X5, Isaac Sim 5.1): pick up the red bell pepper from a cluttered table and lift it more than 10 cm."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "isaacsim@5.1"
+robot = "arx_x5_dual"
+controller = "bimanual_ee"
+max_steps = 200
+world = { scene = { assets = [{ name = "robodojo-repo", version = "2424484" }] } }
+observe = { cameras = ["cam_head", "cam_left_wrist", "cam_right_wrist"], image_hw = [240, 320] }
+
+[metadata.chamber.source]
+benchmark = "robodojo"
+upstream_ref = "2424484"
+task = "general_pickup/33"
+converter = "robodojo"
+
+[metadata.chamber.verify]
+reward_keys = ["success", "grasped_pepper"]

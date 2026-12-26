@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mujoco@3.2"
+robot = "franka_panda"
+controller = "osc_pose"
+max_steps = {{max_steps}}
+{{real_scene_asset}}
+[metadata.chamber.source]
+benchmark = "libero"
+upstream_ref = "{{upstream_ref}}"
+task = "libero_spatial/{{task_id}}"
+converter = "libero"
+
+[metadata.chamber.observe]
+cameras = ["agentview", "robot0_eye_in_hand"]
+image_hw = [256, 256]
+
+[metadata.chamber.verify]
+reward_keys = ["success", "grasped_black_bowl"]

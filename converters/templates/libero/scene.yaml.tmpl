@@ -1,0 +1,22 @@
+# LIBERO @ {{upstream_ref}}, suite libero_spatial, task {{task_id}}, as a chamber/0.4 native scene:
+# MuJoCo's built-in world runs it (no pack). The layout follows LIBERO's `{{problem}}`
+# (objects and spatial relation of the instruction). Units: metres, z up (table top at
+# z = 0.9); box sizes are half extents, cylinders [radius, half height].
+{{real_scene}}instruction: {{instruction_sentence}}
+control_freq: 20
+objects:
+  table: {aabb: [[-0.45, -0.6, 0.0], [0.45, 0.6, 0.9]], fixed: true, rgba: [0.62, 0.5, 0.38, 1]}
+  plate: {shape: cylinder, size: [0.08, 0.008], pos: {{plate_pos}}, rgba: [0.92, 0.92, 0.88, 1]}
+  ramekin: {shape: cylinder, size: [0.035, 0.022], pos: {{ramekin_pos}}, rgba: [0.85, 0.75, 0.55, 1]}
+  black_bowl: {shape: cylinder, size: [0.045, 0.03], pos: {{bowl_pos}}, rgba: [0.08, 0.08, 0.08, 1]}
+  black_bowl_2: {shape: cylinder, size: [0.045, 0.03], pos: {{bowl_2_pos}}, rgba: [0.08, 0.08, 0.08, 1]}
+init_state:
+  ee: [-0.25, 0.0, 1.15]
+  gripper: 0.0
+cameras:
+  agentview: {pos: [1.0, 0.0, 1.6], lookat: [0.0, 0.0, 0.9], fovy: 45}
+  robot0_eye_in_hand: {follow: robot0_eef, fovy: 75}
+stages:
+  - name: grasped_black_bowl
+    when: {grasped: black_bowl}
+success: {all: [on(black_bowl, plate), {not: {grasped: black_bowl}}]}

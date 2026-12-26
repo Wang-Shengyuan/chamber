@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "3dcodebench/upstream-armchair"
+description = "3DCodeBench image-to-3D (upstream ArmChair_seed0, verbatim): write Blender Python that procedurally builds the upholstered armchair in the four read-only upstream reference views; deliver generate.py and its exported armchair.obj."
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "blender@4.2"
+source = { benchmark = "3dcodebench", upstream_ref = "YipengGao/3DCodeBench@b9ebb354:3DCodeBench/ArmChair_seed0", task = "image-to-3d/ArmChair_seed0" }
+
+[metadata.chamber.verify]
+reward_keys = ["mesh_valid", "bbox_score", "chamfer_score", "code_score", "success"]
+
+# The four upstream reference views (3DCodeBench_ModelLogs/inputs/ArmChair_seed0/images,
+# 1024x1024 RGBA) come from the host asset store; the upstream instruction ships here.
+[metadata.chamber.build]
+inputs = [
+  { name = "references", version = "3dcb-ArmChair_seed0", format = "data", sha256 = "439759b7b4fc84bc10d28620939abb7f50b48f3c4c99eb67f97346af338049f4" },
+  "input/prompt_instruction.txt",
+]
+deliverables = ["generate.py", "armchair.obj"]

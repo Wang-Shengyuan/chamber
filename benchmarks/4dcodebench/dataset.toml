@@ -1,0 +1,9 @@
+[dataset]
+name = "4dcodebench"
+version = "1.0"
+description = "4DCodeBench video-to-4D: inverse physical graphics, re-simulating and rendering the dynamics of a reference video."
+kind = "build"
+engines = ["blender@4.2"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

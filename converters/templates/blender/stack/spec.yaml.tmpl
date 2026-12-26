@@ -1,0 +1,31 @@
+# A 3-tier colour-coded block tower on a tabletop. Units: metres, z up, gravity -z.
+units: m
+deliverables:
+  blend: scene.blend   # exactly the table + the three blocks as renderable mesh objects
+  stl: scene.stl       # all four objects exported together, world coordinates
+table:
+  name: Table          # one mesh object (top slab, optionally with legs)
+  top_size: [1.0, 0.6] # x, y extent of the top surface
+  top_z: 0.75          # height of the top surface
+  center_xy: [0.0, 0.0]
+blocks:                # bottom to top; each rests on the one before (the first on the table)
+  - name: Block_Bottom
+    size: [0.30, 0.30, 0.10]          # x, y, z (axis-aligned solid box)
+    color: [0.80, 0.08, 0.08]         # red: Principled BSDF base colour (linear RGB)
+    offset_xy: [0.0, 0.0]             # centre relative to its support's centre
+  - name: Block_Middle
+    size: [0.22, 0.22, 0.10]
+    color: [0.08, 0.70, 0.12]         # green
+    offset_xy: [0.04, 0.0]
+  - name: Block_Top
+    size: [0.14, 0.14, 0.10]
+    color: [0.08, 0.20, 0.85]         # blue
+    offset_xy: [0.03, 0.02]
+tolerance:
+  size: 0.003          # m, per box dimension
+  volume: 0.03         # relative, per block (blocks must be solid boxes)
+  placement: 0.005     # m, block centre vs. its required position
+  contact: 0.002       # m, z gap allowed between a block and its support
+  penetration: 0.001   # m, overlap depth treated as touching
+  color: 0.15          # RGB distance
+  com_margin: 0.02     # m, the carried centre of mass must sit this far inside each contact patch

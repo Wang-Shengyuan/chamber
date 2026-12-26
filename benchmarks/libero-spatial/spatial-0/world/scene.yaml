@@ -1,0 +1,28 @@
+# LIBERO @ 8f1084e, suite libero_spatial, task 0, as a chamber/0.4 native scene:
+# MuJoCo's built-in world runs it (no pack). The layout follows LIBERO's `pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate`
+# (objects and spatial relation of the instruction). Units: metres, z up (table top at
+# z = 0.9); box sizes are half extents, cylinders [radius, half height].
+# Real engine scene: LIBERO's compiled MJCF (Franka Panda, scanned meshes and textures) in
+# the host's read-only `libero-assets` store ($CHAMBER_ASSET_LIBERO_ASSETS), seeded by its
+# `init_states.json`; without it (CPU CI) the objects below run on the reference backend.
+scene_file: libero-assets/libero_spatial/0/scene.xml
+n_substeps: 25
+controller_params: {goal_from_ee: 1, uncouple: 1, null_home: 1, gripper_rate: 0.125}
+instruction: Pick up the black bowl between the plate and the ramekin and place it on the plate.
+control_freq: 20
+objects:
+  table: {aabb: [[-0.45, -0.6, 0.0], [0.45, 0.6, 0.9]], fixed: true, rgba: [0.62, 0.5, 0.38, 1]}
+  plate: {shape: cylinder, size: [0.08, 0.008], pos: [0.053, 0.205, 0.908], rgba: [0.92, 0.92, 0.88, 1]}
+  ramekin: {shape: cylinder, size: [0.035, 0.022], pos: [-0.197, 0.189, 0.922], rgba: [0.85, 0.75, 0.55, 1]}
+  black_bowl: {shape: cylinder, size: [0.045, 0.03], pos: [-0.063, 0.202, 0.93], rgba: [0.08, 0.08, 0.08, 1]}
+  black_bowl_2: {shape: cylinder, size: [0.045, 0.03], pos: [-0.189, 0.32, 0.93], rgba: [0.08, 0.08, 0.08, 1]}
+init_state:
+  ee: [-0.25, 0.0, 1.15]
+  gripper: 0.0
+cameras:
+  agentview: {pos: [1.0, 0.0, 1.6], lookat: [0.0, 0.0, 0.9], fovy: 45}
+  robot0_eye_in_hand: {follow: robot0_eef, fovy: 75}
+stages:
+  - name: grasped_black_bowl
+    when: {grasped: black_bowl}
+success: {all: [on(black_bowl, plate), {not: {grasped: black_bowl}}]}

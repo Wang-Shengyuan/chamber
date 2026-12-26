@@ -1,0 +1,28 @@
+# Engine manifest: Bob 0.1, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities] and [host] do not.
+id = "bob@0.1"
+kinds = ["build"]
+description = "Bob (Bndrwe/bob): a ~1 MB static 3D modeller, checker and CPU BVH path tracer for agents, compiled with Rattle (pipe-style scripts, STL / OBJ / GLB / PNG export)."
+
+[locked]
+# No world process. The agent and the separate verifier both get the image's `bob` binary
+# on PATH; the verifier re-checks the exported mesh and image itself.
+image = "ghcr.io/chamber-framework/engine-bob:0.1"
+world_command = []
+python = "3.12"
+
+[capabilities]
+paradigm = "artifact_build"
+warm_reset = true        # Each `bob eval` is a fresh run: nothing to reboot.
+headless_gl = "none"     # The path tracer renders on the CPU.
+transport = "cli"
+typical_vram_gb = 0.0
+deterministic_seed = true
+
+# chamber/0.4 task defaults (`EngineResources`; a task overrides any key).
+[resources]
+cpus = 4
+memory_mb = 4096
+
+[host]
+venv = "bob"

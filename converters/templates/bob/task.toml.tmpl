@@ -1,0 +1,30 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "bob@0.1"
+
+# A Chamber-original Bob task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-bob"
+task = "{{source_task}}"
+converter = "bob"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}
+
+[metadata.chamber.build]
+inputs = ["input/{{brief_name}}"]
+deliverables = ["{{stem}}.stl", "render.png"]
+media = { "render.png" = { type = "image", width = {{image_width}}, height = {{image_height}} } }

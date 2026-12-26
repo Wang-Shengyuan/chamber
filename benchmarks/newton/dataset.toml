@@ -1,0 +1,9 @@
+[dataset]
+name = "newton"
+version = "1.0"
+description = "Newton 1.0 (GPU Warp physics) cable routing on Chamber's native vectorized Newton world."
+kind = "world"
+engines = ["newton@1.0"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

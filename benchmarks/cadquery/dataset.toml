@@ -1,0 +1,9 @@
+[dataset]
+name = "cadquery"
+version = "1.0"
+description = "CadQuery (Python parametric CAD over OpenCASCADE): parametric parts delivered as a CadQuery program plus its watertight STL."
+kind = "build"
+engines = ["cadquery@2.4"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

@@ -1,0 +1,58 @@
+{
+ "task": "blendergym/upstream-lighting11",
+ "engine": "blender@3.6",
+ "environment": "bwrap",
+ "gpu_ids": [
+  4
+ ],
+ "oracle_trial": "upstream-lighting11__Lt9r2vu",
+ "nop_trial": "upstream-lighting11__cC2scq6",
+ "verifier_rewards": {
+  "edit_valid": 1.0,
+  "params_score": 1.0,
+  "photometric_score": 1.0,
+  "render_valid": 1.0,
+  "success": 1.0
+ },
+ "verifier_photometric_mae_8bit": 0.005551656087239583,
+ "parity_vs_upstream_goal": {
+  "mae_8bit": 0.005552,
+  "psnr_db": 68.29,
+  "max_abs_8bit": 7,
+  "identical_pixels_frac": 0.99155,
+  "mean_8bit_render": 107.395,
+  "mean_8bit_goal": 107.395
+ },
+ "sha256": {
+  "target.png": "086694d424f9a650f8dce3a79c8fc599f5e8749c1c92cab81592225109c3d967",
+  "render.png": "8f9ad2083788e4dfde1c28d928175f55524eb7b763ac3311f9ed5fca2ba0afe0"
+ },
+ "sandbox_blender_version": "Blender 3.6.11 (hash 0d97ea8e3dc2 built 2024-04-15 23:31:06)",
+ "oracle_render": {
+  "devices": [
+   "NVIDIA GeForce RTX 5090"
+  ],
+  "compute_device_type": "CUDA",
+  "samples": 512,
+  "res": 512,
+  "seconds": 196.23,
+  "note": "first CUDA render in a fresh sandbox includes Cycles' sm_120 kernel JIT"
+ },
+ "nop_rewards": {
+  "edit_valid": 0.0,
+  "render_valid": 0.0,
+  "params_score": 0.0,
+  "photometric_score": 0.0,
+  "success": 0.0
+ },
+ "engine_env": "/mnt/oss/chamber-engines/blender36 ($CHAMBER_ENGINE_VENV_BLENDER36)",
+ "before_blender_4_2_optix": {
+  "mae_8bit": 5.79,
+  "psnr_db": 30.78,
+  "source": "reports/waved/d5/goal_parity_check.json"
+ },
+ "commands": [
+  "CHAMBER_ASSETS_DIR=/mnt/oss/chamber-assets/upstream-3d4d/store CUDA_VISIBLE_DEVICES=4 chamber run -p benchmarks/blendergym/upstream-lighting11 -e bwrap -a oracle --gpu-ids 4",
+  "CHAMBER_ASSETS_DIR=/mnt/oss/chamber-assets/upstream-3d4d/store CUDA_VISIBLE_DEVICES=4 chamber run -p benchmarks/blendergym/upstream-lighting11 -e bwrap -a nop --gpu-ids 4"
+ ]
+}

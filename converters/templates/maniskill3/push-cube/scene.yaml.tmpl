@@ -1,0 +1,33 @@
+# ManiSkill3 {{env_id}} as a chamber/0.4 native scene: SAPIEN 3 when installed, else the
+# deterministic reference backend. Metres, z up; the table top is at z = 0.
+# Box sizes are half extents.
+instruction: {{instruction}}.
+control_freq: 20
+objects:
+  # ManiSkill3 TableSceneBuilder: the walnut table.glb (scale 1.75, top at z = 0) over its
+  # collision box. Off SAPIEN 3 (or without mani_skill) it is a plain fixed box.
+  table: {shape: box, size: [0.6045, 1.209, 0.4598214], pos: [-0.12, 0, -0.4598214], fixed: true,
+          rgba: [0.47, 0.33, 0.22, 1], mesh: "@maniskill3-table/table.glb"}
+  cube: {shape: box, size: [0.02, 0.02, 0.02], pos: {{cube_pos}}, rgba: [0.15, 0.3, 0.85, 1]}
+regions:
+  goal: {pos: {{goal_pos}}, size: [0.07, 0.07, 0.03], visible: true, rgba: [0.85, 0.2, 0.2, 0.5]}
+# The tool is turned so the gripper fingers open across the push direction (y).
+init_state: {ee: {{ee_start}}, ee_quat: [0, 0.7071068, -0.7071068, 0], gripper: 0.0}
+# ManiSkill3 BaseEnv._load_lighting.
+lighting:
+  ambient: [0.3, 0.3, 0.3]
+  lights:
+    - {type: directional, direction: [1, 1, -1], color: [1, 1, 1], shadow: false}
+    - {type: directional, direction: [0, 0, -1], color: [1, 1, 1]}
+# ManiSkill3's `minimal` camera shader, black sky, build_ground grid floor and table.glb pose.
+rendering:
+  shader_pack: minimal
+  background: [0, 0, 0]
+  floor: {altitude: -0.9196429, texture: "@mani_skill/utils/building/assets/grid_texture.png",
+          square_len: 4, width: 100, rgba: [1, 1, 1, 1]}
+  meshes:
+    table: {scale: 1.75, pos: [0, 0, -0.4598214], quat: [0, 0, 0, 1]}
+cameras:
+  base_camera: {pos: [0.3, 0.0, 0.6], lookat: [-0.1, 0.0, 0.1], fovy: 90}
+  render_camera: {pos: [0.6, 0.7, 0.6], lookat: [0.0, 0.0, 0.35], fovy: 57.29578}
+success: {all: [inside(cube, goal), {not: {grasped: cube}}]}

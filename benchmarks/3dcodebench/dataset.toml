@@ -1,0 +1,9 @@
+[dataset]
+name = "3dcodebench"
+version = "1.0"
+description = "3DCodeBench image-to-3D: procedural generators for the objects in reference views, graded by silhouette, structure and parameters."
+kind = "build"
+engines = ["blender@4.2"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

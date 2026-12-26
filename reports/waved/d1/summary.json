@@ -1,0 +1,147 @@
+{
+ "wave": "D1",
+ "host": "5090b",
+ "gpu": "CUDA_VISIBLE_DEVICES=4 (MUJOCO_EGL_DEVICE_ID=4)",
+ "mujoco": "3.2.6",
+ "MUJOCO_GL": "egl",
+ "zero_libero_robosuite_imports": {
+  "guard": "sys.meta_path finder raising ImportError for libero/robosuite",
+  "modules_loaded": []
+ },
+ "libero_spatial_0": {
+  "scene": "LIBERO's MJCF (env.env.model.get_xml()) in the host's read-only asset store libero-assets/8f1084e ($CHAMBER_ASSET_LIBERO_ASSETS=/mnt/workspace/chamber/assets/libero-assets/8f1084e): 88 mesh/texture files, 75 MB, never in git",
+  "model": {
+   "nq": 48,
+   "nv": 43,
+   "nu": 9,
+   "nbody": 38,
+   "ngeom": 270,
+   "nmesh": 79,
+   "ntex": 16,
+   "mesh_vertices": 726517,
+   "timestep": 0.002,
+   "n_substeps": 25
+  },
+  "robot": {
+   "arm_joints": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "ee_site": 13,
+   "gripper_actuators": [
+    7,
+    8
+   ],
+   "finger_bodies": [
+    14,
+    15,
+    16,
+    17
+   ],
+   "mocap": false
+  },
+  "physics_backend": "mujoco",
+  "seed0_benchmark_init_state_applied": true,
+  "visual_parity_demo0_init": {
+   "agentview": {
+    "mae": 0.0,
+    "max_abs": 1,
+    "psnr_db": 98.057,
+    "ssim": 1.0,
+    "identical_pixels_frac": 0.99997
+   },
+   "robot0_eye_in_hand": {
+    "mae": 0.0001,
+    "max_abs": 1,
+    "psnr_db": 89.306,
+    "ssim": 1.0,
+    "identical_pixels_frac": 0.99982
+   }
+  },
+  "physics_parity": {
+   "as_is": {
+    "demos": 10,
+    "success_ever_chamber": 10,
+    "success_ever_libero": 10,
+    "success_final_chamber": 10,
+    "success_final_libero": 9,
+    "ee_err_mean_mm": 3.45,
+    "ee_err_first10_mean_mm": 3.5,
+    "bowl_err_final_mm_median": 4.02,
+    "grasp_steps_agree_frac_mean": 0.9147
+   },
+   "fresh_controller": {
+    "demos": 10,
+    "success_ever_chamber": 10,
+    "success_ever_libero": 10,
+    "success_final_chamber": 10,
+    "success_final_libero": 9,
+    "ee_err_mean_mm": 0.3,
+    "ee_err_first10_mean_mm": 0.008,
+    "bowl_err_final_mm_median": 0.9,
+    "grasp_steps_agree_frac_mean": 0.9064
+   }
+  },
+  "physics_parity_note": "as_is = Original LIBERO set_init_state+step (robosuite's OSC uses the EE pose cached at env.reset() for the first goal: constant 2-7 mm offset); fresh_controller = same with that cache refreshed after set_init_state",
+  "grasp": "Chamber: contact of the bowl with both finger sides (finger + pad bodies); LIBERO: robosuite _check_grasp (pad geoms). No weld/attach."
+ },
+ "metaworld": {
+  "reach": {
+   "physics_backend": "mujoco",
+   "steps": 21,
+   "success": 1.0,
+   "stages": {},
+   "ee_start": [
+    0.0,
+    0.6,
+    0.2
+   ],
+   "ee_final": [
+    -0.1009,
+    0.7994,
+    0.2
+   ],
+   "joints": {},
+   "ncon_final": 0
+  },
+  "button-press": {
+   "physics_backend": "mujoco",
+   "steps": 39,
+   "success": 0.0,
+   "stages": {
+    "button_touched": 5
+   },
+   "ee_start": [
+    0.0,
+    0.6,
+    0.2
+   ],
+   "ee_final": [
+    -0.0,
+    0.8843,
+    0.1143
+   ],
+   "joints": {
+    "button": {
+     "q": 0.009368,
+     "range": [
+      0.0,
+      0.04
+     ]
+    }
+   },
+   "ncon_final": 22
+  }
+ },
+ "known_issues": [
+  "metaworld/button-press: oracle waypoints do not press the button on real MuJoCo (q 0.0094 of 0.035 needed; success 0). The composed mocap gripper's palm (half-length 4 cm along y) meets the fixed button box / cap before the handle travels. Reference backend still scores 1.0.",
+  "LIBERO re-samples cabinet/stove poses (~1.5 cm) on every env.reset(); the exported scene fixes them at demo_0's reset.",
+  "robosuite's gripper starts at mid ctrl after reset; Chamber starts open (no measurable effect on the 10-demo replay).",
+  "spatial-0 does not declare libero-assets as a [world.scene.assets] entry: a declared store asset makes bwrap planning fail on hosts without it (tests/unit/test_mujoco_engine.py::test_bwrap_plan_binds_engine_venv_and_task_world). So inside a bwrap sandbox the asset is not mounted and the task falls back to the reference backend; the live runs here were in-process with $CHAMBER_ASSET_LIBERO_ASSETS. Mounting it in sandboxes needs an optional-asset notion in the format (out of D1 scope)."
+ ]
+}

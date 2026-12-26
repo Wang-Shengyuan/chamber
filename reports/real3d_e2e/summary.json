@@ -1,0 +1,841 @@
+{
+  "stage_a": {
+    "manifest": "reports/real3d_e2e/bundle/scene_bundle.yaml",
+    "meshes": {
+      "coaster.glb": {
+        "vertices": 98,
+        "faces": 192,
+        "watertight": true,
+        "volume_m3": 5.6857209e-05,
+        "extents": [
+          0.11,
+          0.11,
+          0.006
+        ],
+        "components": 1,
+        "bytes": 4228
+      },
+      "l_block.stl": {
+        "vertices": 20,
+        "faces": 32,
+        "watertight": true,
+        "volume_m3": 0.000337850033,
+        "extents": [
+          0.09,
+          0.09,
+          0.05
+        ],
+        "components": 2,
+        "bytes": 1684
+      },
+      "mug.obj": {
+        "vertices": 644,
+        "faces": 1280,
+        "watertight": true,
+        "volume_m3": 0.000168011254,
+        "extents": [
+          0.119413,
+          0.08,
+          0.09
+        ],
+        "components": 2,
+        "bytes": 41706
+      }
+    }
+  },
+  "stage_b_mujoco": {
+    "compile": {
+      "task_name": "chamber/real3d-mug-pick",
+      "engine": "mujoco@3.2",
+      "world_entry": "world/world.py:MuJoCoSceneWorld",
+      "engine_lock": "sha256:b4f0ce5761169a4e67772cf9322558f7f33208aebeaa389df7ae55cd2483fc73",
+      "lint_ok": true,
+      "seconds": 2.54
+    },
+    "collision": {
+      "coaster": {
+        "strategy": "convex_hull",
+        "watertight": true,
+        "volume_m3": 5.6857209e-05,
+        "hull_to_mesh_volume_ratio": 1.0,
+        "hulls": 1,
+        "bounds_xyz": [
+          0.11,
+          0.11,
+          0.006
+        ],
+        "pose": [
+          0.15,
+          0.1,
+          0.403,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "l_block": {
+        "strategy": "decompose",
+        "watertight": true,
+        "volume_m3": 0.000337850033,
+        "hull_to_mesh_volume_ratio": 0.9851,
+        "hulls": 4,
+        "bounds_xyz": [
+          0.09,
+          0.09,
+          0.05
+        ],
+        "pose": [
+          0.12,
+          -0.18,
+          0.425,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "mug": {
+        "strategy": "decompose",
+        "watertight": true,
+        "volume_m3": 0.000168011254,
+        "hull_to_mesh_volume_ratio": 1.3381,
+        "hulls": 20,
+        "bounds_xyz": [
+          0.119413,
+          0.08,
+          0.09
+        ],
+        "pose": [
+          -0.15,
+          -0.08,
+          0.445,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    "build": [
+      "<workspace>/chamber/reports/real3d_e2e/tasks/real3d-mug-pick-mujoco: up to date; engine_lock = sha256:b4f0ce5761169a4e67772cf9322558f7f33208aebeaa389df7ae55cd2483fc73"
+    ],
+    "lint": {
+      "exit_code": 1,
+      "output": "<workspace>/chamber/reports/real3d_e2e/tasks/real3d-mug-pick-mujoco: [chamber/lint-error] Compose checks require the Docker CLI and Compose plugin; no running daemon is needed. (Harbor lints docker-compose.yaml with `docker compose config`; install the Docker CLI and Compose plugin, no daemon needed.)\n1 finding(s) in 1 task(s)"
+    },
+    "validate_clean": {
+      "exit_code": 0,
+      "passed": true,
+      "summary": {
+        "pass": 5,
+        "warn": 0,
+        "fail": 0
+      },
+      "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+      "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+      "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+      "world_physics_probe": "pass: reset + 15 neutral step(s) + finish: finite, bounded (max |delta| 0.000112)",
+      "physics_report": {
+        "engine": "mujoco 3.2.6",
+        "max_penetration_m": 0.0,
+        "penetration_pair": null,
+        "settle_s": 1.0,
+        "settle_drift_m": {
+          "mug": 6.7e-05,
+          "l_block": 0.000197
+        },
+        "settle_speed_mps": {
+          "mug": 0.000186,
+          "l_block": 0.000675
+        },
+        "contacts_at_reset": 11,
+        "ok": true,
+        "problems": []
+      },
+      "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+    },
+    "validate_injected_bug": {
+      "injected": {
+        "mug_z_delta_m": -0.02,
+        "l_block_z_delta_m": 0.05
+      },
+      "before_exit_code": 1,
+      "before": {
+        "passed": false,
+        "summary": {
+          "pass": 3,
+          "warn": 0,
+          "fail": 2
+        },
+        "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+        "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+        "scene_geometry_sanity": "fail: initial interpenetration > 0.001 m: table<->mug (0.02 m)",
+        "world_physics_probe": "fail: physics: initial contact penetration 20.0 mm between ['table', 'mug'] (> 3 mm: object spawned inside another); physics: unstable spawn: l_block moved 50.2 mm, mug moved 19.9 mm in 1 s at rest (> 10 mm)",
+        "physics_report": {
+          "engine": "mujoco 3.2.6",
+          "max_penetration_m": 0.02,
+          "penetration_pair": [
+            "table",
+            "mug"
+          ],
+          "settle_s": 1.0,
+          "settle_drift_m": {
+            "mug": 0.019935,
+            "l_block": 0.05018
+          },
+          "settle_speed_mps": {
+            "mug": 9.2e-05,
+            "l_block": 0.001215
+          },
+          "contacts_at_reset": 11,
+          "ok": false,
+          "problems": [
+            "initial contact penetration 20.0 mm between ['table', 'mug'] (> 3 mm: object spawned inside another)",
+            "unstable spawn: l_block moved 50.2 mm, mug moved 19.9 mm in 1 s at rest (> 10 mm)"
+          ]
+        },
+        "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+      },
+      "repair_exit_code": 0,
+      "repair": {
+        "task_dir": "<workspace>/real3d_work/mujoco/injected-bug",
+        "changed": true,
+        "fixes": [
+          {
+            "object": "mug",
+            "support": "table",
+            "issue": "sunk into support",
+            "old_z": 0.425,
+            "new_z": 0.4455,
+            "delta_m": 0.0205
+          },
+          {
+            "object": "l_block",
+            "support": "table",
+            "issue": "floating above support",
+            "old_z": 0.475,
+            "new_z": 0.4255,
+            "delta_m": -0.0495
+          }
+        ],
+        "built": true,
+        "lint_ok": true
+      },
+      "after": {
+        "passed": true,
+        "summary": {
+          "pass": 5,
+          "warn": 0,
+          "fail": 0
+        },
+        "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+        "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+        "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+        "world_physics_probe": "pass: reset + 15 neutral step(s) + finish: finite, bounded (max |delta| 0.001165)",
+        "physics_report": {
+          "engine": "mujoco 3.2.6",
+          "max_penetration_m": 0.0,
+          "penetration_pair": null,
+          "settle_s": 1.0,
+          "settle_drift_m": {
+            "mug": 0.000566,
+            "l_block": 0.000714
+          },
+          "settle_speed_mps": {
+            "mug": 7.5e-05,
+            "l_block": 0.000672
+          },
+          "contacts_at_reset": 11,
+          "ok": true,
+          "problems": []
+        },
+        "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+      }
+    },
+    "mutate": {
+      "count": 3,
+      "seed": 7,
+      "variants": [
+        {
+          "task_name": "chamber/real3d-mug-pick-var-000",
+          "dir": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-000",
+          "applied_overrides": {
+            "objects.1.friction": 0.822199,
+            "objects.1.mass_kg": 0.228306,
+            "objects.1.pose": [
+              -0.152376,
+              -0.072083,
+              0.445,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.1.yaw_deg": 10.92012,
+            "objects.3.pose": [
+              0.143453,
+              -0.188896,
+              0.425,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.3.yaw_deg": 64.325555
+          },
+          "lint_ok": true,
+          "validate_exit_code": 0,
+          "validate": {
+            "passed": true,
+            "summary": {
+              "pass": 5,
+              "warn": 0,
+              "fail": 0
+            },
+            "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+            "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+            "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+            "world_physics_probe": "pass: reset + 15 neutral step(s) + finish: finite, bounded (max |delta| 0.000127)",
+            "physics_report": {
+              "engine": "mujoco 3.2.6",
+              "max_penetration_m": 0.0,
+              "penetration_pair": null,
+              "settle_s": 1.0,
+              "settle_drift_m": {
+                "mug": 5.8e-05,
+                "l_block": 0.000237
+              },
+              "settle_speed_mps": {
+                "mug": 6.2e-05,
+                "l_block": 0.001699
+              },
+              "contacts_at_reset": 11,
+              "ok": true,
+              "problems": []
+            },
+            "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+          }
+        },
+        {
+          "task_name": "chamber/real3d-mug-pick-var-001",
+          "dir": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-001",
+          "applied_overrides": {
+            "objects.1.friction": 0.875079,
+            "objects.1.mass_kg": 0.353543,
+            "objects.1.pose": [
+              -0.147439,
+              -0.068948,
+              0.445,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.1.yaw_deg": 18.006864,
+            "objects.3.pose": [
+              0.145477,
+              -0.164321,
+              0.425,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.3.yaw_deg": 37.093062
+          },
+          "lint_ok": true,
+          "validate_exit_code": 0,
+          "validate": {
+            "passed": true,
+            "summary": {
+              "pass": 5,
+              "warn": 0,
+              "fail": 0
+            },
+            "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+            "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+            "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+            "world_physics_probe": "pass: reset + 15 neutral step(s) + finish: finite, bounded (max |delta| 0.000131)",
+            "physics_report": {
+              "engine": "mujoco 3.2.6",
+              "max_penetration_m": 0.0,
+              "penetration_pair": null,
+              "settle_s": 1.0,
+              "settle_drift_m": {
+                "mug": 9.2e-05,
+                "l_block": 0.000221
+              },
+              "settle_speed_mps": {
+                "mug": 6.4e-05,
+                "l_block": 0.001182
+              },
+              "contacts_at_reset": 11,
+              "ok": true,
+              "problems": []
+            },
+            "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+          }
+        },
+        {
+          "task_name": "chamber/real3d-mug-pick-var-002",
+          "dir": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-002",
+          "applied_overrides": {
+            "objects.1.friction": 1.185475,
+            "objects.1.mass_kg": 0.239665,
+            "objects.1.pose": [
+              -0.153906,
+              -0.066221,
+              0.445,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.1.yaw_deg": -1.243719,
+            "objects.3.pose": [
+              0.109418,
+              -0.162478,
+              0.425,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "objects.3.yaw_deg": 6.555953
+          },
+          "lint_ok": true,
+          "validate_exit_code": 0,
+          "validate": {
+            "passed": true,
+            "summary": {
+              "pass": 5,
+              "warn": 0,
+              "fail": 0
+            },
+            "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+            "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+            "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+            "world_physics_probe": "pass: reset + 15 neutral step(s) + finish: finite, bounded (max |delta| 7.7e-05)",
+            "physics_report": {
+              "engine": "mujoco 3.2.6",
+              "max_penetration_m": 0.0,
+              "penetration_pair": null,
+              "settle_s": 1.0,
+              "settle_drift_m": {
+                "mug": 6.3e-05,
+                "l_block": 0.000178
+              },
+              "settle_speed_mps": {
+                "mug": 0.000206,
+                "l_block": 0.000178
+              },
+              "contacts_at_reset": 11,
+              "ok": true,
+              "problems": []
+            },
+            "camera_render_sanity": "pass: camera(s) ['front', 'top', 'wrist'] render non-constant images of the declared size"
+          }
+        }
+      ]
+    },
+    "rollouts": [
+      {
+        "trial": "base-seed0",
+        "task": "reports/real3d_e2e/tasks/real3d-mug-pick-mujoco",
+        "seed": 0,
+        "agent_exit": 0,
+        "rewards": {
+          "success": 1.0
+        },
+        "steps": 181,
+        "sim_time_s": 7.24,
+        "wall_s": 2.72,
+        "final_distance_m": 0.000939,
+        "start_distance_m": 0.366895,
+        "max_lift_m": 0.118289,
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.450935,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "frames_recorded": 546
+      },
+      {
+        "trial": "base-seed1",
+        "task": "reports/real3d_e2e/tasks/real3d-mug-pick-mujoco",
+        "seed": 1,
+        "agent_exit": 0,
+        "rewards": {
+          "success": 1.0
+        },
+        "steps": 182,
+        "sim_time_s": 7.28,
+        "wall_s": 2.96,
+        "final_distance_m": 0.000898,
+        "start_distance_m": 0.369984,
+        "max_lift_m": 0.118277,
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.450936,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "frames_recorded": 549
+      },
+      {
+        "trial": "real3d-mug-pick-var-000",
+        "task": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-000",
+        "seed": 0,
+        "agent_exit": 0,
+        "rewards": {
+          "success": 1.0
+        },
+        "steps": 181,
+        "sim_time_s": 7.24,
+        "wall_s": 2.91,
+        "final_distance_m": 0.000658,
+        "start_distance_m": 0.366631,
+        "max_lift_m": 0.118747,
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.45094,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "frames_recorded": 546
+      },
+      {
+        "trial": "real3d-mug-pick-var-001",
+        "task": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-001",
+        "seed": 0,
+        "agent_exit": 0,
+        "rewards": {
+          "success": 1.0
+        },
+        "steps": 181,
+        "sim_time_s": 7.24,
+        "wall_s": 3.17,
+        "final_distance_m": 0.001131,
+        "start_distance_m": 0.361398,
+        "max_lift_m": 0.117822,
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.450909,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "frames_recorded": 546
+      },
+      {
+        "trial": "real3d-mug-pick-var-002",
+        "task": "<workspace>/real3d_work/mujoco/variants/real3d-mug-pick-var-002",
+        "seed": 0,
+        "agent_exit": 0,
+        "rewards": {
+          "success": 1.0
+        },
+        "steps": 181,
+        "sim_time_s": 7.24,
+        "wall_s": 3.17,
+        "final_distance_m": 0.001525,
+        "start_distance_m": 0.363606,
+        "max_lift_m": 0.11809,
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.450938,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "frames_recorded": 546
+      }
+    ],
+    "keyframes": [
+      "reports/real3d_e2e/mujoco/front_step_0000.png",
+      "reports/real3d_e2e/mujoco/front_step_0036.png",
+      "reports/real3d_e2e/mujoco/front_step_0072.png",
+      "reports/real3d_e2e/mujoco/front_step_0109.png",
+      "reports/real3d_e2e/mujoco/front_step_0145.png",
+      "reports/real3d_e2e/mujoco/front_step_0181.png",
+      "reports/real3d_e2e/mujoco/top_final_step_0181.png",
+      "reports/real3d_e2e/mujoco/wrist_final_step_0181.png",
+      "reports/real3d_e2e/mujoco/traj_front_step_0000.png",
+      "reports/real3d_e2e/mujoco/traj_top_step_0000.png",
+      "reports/real3d_e2e/mujoco/traj_wrist_step_0000.png",
+      "reports/real3d_e2e/mujoco/traj_front_step_0060.png",
+      "reports/real3d_e2e/mujoco/traj_top_step_0060.png",
+      "reports/real3d_e2e/mujoco/traj_wrist_step_0060.png",
+      "reports/real3d_e2e/mujoco/traj_front_step_0121.png",
+      "reports/real3d_e2e/mujoco/traj_top_step_0121.png",
+      "reports/real3d_e2e/mujoco/traj_wrist_step_0121.png",
+      "reports/real3d_e2e/mujoco/traj_front_step_0181.png",
+      "reports/real3d_e2e/mujoco/traj_top_step_0181.png",
+      "reports/real3d_e2e/mujoco/traj_wrist_step_0181.png"
+    ],
+    "pack": {
+      "export": "collected 5 trial(s): 5 success / 0 failure / 0 error; exported 5 (--filter all)\n  lerobot-v3: {\"dir\": \"lerobot\", \"episodes\": 5, \"frames\": 906, \"cameras\": [\"front\", \"top\", \"wrist\"], \"video_mode\": \"mp4\", \"skipped\": []}\nmanifest: <workspace>/chamber/reports/real3d_e2e/mujoco/lerobot_v3/chamber_pack_manifest.json",
+      "inspect": "pack: <workspace>/chamber/reports/real3d_e2e/mujoco/lerobot_v3 (filter=all)\nepisodes: 5 = 5 success / 0 failure / 0 error\ntasks: chamber/real3d-mug-pick, chamber/real3d-mug-pick-var-000, chamber/real3d-mug-pick-var-001, chamber/real3d-mug-pick-var-002\nlerobot v3.0: 5 episodes, 906 frames @ 25 fps, action_dim=4, state_dim=18, cameras=['front', 'top', 'wrist'] (mp4)\nintegrity: ok over 9 file(s)",
+      "files": [
+        "chamber_pack_manifest.json",
+        "lerobot/data/chunk-000/file-000.parquet",
+        "lerobot/meta/chamber.json",
+        "lerobot/meta/episodes/chunk-000/file-000.parquet",
+        "lerobot/meta/info.json",
+        "lerobot/meta/stats.json",
+        "lerobot/meta/tasks.parquet",
+        "lerobot/videos/observation.images.front/chunk-000/file-000.mp4",
+        "lerobot/videos/observation.images.top/chunk-000/file-000.mp4",
+        "lerobot/videos/observation.images.wrist/chunk-000/file-000.mp4"
+      ],
+      "bytes": 4703269,
+      "info": {
+        "codebase_version": "v3.0",
+        "total_episodes": 5,
+        "total_frames": 906,
+        "fps": 25,
+        "robot_type": "cartesian_gantry",
+        "features": [
+          "action",
+          "chamber.action_is_pad",
+          "chamber.tool",
+          "episode_index",
+          "frame_index",
+          "index",
+          "next.done",
+          "next.reward",
+          "observation.images.front",
+          "observation.images.top",
+          "observation.images.wrist",
+          "observation.state",
+          "task_index",
+          "timestamp"
+        ]
+      },
+      "parquet_check": {
+        "rows": 906,
+        "columns": [
+          "action",
+          "chamber.action_is_pad",
+          "chamber.tool",
+          "episode_index",
+          "frame_index",
+          "index",
+          "next.done",
+          "next.reward",
+          "observation.state",
+          "task_index",
+          "timestamp"
+        ],
+        "videos": [
+          "videos/observation.images.front/chunk-000/file-000.mp4",
+          "videos/observation.images.top/chunk-000/file-000.mp4",
+          "videos/observation.images.wrist/chunk-000/file-000.mp4"
+        ],
+        "ffprobe": {
+          "videos/observation.images.front/chunk-000/file-000.mp4": {
+            "codec_name": "h264",
+            "width": 320,
+            "height": 240,
+            "nb_read_frames": "906"
+          },
+          "videos/observation.images.top/chunk-000/file-000.mp4": {
+            "codec_name": "h264",
+            "width": 320,
+            "height": 240,
+            "nb_read_frames": "906"
+          },
+          "videos/observation.images.wrist/chunk-000/file-000.mp4": {
+            "codec_name": "h264",
+            "width": 320,
+            "height": 240,
+            "nb_read_frames": "906"
+          }
+        }
+      }
+    }
+  },
+  "stage_c_isaac": {
+    "compile": {
+      "task_name": "chamber/real3d-mug-pick",
+      "engine": "isaacsim@5.1",
+      "world_entry": "world/world.py:IsaacSceneWorld",
+      "engine_lock": "sha256:4f8013d15f08b96a9e340ca26683a1fc0427a9ef9355e14323abcd6a978312df",
+      "lint_ok": true,
+      "seconds": 3.03
+    },
+    "lint": {
+      "exit_code": 1,
+      "output": "<workspace>/chamber/reports/real3d_e2e/tasks/real3d-mug-pick-isaac: [chamber/lint-error] Compose checks require the Docker CLI and Compose plugin; no running daemon is needed. (Harbor lints docker-compose.yaml with `docker compose config`; install the Docker CLI and Compose plugin, no daemon needed.)\n1 finding(s) in 1 task(s)"
+    },
+    "validate_local": {
+      "exit_code": 0,
+      "passed": true,
+      "summary": {
+        "pass": 3,
+        "warn": 2,
+        "fail": 0
+      },
+      "format_and_lint": "pass: chamber/0.3 world task, lint clean (Compose rules skipped: no Docker CLI)",
+      "verify_module": "pass: verify/checks.py: `grade` imports and grades an empty episode as 0",
+      "scene_geometry_sanity": "pass: scene numbers finite; 4 object box(es), no interpenetration",
+      "world_physics_probe": "warn: engine/pack unavailable locally: No module named 'isaacsim'",
+      "camera_render_sanity": "warn: not rendered: engine/pack unavailable locally: No module named 'isaacsim'"
+    },
+    "usda": {
+      "bytes": 187939,
+      "rigid_bodies": 8,
+      "convex_hull_colliders": 25,
+      "prismatic_joints": 5,
+      "cameras": 3
+    },
+    "remote": {
+      "host": "rtx-5090",
+      "dir": "/mnt/workspace/chamber/scratch/real3d_e2e_20261220-203503",
+      "gpu": 6,
+      "python": "/root/miniconda3/envs/RoboDojo/bin/python",
+      "driver_output": "probe exit 0\nsolve exit 0\nverify exit 0",
+      "wall_s": 43.3
+    },
+    "probe": {
+      "world_ready_s": 11.58,
+      "physics_report": {
+        "engine": "isaacsim 5.1 (PhysX)",
+        "settle_s": 1.0,
+        "settle_drift_m": {
+          "mug": 0.0,
+          "l_block": 0.0
+        },
+        "settle_speed_mps": {
+          "mug": 4e-06,
+          "l_block": 1.6e-05
+        },
+        "ok": true,
+        "problems": []
+      },
+      "camera_stats": {
+        "front": {
+          "shape": [
+            240,
+            320,
+            3
+          ],
+          "mean": 180.889,
+          "std": 32.421,
+          "nonzero_frac": 1.0
+        },
+        "top": {
+          "shape": [
+            240,
+            320,
+            3
+          ],
+          "mean": 207.242,
+          "std": 20.974,
+          "nonzero_frac": 1.0
+        },
+        "wrist": {
+          "shape": [
+            240,
+            320,
+            3
+          ],
+          "mean": 188.872,
+          "std": 30.919,
+          "nonzero_frac": 1.0
+        }
+      },
+      "proprio": {
+        "ee_pos": [
+          0.0,
+          0.0,
+          0.62
+        ],
+        "gripper_opening": [
+          0.1
+        ],
+        "mug_pos": [
+          -0.15,
+          -0.08,
+          0.445
+        ],
+        "mug_quat_wxyz": [
+          1.0,
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "l_block_pos": [
+          0.12,
+          -0.18,
+          0.425
+        ],
+        "l_block_quat_wxyz": [
+          0.965926,
+          0.0,
+          -0.0,
+          0.258819
+        ]
+      },
+      "control_step_ms": {
+        "p50": 82.56,
+        "max": 106.76
+      },
+      "ok": true,
+      "total_s": 14.47
+    },
+    "rewards": {
+      "success": 1.0
+    },
+    "episode": {
+      "steps": 181,
+      "sim_time_s": 7.24,
+      "metrics": {
+        "success": 1.0,
+        "final_distance": 0.000136,
+        "start_distance": 0.366895,
+        "goal_object": "mug",
+        "target_pos": [
+          0.15,
+          0.1
+        ],
+        "tolerance_m": 0.03,
+        "max_lift_m": 0.119179,
+        "objects": {
+          "mug": [
+            0.169709,
+            0.100134,
+            0.451
+          ],
+          "l_block": [
+            0.12,
+            -0.18,
+            0.425
+          ]
+        },
+        "engine": "isaacsim 5.1 (PhysX + RTX)",
+        "goal_upright_cos": 1.0,
+        "goal_center_z": 0.451,
+        "goal_rest_center_z": 0.451,
+        "goal_released": true,
+        "steps": 181,
+        "max_steps": 400,
+        "sim_time_s": 7.24
+      }
+    },
+    "timing": {
+      "rollout_wall_s": 26.386383803
+    },
+    "gpu_after": "6, 526 MiB",
+    "orphan_pids": [],
+    "proof_pngs": [
+      "reports/real3d_e2e/isaacsim/front_step_0000.png",
+      "reports/real3d_e2e/isaacsim/front_step_0036.png",
+      "reports/real3d_e2e/isaacsim/front_step_0072.png",
+      "reports/real3d_e2e/isaacsim/front_step_0109.png",
+      "reports/real3d_e2e/isaacsim/front_step_0145.png",
+      "reports/real3d_e2e/isaacsim/front_step_0181.png",
+      "reports/real3d_e2e/isaacsim/reset_front.png",
+      "reports/real3d_e2e/isaacsim/reset_top.png",
+      "reports/real3d_e2e/isaacsim/reset_wrist.png",
+      "reports/real3d_e2e/isaacsim/top_final_step_0181.png",
+      "reports/real3d_e2e/isaacsim/traj_front_step_0060.png",
+      "reports/real3d_e2e/isaacsim/traj_front_step_0121.png",
+      "reports/real3d_e2e/isaacsim/traj_top_step_0060.png",
+      "reports/real3d_e2e/isaacsim/traj_top_step_0121.png",
+      "reports/real3d_e2e/isaacsim/traj_wrist_step_0060.png",
+      "reports/real3d_e2e/isaacsim/traj_wrist_step_0121.png",
+      "reports/real3d_e2e/isaacsim/wrist_final_step_0181.png"
+    ]
+  }
+}

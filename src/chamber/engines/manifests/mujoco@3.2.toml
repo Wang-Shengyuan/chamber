@@ -1,0 +1,29 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "mujoco@3.2"
+kinds = ["world"]
+description = "MuJoCo 3.2 (headless EGL / OSMesa), shared by every MuJoCo benchmark pack."
+
+[locked]
+# Docker track: the engine image is not published yet; bwrap runs the same entrypoint
+# from the `mujoco` venv.
+image = "ghcr.io/chamber-framework/engine-mujoco:3.2"
+# The chamber/0.2 wrapper over `chamber.runtime.world_main` with exactly the knobs below.
+world_command = ["python", "-m", "chamber.engines.mujoco.entrypoint"]
+task_world = true
+gl_backends = ["mujoco"]
+egl_fallback = true
+# chamber/0.4 tasks that omit `entry` run the native world (no pack).
+default_adapter = "chamber.engines.mujoco.native:MujocoNativeWorld"
+python = "3.12"
+
+[host]
+venv = "mujoco"
+
+# What the engine can do (`EngineCapabilities`; never locked).
+[capabilities]
+paradigm = "interactive_world"
+warm_reset = true
+headless_gl = "egl"
+transport = "http"
+typical_vram_gb = 2.0

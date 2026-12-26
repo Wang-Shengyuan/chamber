@@ -1,0 +1,27 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "isaacsim@5.1"
+robot = "arx_x5_dual"
+controller = "bimanual_ee"
+max_steps = {{max_steps}}
+world = { scene = { assets = [{ name = "{{asset}}", version = "{{upstream_ref}}" }] } }
+observe = { cameras = ["cam_head", "cam_left_wrist", "cam_right_wrist"], image_hw = [240, 320] }
+
+[metadata.chamber.source]
+benchmark = "robodojo"
+upstream_ref = "{{upstream_ref}}"
+task = "{{source_task}}"
+converter = "robodojo"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}

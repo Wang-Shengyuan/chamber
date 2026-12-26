@@ -1,0 +1,211 @@
+{
+  "date": "2026-12-22",
+  "status": "COMPLETE: all 4 timed runs finished (Harbor k=4 n=1, Harbor k=8 n=4, Chamber k=8 w=4, Chamber k=16 w=8). After bootstrap failsafe shutdown at ~04:00 PST, the VM was rebooted via BLSC official ecs/RebootInstances(HARD) to recover h_k8_n4.wall (8/8 exit_code=0, 463.36s) and the complete 243-call llm_timing_proxy calls.jsonl, then sanitized and stopped with StopInstances(stoppedMode=STOP_CHARGING).",
+  "vm": {
+    "provider": "blsc",
+    "zone": "cn-zhongwei-e",
+    "model": "ecs.sl-gpu.rtx5090.14c120g.1c32g",
+    "gpus": "1x RTX 5090 32 GB (unused: both sides are CPU-only)",
+    "vcpu": 14,
+    "ram_gb": 117,
+    "root_disk_gb": 150,
+    "image": "Ubuntu-22.04-CMD",
+    "eip": "Flow",
+    "hourly_cny": 5.65,
+    "ecs_uuid": "f6251317-c549-451f-9ecc-6e68a2fa1474",
+    "alias": "chamber-e-bench-12220242-ce88fb",
+    "ip": "36.103.234.103",
+    "created_at": "2026-12-22 18:43:02 +08:00",
+    "bootstrap_ready_after_min": 15,
+    "docker": "29.10.2",
+    "host_mtu": 1442
+  },
+  "model_api": {
+    "model": "Qwen/Qwen3.5-2B",
+    "host": "5090b GPU 4, vLLM 0.35.0",
+    "flags_added": "--enable-auto-tool-choice --tool-call-parser qwen3_coder (Harbor's default mini-swe-agent config uses tool calls)",
+    "route": "VM llm_timing_proxy :18080 -> ssh -R -> Mac -> ssh -L -> 5090b 127.0.0.1:18080",
+    "sanity": {
+      "reply": "red, blue",
+      "ok": true,
+      "chat_sec": 0.31,
+      "rtt_ms": {
+        "min": 141.0,
+        "median": 225.1,
+        "max": 242.8
+      }
+    }
+  },
+  "harness": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6",
+    "step_limit": 6,
+    "temperature": 0,
+    "max_tokens": 1024,
+    "harbor_model": "openai/Qwen/Qwen3.5-2B, builtin mini.yaml (tool calls) + custom step_limit/temperature",
+    "chamber_model": "hosted_vllm/Qwen/Qwen3.5-2B, litellm_textbased + Chamber world templates (chamber_session bridge)"
+  },
+  "allowlist_check_unmodified_task_toml": {
+    "result": "blocked",
+    "agent_setup": "succeeded (Harbor's sidecar policy is public during setup)",
+    "agent_run": "6/6 litellm attempts 'OpenAIException - Connection error'; 0 requests reached the proxy (172.17.0.1 is not on the allowlist)"
+  },
+  "harbor_copy_changes": "task.toml [agent] allowed_hosts += 172.17.0.1, pypi.tuna.tsinghua.edu.cn, mirror.nju.edu.cn, astral.sh, github.com, objects.githubusercontent.com, release-assets.githubusercontent.com; environment/ unchanged",
+  "runs": {
+    "harbor_warmup_k1_n1": {
+      "untimed": true,
+      "wall_sec": 205.374,
+      "llm_calls": 6,
+      "exit": "LimitsExceeded after 6 steps"
+    },
+    "harbor_k4_n1": {
+      "wall_sec": 680.526,
+      "episodes": 4,
+      "exceptions": 0,
+      "success_rate": 0.0,
+      "s_per_episode": 170.1,
+      "episodes_per_min": 0.35,
+      "proxy_llm": {
+        "calls": 24,
+        "ok": 24,
+        "sum_sec": 12.61,
+        "mean_call_sec": 0.525,
+        "llm_sec_per_episode": 3.15,
+        "llm_share_of_wall_pct": 1.85
+      },
+      "trial_1_phases_sec": {
+        "environment_setup": 7.037,
+        "agent_setup": 96.114,
+        "agent_execution": 13.315,
+        "verifier": 24.509,
+        "teardown_collect": 22.137,
+        "total": 163.112
+      }
+    },
+    "harbor_k8_n4": {
+      "wall_sec": 463.36,
+      "exit_code": 0,
+      "episodes": 8,
+      "concurrency": 4,
+      "s_per_episode": 57.92,
+      "episodes_per_min": 1.04,
+      "vram_peak_mib": 2.0,
+      "proxy_llm": {
+        "calls": 48,
+        "ok": 48,
+        "sum_sec": 24.8,
+        "mean_call_sec": 0.517,
+        "llm_sec_per_episode": 3.1,
+        "llm_wall_span_sec": 269.16,
+        "unparallelized_llm_share_of_wall_pct": 5.35
+      }
+    },
+    "chamber_k8_w4": {
+      "wall_sec": 31.036,
+      "rollout_wall_sec": 29.764,
+      "episodes": 8,
+      "harness_failures": 0,
+      "success_rate": 0.0,
+      "s_per_episode": 3.88,
+      "episodes_per_min": 15.5,
+      "speedup_vs_harbor_n4": 14.93,
+      "speedup_vs_harbor_n1": 43.85,
+      "proxy_llm": {
+        "calls": 48,
+        "ok": 48,
+        "sum_sec": 26.2,
+        "mean_call_sec": 0.546,
+        "llm_sec_per_episode": 3.28,
+        "llm_wall_span_sec": 20.64
+      },
+      "harness_install": {
+        "source": "installed",
+        "install_sec": 0.44,
+        "note": "uv cache warm from a first, mirror install that took 7.78 s"
+      },
+      "pool": {
+        "size": 4,
+        "boots": 4,
+        "reuses": 4,
+        "restarts": 0,
+        "boot_sec_total": 6.266
+      },
+      "episode_0": {
+        "reset_sec": 1.47,
+        "agent_sec": 9.594,
+        "verify_sec": 0.002,
+        "sim_steps": 0
+      },
+      "turns": "6/6 for all 8 (stop_reason complete)",
+      "atif_files": 8,
+      "leftover_tmp_dirs": 0
+    },
+    "chamber_k16_w8": {
+      "wall_sec": 29.94,
+      "rollout_wall_sec": 28.705,
+      "episodes": 16,
+      "harness_failures": 0,
+      "success_rate": 0.0,
+      "s_per_episode": 1.87,
+      "episodes_per_min": 32.1,
+      "speedup_vs_harbor_n4": 30.95,
+      "speedup_vs_harbor_n1": 90.92,
+      "proxy_llm": {
+        "calls": 96,
+        "ok": 96,
+        "sum_sec": 57.48,
+        "mean_call_sec": 0.599,
+        "llm_sec_per_episode": 3.59,
+        "llm_wall_span_sec": 19.68
+      },
+      "harness_install": {
+        "source": "installed",
+        "install_sec": 0.434
+      },
+      "pool": {
+        "size": 8,
+        "boots": 8,
+        "reuses": 8,
+        "restarts": 0,
+        "boot_sec_total": 11.699
+      },
+      "episode_0": {
+        "reset_sec": 1.505,
+        "agent_sec": 12.1,
+        "verify_sec": 0.001,
+        "sim_steps": 0
+      },
+      "turns": "6/6 for all 16 (stop_reason complete)",
+      "atif_files": 16,
+      "leftover_tmp_dirs": 0
+    },
+    "chamber_llm_calls_total": {
+      "calls": 144,
+      "expected": "24 episodes x 6 turns",
+      "http_status": "all 200"
+    }
+  },
+  "atif_validation_harbor_Trajectory_model_validate": {
+    "chamber": {
+      "files": 24,
+      "valid": 24,
+      "schema_version": "ATIF-v1.6",
+      "steps": 15
+    },
+    "harbor": {
+      "files": 8,
+      "valid": 8,
+      "schema_version": "ATIF-v1.7",
+      "steps": 8
+    }
+  },
+  "chamber_fixes": [
+    "harness: org-qualified served names (Qwen/Qwen3.5-2B) now get the hosted_vllm/ litellm route (was passed bare)",
+    "run config: temperature / max_tokens keys for the mini-swe-agent harness (was fixed at 1.0 / 256)",
+    "external_efe: the worker keeps the task image's ENV PYTHONPATH (/opt/tools with mw_tool.py)",
+    "session_bridge: proprio decoded when the host has no numpy (wire's {dtype, shape, data} form)"
+  ],
+  "not_measured": [
+    "Harbor trials 2-4 and k=8 n=4 per-trial phase breakdowns (overall wall_sec + exact proxy LLM totals recovered)"
+  ]
+}

@@ -1,0 +1,27 @@
+# MuJoCo Warp {{source_task}}: a Unitree G1 caught mid-fall after a shove, joint
+# position control, on Chamber's native (GPU-vectorized) MuJoCo Warp world (no pack). Radians.
+# The episode starts in the leaning posture below (29 joints, `unitree_g1` action order:
+# left leg, right leg, waist yaw / roll / pitch, left arm, right arm). Balance is graded in
+# joint space: every hip / ankle pitch and roll and the waist roll / pitch back within
+# {{tol}} rad of the level standing pose.
+instruction: Recover a level upright stance after the shove and hold it.
+control_freq: 50
+init_state:
+  robot_joints: [{{lean}}]
+cameras:
+  front: {pos: [2.0, 0.0, 1.0], lookat: [0.0, 0.0, 0.8], fovy: 45}
+  side: {pos: [0.0, -2.0, 1.0], lookat: [0.0, 0.0, 0.8], fovy: 45}
+stages:
+  - name: ankles_level
+    when:
+      all: &ankles
+{{ankle_preds}}
+  - name: hips_level
+    when:
+      all: &hips
+{{hip_preds}}
+success:
+  all:
+    - {all: *ankles}
+    - {all: *hips}
+{{waist_preds}}

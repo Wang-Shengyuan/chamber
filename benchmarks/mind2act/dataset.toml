@@ -1,0 +1,9 @@
+[dataset]
+name = "mind2act"
+version = "1.0"
+description = "Mind2Act World Mini dual-arm ARX X5 instrument tasks on Chamber's native Isaac Sim 5.1 world, with task-local virtual-circuit hooks."
+kind = "world"
+engines = ["isaacsim@5.1"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

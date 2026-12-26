@@ -1,0 +1,25 @@
+schema_version = "1.4"
+
+[task]
+name = "motrixsim/quadruped-walk"
+description = "MotrixSim 1.0 (Rust multibody, MJCF): Unitree Go2 trot, step a 12-DoF Unitree Go2 through two diagonal trot strides and back to a square upright stance with joint position control."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "motrixsim@1.0"
+robot = "unitree_go2"
+controller = "joint_pos"
+max_steps = 300
+observe = { cameras = ["track"], image_hw = [96, 160] }
+
+[metadata.chamber.source]
+benchmark = "chamber-motrixsim"
+task = "unitree_go2/walk-forward"
+converter = "motrixsim"
+
+[metadata.chamber.verify]
+reward_keys = ["success", "first_stride", "second_stride"]

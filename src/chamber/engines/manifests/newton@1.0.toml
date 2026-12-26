@@ -1,0 +1,32 @@
+# Engine manifest: Newton 1.0, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities] and [host] do not.
+id = "newton@1.0"
+kinds = ["world"]
+description = "Newton 1.0 (NVIDIA Warp multi-solver physics: XPBD, VBD, MuJoCo Warp, Featherstone) with GPU-batched worlds and Vulkan rendering."
+
+[locked]
+# The world is `python -m chamber.runtime.world_main` with the knobs below, spelled out so
+# `default_adapter` stays out of the locked command (every existing engine_lock is kept);
+# world_main reads it from this manifest when a task names no `entry`.
+world_command = ["python", "-m", "chamber.runtime.world_main", "--gl", "vulkan"]
+image = "ghcr.io/chamber-framework/engine-newton:1.0"
+task_world = true
+default_adapter = "chamber.engines.newton.native:NewtonNativeWorld"
+gl_backends = ["vulkan"]
+python = "3.12"
+
+[capabilities]
+paradigm = "interactive_world"
+parallelism = "vectorized"
+max_envs = 256
+warm_reset = true        # `reset_batch` rewrites particle rows of the batched State.
+prewarm_jit = true       # The first `solver.step` compiles the Warp kernels.
+headless_gl = "vulkan"
+transport = "http"
+typical_vram_gb = 5.0
+deterministic_seed = true
+
+[host]
+venv = "newton"
+# Warp kernel compilation on a cold kernel cache.
+ready_timeout_sec = 240.0

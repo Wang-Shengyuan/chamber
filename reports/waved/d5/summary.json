@@ -1,0 +1,165 @@
+{
+  "wave": "D5",
+  "host": "5090b",
+  "gpu": "CUDA_VISIBLE_DEVICES=7 (RTX 5090)",
+  "renderer": "Blender 4.2.23 LTS Cycles OptiX (/mnt/workspace/chamber/envs/blender/blender-4.2.23-linux-x64)",
+  "asset_store": "/mnt/oss/chamber-assets/upstream-3d4d/store (CHAMBER_ASSETS_DIR; <name>/<version>, sha256-checked by stage_inputs)",
+  "raw_upstream_bundles": "/mnt/oss/chamber-assets/upstream-3d4d/{blendergym,3dcodebench,4dcodebench}",
+  "tasks": {
+    "blendergym/upstream-lighting11": {
+      "upstream": {
+        "dataset": "huggingface.co/datasets/richard-guyunqi/BG_bench_data@e519b50a (bench_data.zip, 1.96 GB; members fetched by HTTP range)",
+        "files_verbatim": [
+          "bench_data/blender_files/lighting_11_20.blend",
+          "bench_data/lighting11/start.py",
+          "bench_data/lighting11/goal.py",
+          "bench_data/lighting11/renders/{start,goal}/render1.png",
+          "bench_data/single_render_script.py"
+        ],
+        "license": "none declared on the HF card",
+        "committed_to_git": "no upstream bytes; ground_truth.json holds the goal.py light values"
+      },
+      "store_inputs": {
+        "scene.blend/bg-lighting_11_20": "fc660e11...",
+        "start.py/bg-lighting11": "c61646e9...",
+        "target.png/bg-lighting11-goal-render1": "086694d4..."
+      },
+      "oracle_reward": {
+        "edit_valid": 1.0,
+        "render_valid": 1.0,
+        "params_score": 1.0,
+        "photometric_score": 1.0,
+        "success": 1.0
+      },
+      "negative_checks": {
+        "upstream start edit + start render": {
+          "params_score": 0.0,
+          "photometric_score": 0.0,
+          "success": 0.0,
+          "mae": 48.2
+        },
+        "byte copy of target.png": {
+          "render_valid": 0.0,
+          "photometric_score": 0.0,
+          "success": 0.0
+        }
+      },
+      "parity": {
+        "goal_psnr_db": 30.77511081818408,
+        "goal_mae_8bit": 5.789585113525391,
+        "start_psnr_db": 53.21170199804121,
+        "start_mae_8bit": 0.18728129069010416,
+        "upstream_start_vs_goal_mae_8bit": 48.23587544759115
+      }
+    },
+    "3dcodebench/upstream-armchair": {
+      "upstream": {
+        "dataset": "huggingface.co/datasets/YipengGao/3DCodeBench@b9ebb354 (MIT; code github.com/gaoypeng/3dcodebench, Apache-2.0)",
+        "files_verbatim": [
+          "3DCodeBench/ArmChair_seed0/ArmChair_seed0.py (GT factory, committed as solution/ArmChair_seed0.py)",
+          "3DCodeBench/ArmChair_seed0/prompt_instruction.txt (committed as input/)",
+          "3DCodeBench_ModelLogs/inputs/ArmChair_seed0/images/Image_0{05,15,25,35}.png (store)",
+          "3DCodeData/ArmChair_000/ArmChair_000.py (full-material variant, parity render only)",
+          "core/render.py",
+          "data_pipeline/operators/renderer.py"
+        ]
+      },
+      "store_inputs": {
+        "references/3dcb-ArmChair_seed0": "439759b7... (content_sha256 of the 4 PNGs)"
+      },
+      "oracle_reward": {
+        "mesh_valid": 1.0,
+        "bbox_score": 1.0,
+        "chamfer_score": 1.0,
+        "code_score": 1.0,
+        "success": 1.0
+      },
+      "negative_checks": {
+        "GT bounding box as a mesh": {
+          "bbox_score": 1.0,
+          "chamfer_score": 0.0,
+          "success": 0.0,
+          "chamfer_min": 0.0845
+        }
+      },
+      "parity": {
+        "view_azimuth_deg": {
+          "005": 270,
+          "015": 180,
+          "025": 90,
+          "035": 0
+        },
+        "mask_iou_full_material_ArmChair_000": {
+          "005": 0.8292457510871575,
+          "015": 0.6234484808223488,
+          "025": 0.8291703141717732,
+          "035": 0.7406884344518511
+        },
+        "mask_iou_gt_factory_ArmChair_seed0": {
+          "005": 0.6822109628498552,
+          "015": 0.7028056951423786,
+          "025": 0.6819230502359145,
+          "035": 0.8317036323023737
+        }
+      },
+      "caveats": [
+        "Upstream reference views are not the 45/135/225/315 deg azimuths core/render.py documents: Image_005/015/025/035 match Chamber azimuths 270/180/90/0 (silhouette search).",
+        "The references were rendered from the full-material 3DCodeData script (lavender fabric); the same script in Blender 4.2 samples a green fabric, so colour is not matched.",
+        "Best silhouette IoU is 0.83 (full-material script) and 0.68-0.83 (geometry-only GT factory): small geometry differences between the GT seed0 factory and the image source (see upstream issue gaoypeng/3dcodebench#2 on image/GT pairing)."
+      ]
+    },
+    "4dcodebench/upstream-bowling": {
+      "upstream": {
+        "dataset": "huggingface.co/datasets/4DCodeBench/Dataset-Synthetic@6b634b2e (no license declared on the card; code github.com/4DCodeBench/4DCodeBench)",
+        "files_verbatim": [
+          "videos/B_03.mp4 (store)",
+          "worlds/B_03.h5 (raw bundle only)"
+        ],
+        "derived": [
+          "input/camera.json (camera.json from the h5, verbatim bytes)",
+          "verify/ground_truth.json + solution/trajectory.json (ball / pin vertex centroids)",
+          "B_03_meshes.npz (per-frame meshes unpacked from the h5, raw bundle only)"
+        ]
+      },
+      "store_inputs": {
+        "reference.mp4/4dcb-synthetic-B_03": "ae373194..."
+      },
+      "oracle_reward": {
+        "media_valid": 1.0,
+        "ball_score": 1.0,
+        "pins_score": 1.0,
+        "code_score": 1.0,
+        "success": 1.0
+      },
+      "negative_checks": {
+        "ball parked + pins unmoved + 320x180 video": {
+          "media_valid": 0.0,
+          "ball_score": 0.0,
+          "pins_score": 0.0,
+          "success": 0.0
+        }
+      },
+      "parity": {
+        "frames": 130,
+        "psnr_db_mean": 14.762423078976806,
+        "psnr_db_min": 14.636771370761268,
+        "moving_pixel_iou_mean": 0.5906568952054939,
+        "moving_pixel_iou_pairs": 58
+      },
+      "caveats": [
+        "The upstream world ships geometry and motion only (no materials, lights or textures), so the Chamber render's shading is approximated: PSNR 14.8 dB, while geometry, camera and motion come straight from the upstream world.",
+        "The oracle's render.mp4 is the reference video rescaled to 640x360; the Chamber re-render needs the GT world meshes, which are not an agent input."
+      ]
+    }
+  },
+  "checks": {
+    "chamber tasks check benchmarks/{blendergym,3dcodebench,4dcodebench}/*": "0 findings in 6 tasks",
+    "ruff check .": "0 errors",
+    "pytest tests/unit/test_codebench_benchmarks.py": "13 passed",
+    "other_unit_tests": "new failures only from tests that pin the 23-task / converter registry: test_converters.py (11), test_cli_v04.py (2), test_docs.py (2). The 3 new tasks are hand-authored (no converter), and tests/, docs/ and converters/templates/ are outside this wave's scope. 4 failures in test_engine_manifests.py / test_format_v03.py exist on the base commit too."
+  },
+  "not_done": [
+    "The existing synthetic tasks (lighting-match, image-to-table, video-to-bounce) are kept unchanged: tests in test_codebench_benchmarks.py and test_wave2_zero_core_diff.py pin their content.",
+    "CadQuery / Bob were not checked."
+  ]
+}

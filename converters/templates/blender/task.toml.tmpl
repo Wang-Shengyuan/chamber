@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "blender@4.2"
+
+# A Chamber-original 3D physical-coding task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-blender"
+task = "{{variant}}"
+converter = "blender"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}
+
+[metadata.chamber.build]
+deliverables = ["{{stem}}.blend", "{{stem}}.stl"]
+scene = { config = "world/spec.yaml" }

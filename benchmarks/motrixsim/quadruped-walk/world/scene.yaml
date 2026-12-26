@@ -1,0 +1,68 @@
+# MotrixSim unitree_go2/walk-forward: a Unitree Go2 at the start of a lane, joint position
+# control, on Chamber's native (GPU-vectorized) MotrixSim world (no pack). Radians; joints
+# in the `unitree_go2` action order (FR, FL, RR, RL legs, each hip / thigh / calf).
+# A trot is graded in joint space. Two Tier-1 triggers latch the diagonal strides: one pair
+# swings forward (thigh < 0.55, calf folded < -1.8) while the other pair
+# sweeps back (thigh > 0.95). Then the robot must end square in its upright
+# standing pose (every joint within 0.1 rad of hip 0, thigh 0.8, calf -1.5).
+instruction: Trot forward with two diagonal strides, then stand square and upright.
+control_freq: 50
+objects:
+  lane: {aabb: [[-0.3, -0.25, 0.0], [1.3, 0.25, 0.002]], fixed: true, rgba: [0.45, 0.45, 0.5, 1]}
+  finish_line: {aabb: [[1.0, -0.25, 0.002], [1.02, 0.25, 0.004]], fixed: true, rgba: [0.2, 0.75, 0.3, 1]}
+cameras:
+  track: {pos: [0.5, -1.4, 1.0], lookat: [0.5, 0.0, 0.2], fovy: 50}
+triggers:
+  - name: first_stride
+    when:
+      all:
+        - joint_lt(FR_thigh_joint, 0.55)
+        - joint_lt(FR_calf_joint, -1.8)
+        - joint_gt(FL_thigh_joint, 0.95)
+        - joint_gt(RR_thigh_joint, 0.95)
+        - joint_lt(RL_thigh_joint, 0.55)
+        - joint_lt(RL_calf_joint, -1.8)
+    set_flag: {first_stride: true}
+  - name: second_stride
+    when:
+      all:
+        - flag_true(first_stride)
+        - joint_gt(FR_thigh_joint, 0.95)
+        - joint_lt(FL_thigh_joint, 0.55)
+        - joint_lt(FL_calf_joint, -1.8)
+        - joint_lt(RR_thigh_joint, 0.55)
+        - joint_lt(RR_calf_joint, -1.8)
+        - joint_gt(RL_thigh_joint, 0.95)
+    set_flag: {second_stride: true}
+stages:
+  - name: first_stride
+    when: {flag_true: first_stride}
+  - name: second_stride
+    when: {flag_true: second_stride}
+success:
+  all:
+    - flag_true(second_stride)
+    - joint_gt(FR_hip_joint, -0.1)
+    - joint_lt(FR_hip_joint, 0.1)
+    - joint_gt(FR_thigh_joint, 0.7)
+    - joint_lt(FR_thigh_joint, 0.9)
+    - joint_gt(FR_calf_joint, -1.6)
+    - joint_lt(FR_calf_joint, -1.4)
+    - joint_gt(FL_hip_joint, -0.1)
+    - joint_lt(FL_hip_joint, 0.1)
+    - joint_gt(FL_thigh_joint, 0.7)
+    - joint_lt(FL_thigh_joint, 0.9)
+    - joint_gt(FL_calf_joint, -1.6)
+    - joint_lt(FL_calf_joint, -1.4)
+    - joint_gt(RR_hip_joint, -0.1)
+    - joint_lt(RR_hip_joint, 0.1)
+    - joint_gt(RR_thigh_joint, 0.7)
+    - joint_lt(RR_thigh_joint, 0.9)
+    - joint_gt(RR_calf_joint, -1.6)
+    - joint_lt(RR_calf_joint, -1.4)
+    - joint_gt(RL_hip_joint, -0.1)
+    - joint_lt(RL_hip_joint, 0.1)
+    - joint_gt(RL_thigh_joint, 0.7)
+    - joint_lt(RL_thigh_joint, 0.9)
+    - joint_gt(RL_calf_joint, -1.6)
+    - joint_lt(RL_calf_joint, -1.4)

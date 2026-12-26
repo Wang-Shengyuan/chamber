@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber-blender/scene-stack"
+description = "3D physical coding: build a stable 3-tier colour-coded block tower on a tabletop in headless Blender (scene.blend + scene.stl) matching world/spec.yaml."
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "blender@4.2"
+
+# A Chamber-original 3D physical-coding task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-blender"
+task = "stack"
+converter = "blender"
+
+[metadata.chamber.verify]
+reward_keys = ["object_count", "dims_score", "color_score", "placement_score", "contact_score", "penetration_score", "stability_score", "consistency_score", "render_score", "success"]
+
+[metadata.chamber.build]
+deliverables = ["scene.blend", "scene.stl"]
+scene = { config = "world/spec.yaml" }

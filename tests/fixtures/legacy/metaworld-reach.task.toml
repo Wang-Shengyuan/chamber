@@ -1,0 +1,58 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/metaworld-reach"
+description = "Meta-World reach-v3 (Sawyer, MT1 task 0): move the gripper fingertips onto the small red sphere floating above the table."
+
+[environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 900.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.2"
+kind = "world"
+engine = "mujoco@3.2"
+engine_lock = "sha256:1672c199a5fabd3c26bf8d3cbfd6cb8f91fb0f7909077798bdd0113e5366ca36"
+
+[metadata.chamber.resources]
+gpus = 1
+vram_gb = 2.0
+cpus = 4
+memory_mb = 8192
+
+[metadata.chamber.capture]
+rollout_mp4 = true
+keyframes = 8
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success"]
+
+[metadata.chamber.world]
+adapter = "chamber.engines.mujoco.metaworld:MetaWorldAdapter"
+clock = "step"
+max_steps = 500
+blind = true
+action_space = "metaworld.xyz_grip.delta/1"
+proprio_layout = "metaworld.hand_pos_grip/1"
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["corner", "topview"]
+image_hw = [256, 256]
+
+# Policy agents (`chamber run --agent policy`) may only send action chunks.
+[metadata.chamber.world.tracks.policy]
+tools = ["step_chunk"]

@@ -1,0 +1,9 @@
+[dataset]
+name = "metaworld"
+version = "1.0"
+description = "Meta-World MT1 (MuJoCo, Sawyer): single-skill manipulation tasks as native chamber/0.4 scenes."
+kind = "world"
+engines = ["mujoco@3.2"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

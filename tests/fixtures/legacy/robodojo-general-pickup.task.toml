@@ -1,0 +1,64 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/robodojo-general-pickup"
+description = "RoboDojo general_pickup (Isaac Sim 5.1 / IsaacLab, dual ARX X5, eval layout 33): pick up the red bell pepper from a cluttered table and lift it by more than 10 cm."
+
+[environment]
+network_mode = "no-network"
+cpus = 8
+memory_mb = 32768
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 1200.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.2"
+kind = "world"
+engine = "isaacsim@5.1"
+engine_lock = "sha256:78b4da7d8a5cd6a223cf9865969e20a571f4040c81687c9224c18ae1036d3904"
+
+[metadata.chamber.resources]
+gpus = 1
+vram_gb = 10.0
+cpus = 8
+memory_mb = 32768
+
+[metadata.chamber.capture]
+rollout_mp4 = true
+keyframes = 8
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success"]
+
+[metadata.chamber.world]
+adapter = "chamber.engines.isaacsim.robodojo:RoboDojoWorldAdapter"
+clock = "step"
+# RoboDojo's own step_lim for general_pickup (25 Hz control: 8 s of robot time).
+max_steps = 200
+blind = true
+action_space = "robodojo.arx_x5.joint14/1"
+proprio_layout = "robodojo.arx_x5.state/1"
+
+# The episode seed is the RoboDojo eval layout id (Assets/Eval_Layout/RoboDojo/arx_x5/0/general_pickup_33.json).
+[metadata.chamber.world.seeds]
+allowed = [33]
+default = 33
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["cam_head", "cam_left_wrist", "cam_right_wrist"]
+image_hw = [240, 320]
+
+# Policy agents (`chamber run --agent policy`) may only send action chunks.
+[metadata.chamber.world.tracks.policy]
+tools = ["step_chunk"]

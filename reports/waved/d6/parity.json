@@ -1,0 +1,37 @@
+{
+ "RoboDojo general_pickup/33 - cam_head": {
+  "original": "robodojo/original_cam_head.png",
+  "native": "robodojo_native/native_start_cam_head.png",
+  "mean_abs_diff": 18.79,
+  "psnr_db": 18.25,
+  "gray_80x60_correlation": 0.8645
+ },
+ "RoboDojo general_pickup/33 - cam_left_wrist": {
+  "original": "robodojo/original_cam_left_wrist.png",
+  "native": "robodojo_native/native_start_cam_left_wrist.png",
+  "mean_abs_diff": 18.46,
+  "psnr_db": 18.05,
+  "gray_80x60_correlation": 0.9261
+ },
+ "RoboDojo general_pickup/33 - cam_right_wrist": {
+  "original": "robodojo/original_cam_right_wrist.png",
+  "native": "robodojo_native/native_start_cam_right_wrist.png",
+  "mean_abs_diff": 14.03,
+  "psnr_db": 21.44,
+  "gray_80x60_correlation": 0.9501
+ },
+ "Mind2Act PR1_medium_04b8 - cam_head": {
+  "original": "mind2act/original_head.png",
+  "native": "mind2act_native/native_start_cam_head.png",
+  "mean_abs_diff": 10.64,
+  "psnr_db": 18.49,
+  "gray_80x60_correlation": 0.8924
+ },
+ "Mind2Act PR1_medium_04b8 - cam_left_wrist": {
+  "original": "mind2act/original_left_wrist.png",
+  "native": "mind2act_native/native_start_cam_left_wrist.png",
+  "mean_abs_diff": 13.35,
+  "psnr_db": 16.6,
+  "gray_80x60_correlation": 0.8572
+ }
+}

@@ -1,0 +1,36 @@
+# RoboTwin 2.0 {{source_task}} as a chamber/0.4 native scene on `maniskill3@3.0`: SAPIEN 3
+# when installed, else the deterministic reference backend. Metres, z up; the table top is
+# the ground (z = 0), x points away from the robot, y to its left. Box sizes are half
+# extents. The ALOHA left arm is `robot0`, the right arm `robot1`.
+instruction: Pick the block up with the left arm, hand it over to the right arm and place it on the green target.
+control_freq: 20
+objects:
+  block: {shape: box, size: {{block_half}}, pos: {{block_pos}}, rgba: [0.85, 0.15, 0.15, 1]}
+regions:
+  target: {pos: {{target_pos}}, size: {{target_size}}, visible: true, rgba: [0.2, 0.8, 0.3, 0.5]}
+init_state: {ee: [[0.0, 0.32, 0.15], [0.0, -0.32, 0.15]], gripper: 0.0}
+cameras:
+  head_camera: {pos: [-0.5, 0.0, 0.8], lookat: [0.1, 0.0, 0.0], fovy: 60}
+  left_wrist: {follow: robot0_eef, fovy: 75}
+  right_wrist: {follow: robot1_eef, fovy: 75}
+# A grasped block more than {{far}} m from one gripper is held by the other one; a placed
+# block was released by the gripper still within {{far}} m of it.
+stages:
+  - name: left_grasp
+    when:
+      all:
+        - grasped: block
+        - not: {distance_lt: [block, robot1_eef, {{far}}]}
+  - name: handover
+    when:
+      all:
+        - grasped: block
+        - not: {distance_lt: [block, robot0_eef, {{far}}]}
+  - name: right_place
+    when: &placed
+      all:
+        - inside: [block, target]
+        - not: {grasped: block}
+        - distance_lt: [block, robot1_eef, {{far}}]
+        - not: {distance_lt: [block, robot0_eef, {{far}}]}
+success: *placed

@@ -1,0 +1,44 @@
+{
+  "manifest": "reports/real3d_e2e/bundle/scene_bundle.yaml",
+  "meshes": {
+    "coaster.glb": {
+      "vertices": 98,
+      "faces": 192,
+      "watertight": true,
+      "volume_m3": 5.6857209e-05,
+      "extents": [
+        0.11,
+        0.11,
+        0.006
+      ],
+      "components": 1,
+      "bytes": 4228
+    },
+    "l_block.stl": {
+      "vertices": 20,
+      "faces": 32,
+      "watertight": true,
+      "volume_m3": 0.000337850033,
+      "extents": [
+        0.09,
+        0.09,
+        0.05
+      ],
+      "components": 2,
+      "bytes": 1684
+    },
+    "mug.obj": {
+      "vertices": 644,
+      "faces": 1280,
+      "watertight": true,
+      "volume_m3": 0.000168011254,
+      "extents": [
+        0.119413,
+        0.08,
+        0.09
+      ],
+      "components": 2,
+      "bytes": 41706
+    }
+  }
+}

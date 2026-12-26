@@ -1,0 +1,105 @@
+{
+ "wave": "D-Polish 2",
+ "host": "5090b",
+ "gpu": "CUDA_VISIBLE_DEVICES=7 (Kit activeGpu=7)",
+ "task": "robodojo/general-pickup (RoboDojo general_pickup layout 33)",
+ "native_path": "IsaacSimNativeWorld -> IsaacSimUsdBackend -> UsdSceneLoader (backend name 'isaacsim-usd')",
+ "native_timing_s": {
+  "build": 18.9,
+  "total": 20.3
+ },
+ "calibration": {
+  "object_poses": "9 clutter objects + pepper set to EvalEnv's settled USD root poses (LayoutManager.get_instance_pose); D6 used layout default_pos, off by up to 10 cm (notes_holder x) and 7.5 cm (bag z)",
+  "lighting": "unchanged in effect: EvalEnv has the same 2 lights as the composed stage (HDR dome 1000, exposure 0; room RectLight 15000, exposure 1); now pinned explicitly (usd_loader.ROBODOJO_LOOK)",
+  "rendering": {
+   "/rtx/post/aa/op": [
+    3,
+    4
+   ],
+   "/rtx/post/dlss/execMode": [
+    0,
+    2
+   ],
+   "/rtx/ambientOcclusion/denoiserMode": [
+    1,
+    0
+   ],
+   "/rtx/raytracing/subpixel/mode": [
+    0,
+    1
+   ],
+   "/omni/replicator/RTSubframes": [
+    null,
+    3
+   ]
+  },
+  "rendering_note": "[plain SimulationApp, RoboDojo EvalEnv]; tone mapping and exposure settings are identical in both (diff of 1254 carb keys)"
+ },
+ "scores": {
+  "cam_head": {
+   "d6_published": {
+    "mean_abs_diff": 18.79,
+    "psnr_db": 18.25,
+    "gray_80x60_correlation": 0.8645
+   },
+   "wired_uncalibrated": {
+    "mean_abs_diff": 20.66,
+    "psnr_db": 16.71,
+    "gray_80x60_correlation": 0.8226
+   },
+   "after": {
+    "mean_abs_diff": 16.58,
+    "psnr_db": 18.53,
+    "gray_80x60_correlation": 0.8663
+   }
+  },
+  "cam_left_wrist": {
+   "d6_published": {
+    "mean_abs_diff": 18.46,
+    "psnr_db": 18.05,
+    "gray_80x60_correlation": 0.9261
+   },
+   "wired_uncalibrated": {
+    "mean_abs_diff": 24.43,
+    "psnr_db": 15.23,
+    "gray_80x60_correlation": 0.8238
+   },
+   "after": {
+    "mean_abs_diff": 17.22,
+    "psnr_db": 18.3,
+    "gray_80x60_correlation": 0.9272
+   }
+  },
+  "cam_right_wrist": {
+   "d6_published": {
+    "mean_abs_diff": 14.03,
+    "psnr_db": 21.44,
+    "gray_80x60_correlation": 0.9501
+   },
+   "wired_uncalibrated": {
+    "mean_abs_diff": 23.32,
+    "psnr_db": 16.78,
+    "gray_80x60_correlation": 0.8078
+   },
+   "after": {
+    "mean_abs_diff": 12.49,
+    "psnr_db": 22.36,
+    "gray_80x60_correlation": 0.958
+   }
+  }
+ },
+ "remaining_gap": [
+  "table wood-grain texture phase/scale differs (per-pixel diff over the whole table)",
+  "palette rests 7 mm higher (convex-decomposition collider)",
+  "pen rolls 8 mm in the 0.5 s settle"
+ ],
+ "files": [
+  "robodojo_parity_v2.png",
+  "robodojo_parity_v2.json",
+  "robodojo_original_probe_v2.json",
+  "full_res/robodojo_v2_*.png",
+  "scripts/robodojo_original_v2.py",
+  "scripts/native_parity_v2.py",
+  "scripts/gallery_v2.py"
+ ]
+}

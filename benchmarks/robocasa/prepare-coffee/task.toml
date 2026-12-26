@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "robocasa/prepare-coffee"
+description = "RoboCasa PrepareCoffee (MuJoCo, PandaOmron, kitchen layout 1 / style 1): brew coffee into a mug from the cabinet, a 3-stage long-horizon task."
+
+[agent]
+timeout_sec = 1800.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mujoco@3.2"
+robot = "panda_omron"
+controller = "mobile_ee"
+max_steps = 800
+
+[metadata.chamber.source]
+benchmark = "robocasa"
+upstream_ref = "8471065"
+task = "PrepareCoffee/layout1-style1"
+converter = "robocasa"
+
+[metadata.chamber.observe]
+cameras = ["robot0_agentview_left", "robot0_agentview_right", "robot0_eye_in_hand"]
+image_hw = [256, 256]
+
+[metadata.chamber.verify]
+reward_keys = ["success", "mug_grasped", "mug_under_dispenser", "machine_on"]

@@ -1,0 +1,102 @@
+{
+  "host": "dsw-566890-86769569ff-bxzbc",
+  "cuda_visible_devices": "5",
+  "sapien": "3.0.3",
+  "mani_skill": "3.0.1",
+  "original": {
+    "enable_shadow": false
+  },
+  "chamber": {
+    "physics_backend": "maniskill3",
+    "real_panda_arms": 1,
+    "scenery_loaded": {
+      "floor": "/mnt/workspace/chamber/envs/maniskill3/lib/python3.12/site-packages/mani_skill/utils/building/assets/grid_texture.png",
+      "table": "/mnt/workspace/chamber/envs/maniskill3/lib/python3.12/site-packages/mani_skill/utils/scene_builder/table/assets/table.glb"
+    }
+  },
+  "camera_hw": {
+    "render_camera": [
+      512,
+      512
+    ],
+    "base_camera": [
+      128,
+      128
+    ]
+  },
+  "render_parity": {
+    "render_camera": {
+      "mean_abs_diff": 50.53,
+      "psnr_db": 10.15,
+      "mean_rgb_original": [
+        120.6,
+        89.5,
+        73.4
+      ],
+      "mean_rgb_chamber": [
+        161.1,
+        129.5,
+        113.2
+      ]
+    },
+    "base_camera": {
+      "mean_abs_diff": 6.4,
+      "psnr_db": 21.13,
+      "mean_rgb_original": [
+        164.8,
+        115.8,
+        90.1
+      ],
+      "mean_rgb_chamber": [
+        164.8,
+        114.5,
+        87.7
+      ]
+    }
+  },
+  "oracles": {
+    "maniskill3/pick-cube": {
+      "reward": {
+        "success": 1.0,
+        "grasped_cube": 1.0,
+        "lifted_cube": 1.0
+      },
+      "graded_by": "scene",
+      "signed": true,
+      "metrics": {
+        "engine": "maniskill3",
+        "physics_backend": "maniskill3",
+        "robot": "franka_panda",
+        "steps": 50,
+        "success": 1.0,
+        "progress": 1.0,
+        "stages": {
+          "grasped_cube": 28,
+          "lifted_cube": 35
+        },
+        "first_success_step": 45
+      },
+      "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+      "solve_wall_s": 0.79
+    },
+    "maniskill3/push-cube": {
+      "reward": {
+        "success": 1.0
+      },
+      "graded_by": "scene",
+      "signed": true,
+      "metrics": {
+        "engine": "maniskill3",
+        "physics_backend": "maniskill3",
+        "robot": "franka_panda",
+        "steps": 27,
+        "success": 1.0,
+        "progress": 1.0,
+        "stages": {},
+        "first_success_step": 21
+      },
+      "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+      "solve_wall_s": 0.58
+    }
+  }
+}

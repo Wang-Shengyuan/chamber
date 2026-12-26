@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mujoco@3.2"
+robot = "sawyer"
+controller = "osc_position"
+max_steps = {{max_steps}}
+
+[metadata.chamber.source]
+benchmark = "metaworld"
+upstream_ref = "{{upstream_ref}}"
+task = "MT1/{{env_name}}/0"
+converter = "metaworld"
+
+[metadata.chamber.observe]
+cameras = ["corner", "topview"]
+image_hw = [256, 256]
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}

@@ -1,0 +1,31 @@
+schema_version = "1.4"
+
+[task]
+name = "4dcodebench/upstream-bowling"
+description = "4DCodeBench video-to-4D (upstream synthetic case B_03 bowling_strike_pin_scatter, verbatim): reconstruct the bowling strike in the read-only upstream 1280x720 reference video as Blender code; deliver scene.py, a 130-frame render.mp4 and the ball / pin trajectory."
+
+[agent]
+timeout_sec = 3600.0
+
+[verifier]
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "blender@4.2"
+source = { benchmark = "4dcodebench", upstream_ref = "4DCodeBench/Dataset-Synthetic@6b634b2e:videos/B_03.mp4", task = "video-to-4d/B_03" }
+agent = { deps = { apt = ["ffmpeg"] } }
+
+[metadata.chamber.verify]
+reward_keys = ["media_valid", "ball_score", "pins_score", "code_score", "success"]
+deps = { apt = ["ffmpeg"] }
+
+# The upstream reference video comes from the host asset store; its camera ships here.
+[metadata.chamber.build]
+inputs = [
+  { name = "reference.mp4", version = "4dcb-synthetic-B_03", media_type = "video/mp4", format = "mp4", sha256 = "ae3731942295ca4c0ba702cede9c0f0f1d3d2fc05faf0650427a872409ca08ef" },
+  "input/camera.json",
+]
+deliverables = ["scene.py", "render.mp4", "trajectory.json"]
+media = { "render.mp4" = { type = "video", frames = 130, fps = 24, width = 640, height = 360 } }

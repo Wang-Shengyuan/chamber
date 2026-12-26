@@ -1,0 +1,30 @@
+schema_version = "1.4"
+
+[task]
+name = "bob/rattle-scene"
+description = "Bob build task: a lathe-turned baby rattle, modelled and rendered: one watertight 120 mm STL plus a 128x96 render, from the read-only scene brief."
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "bob@0.1"
+
+# A Chamber-original Bob task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-bob"
+task = "revolved-object/baby-rattle"
+converter = "bob"
+
+[metadata.chamber.verify]
+reward_keys = ["watertight", "single_body", "height_score", "bulb_score", "handle_score", "render_valid", "success"]
+
+[metadata.chamber.build]
+inputs = ["input/scene_brief.json"]
+deliverables = ["rattle.stl", "render.png"]
+media = { "render.png" = { type = "image", width = 128, height = 96 } }

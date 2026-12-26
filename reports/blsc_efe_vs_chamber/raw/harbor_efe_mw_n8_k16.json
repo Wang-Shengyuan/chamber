@@ -1,0 +1,253 @@
+{
+  "job": "efe_mw_n8_k16",
+  "n_trials": 16,
+  "n_with_reward": 16,
+  "n_exceptions": 0,
+  "exceptions": [],
+  "success_rate": 1.0,
+  "wall_sec_cli": 203.798,
+  "wall_sec_trials_span": 196.22,
+  "trial_total_sec": {
+    "mean": 92.122,
+    "std": 6.416,
+    "min": 82.637,
+    "max": 106.529
+  },
+  "environment_setup_sec": {
+    "mean": 16.25,
+    "std": 6.526,
+    "min": 9.67,
+    "max": 31.202
+  },
+  "agent_setup_sec": {
+    "mean": 0.0,
+    "std": 0.0,
+    "min": 0.0,
+    "max": 0.001
+  },
+  "agent_execution_sec": {
+    "mean": 6.384,
+    "std": 0.284,
+    "min": 5.849,
+    "max": 6.973
+  },
+  "verifier_sec": {
+    "mean": 48.095,
+    "std": 1.428,
+    "min": 45.972,
+    "max": 50.862
+  },
+  "state_shas": [
+    "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+  ],
+  "trials": [
+    {
+      "trial": "metaworldplus-assembly-i00-privi__DvSGnsF",
+      "total_sec": 99.812282,
+      "environment_setup_sec": 24.784522,
+      "agent_setup_sec": 0.00045,
+      "agent_execution_sec": 6.08288,
+      "verifier_sec": 47.455741,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__LMWfBgf",
+      "total_sec": 89.886095,
+      "environment_setup_sec": 14.772522,
+      "agent_setup_sec": 0.000162,
+      "agent_execution_sec": 6.210186,
+      "verifier_sec": 46.934453,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__MEEqU66",
+      "total_sec": 89.336947,
+      "environment_setup_sec": 12.284807,
+      "agent_setup_sec": 0.000492,
+      "agent_execution_sec": 6.4896,
+      "verifier_sec": 50.861916,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__VYRDcon",
+      "total_sec": 106.528624,
+      "environment_setup_sec": 31.202143,
+      "agent_setup_sec": 0.000555,
+      "agent_execution_sec": 6.011156,
+      "verifier_sec": 47.398896,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__c3HvJmj",
+      "total_sec": 86.237231,
+      "environment_setup_sec": 11.949941,
+      "agent_setup_sec": 0.000187,
+      "agent_execution_sec": 6.663464,
+      "verifier_sec": 47.492627,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__cmdS5qQ",
+      "total_sec": 97.051445,
+      "environment_setup_sec": 21.994172,
+      "agent_setup_sec": 0.000168,
+      "agent_execution_sec": 6.280095,
+      "verifier_sec": 48.218261,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__cn3cJhp",
+      "total_sec": 89.339535,
+      "environment_setup_sec": 12.983334,
+      "agent_setup_sec": 0.000419,
+      "agent_execution_sec": 6.455328,
+      "verifier_sec": 49.399537,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__gneWJWF",
+      "total_sec": 93.227214,
+      "environment_setup_sec": 11.409679,
+      "agent_setup_sec": 0.00024,
+      "agent_execution_sec": 6.512226,
+      "verifier_sec": 49.970932,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__jcq9rrC",
+      "total_sec": 82.636692,
+      "environment_setup_sec": 9.669549,
+      "agent_setup_sec": 0.00026,
+      "agent_execution_sec": 6.158945,
+      "verifier_sec": 45.971937,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__uH3FWn4",
+      "total_sec": 93.422941,
+      "environment_setup_sec": 18.955096,
+      "agent_setup_sec": 0.000765,
+      "agent_execution_sec": 6.43467,
+      "verifier_sec": 47.019608,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__uQm7mj8",
+      "total_sec": 86.085267,
+      "environment_setup_sec": 10.155088,
+      "agent_setup_sec": 0.00019,
+      "agent_execution_sec": 6.272156,
+      "verifier_sec": 48.45577,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__uUud6R6",
+      "total_sec": 85.95959,
+      "environment_setup_sec": 12.773954,
+      "agent_setup_sec": 0.000184,
+      "agent_execution_sec": 6.349379,
+      "verifier_sec": 46.433418,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__v9zwKMK",
+      "total_sec": 103.018611,
+      "environment_setup_sec": 28.399776,
+      "agent_setup_sec": 0.000195,
+      "agent_execution_sec": 5.849438,
+      "verifier_sec": 46.976287,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__x7eQtS4",
+      "total_sec": 89.744136,
+      "environment_setup_sec": 12.65244,
+      "agent_setup_sec": 0.000217,
+      "agent_execution_sec": 6.629463,
+      "verifier_sec": 50.467471,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__xK6nx2T",
+      "total_sec": 87.878679,
+      "environment_setup_sec": 13.241672,
+      "agent_setup_sec": 0.000212,
+      "agent_execution_sec": 6.774436,
+      "verifier_sec": 47.32173,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__ynYEJEB",
+      "total_sec": 93.788517,
+      "environment_setup_sec": 12.776834,
+      "agent_setup_sec": 0.000602,
+      "agent_execution_sec": 6.973469,
+      "verifier_sec": 49.136336,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    }
+  ]
+}

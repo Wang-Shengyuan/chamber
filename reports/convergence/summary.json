@@ -1,0 +1,293 @@
+{
+  "head": "229d174",
+  "events": [
+    {
+      "wave": 0,
+      "benchmarks": [
+        "LIBERO"
+      ],
+      "commits": [
+        "be84e0a"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 1308,
+      "contract_loc": 100,
+      "engine_core_loc": 1065,
+      "core_loc_per_benchmark": 1308.0,
+      "plumbing_files": 8,
+      "plumbing_generated_loc": 144,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 0,
+      "benchmarks": [
+        "Meta-World"
+      ],
+      "commits": [
+        "91f23ff"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 172,
+      "contract_loc": 0,
+      "engine_core_loc": 172,
+      "core_loc_per_benchmark": 172.0,
+      "plumbing_files": 8,
+      "plumbing_generated_loc": 144,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 0,
+      "benchmarks": [
+        "ManiSkill3"
+      ],
+      "commits": [
+        "27a822f"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 459,
+      "contract_loc": 0,
+      "engine_core_loc": 459,
+      "core_loc_per_benchmark": 459.0,
+      "plumbing_files": 8,
+      "plumbing_generated_loc": 144,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 0,
+      "benchmarks": [
+        "Blender"
+      ],
+      "commits": [
+        "5760bfa"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 1753,
+      "contract_loc": 156,
+      "engine_core_loc": 1524,
+      "core_loc_per_benchmark": 1753.0,
+      "plumbing_files": 8,
+      "plumbing_generated_loc": 138,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 0,
+      "benchmarks": [
+        "RoboDojo"
+      ],
+      "commits": [
+        "ccfc5d9"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 1422,
+      "contract_loc": 24,
+      "engine_core_loc": 840,
+      "core_loc_per_benchmark": 1422.0,
+      "plumbing_files": 4,
+      "plumbing_generated_loc": 75,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 0,
+      "benchmarks": [
+        "Mind2Act"
+      ],
+      "commits": [
+        "9ccf2de"
+      ],
+      "date": "2026-12-19",
+      "core_loc": 1042,
+      "contract_loc": 16,
+      "engine_core_loc": 1023,
+      "core_loc_per_benchmark": 1042.0,
+      "plumbing_files": 4,
+      "plumbing_generated_loc": 75,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 1,
+      "benchmarks": [
+        "RoboCasa",
+        "3DCodeBench",
+        "4DCodeBench"
+      ],
+      "commits": [
+        "77b6fe5",
+        "5d46549"
+      ],
+      "date": "2026-12-20",
+      "core_loc": 1757,
+      "contract_loc": 653,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 585.7,
+      "plumbing_files": 18,
+      "plumbing_generated_loc": 317,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 1,
+      "benchmarks": [
+        "Genesis",
+        "MuJoCo Warp",
+        "Sculta",
+        "Bob"
+      ],
+      "commits": [
+        "6848736"
+      ],
+      "date": "2026-12-21",
+      "core_loc": 1095,
+      "contract_loc": 1059,
+      "engine_core_loc": 36,
+      "core_loc_per_benchmark": 273.8,
+      "plumbing_files": 18,
+      "plumbing_generated_loc": 304,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 2,
+      "benchmarks": [
+        "Newton"
+      ],
+      "commits": [
+        "WORKTREE"
+      ],
+      "date": null,
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "plumbing_files": 4,
+      "plumbing_generated_loc": 77,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 2,
+      "benchmarks": [
+        "MotrixSim"
+      ],
+      "commits": [
+        "WORKTREE"
+      ],
+      "date": null,
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "plumbing_files": 4,
+      "plumbing_generated_loc": 79,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 2,
+      "benchmarks": [
+        "CadQuery"
+      ],
+      "commits": [
+        "WORKTREE"
+      ],
+      "date": null,
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "plumbing_files": 5,
+      "plumbing_generated_loc": 72,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 2,
+      "benchmarks": [
+        "BlenderGym"
+      ],
+      "commits": [
+        "WORKTREE"
+      ],
+      "date": null,
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "plumbing_files": 5,
+      "plumbing_generated_loc": 82,
+      "handwritten_plumbing_loc": 0
+    },
+    {
+      "wave": 2,
+      "benchmarks": [
+        "RoboTwin 2.0"
+      ],
+      "commits": [
+        "WORKTREE"
+      ],
+      "date": null,
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "plumbing_files": 4,
+      "plumbing_generated_loc": 77,
+      "handwritten_plumbing_loc": 0
+    }
+  ],
+  "waves": {
+    "0": {
+      "name": "Wave 0: foundation",
+      "benchmarks": [
+        "LIBERO",
+        "Meta-World",
+        "ManiSkill3",
+        "Blender",
+        "RoboDojo",
+        "Mind2Act"
+      ],
+      "core_loc": 6156,
+      "contract_loc": 296,
+      "engine_core_loc": 5083,
+      "core_loc_per_benchmark": 1026.0,
+      "handwritten_plumbing_loc": 0
+    },
+    "1": {
+      "name": "Wave 1: capability forging",
+      "benchmarks": [
+        "RoboCasa",
+        "3DCodeBench",
+        "4DCodeBench",
+        "Genesis",
+        "MuJoCo Warp",
+        "Sculta",
+        "Bob"
+      ],
+      "core_loc": 2852,
+      "contract_loc": 1712,
+      "engine_core_loc": 36,
+      "core_loc_per_benchmark": 407.4,
+      "handwritten_plumbing_loc": 0
+    },
+    "2": {
+      "name": "Wave 2: convergence",
+      "benchmarks": [
+        "Newton",
+        "MotrixSim",
+        "CadQuery",
+        "BlenderGym",
+        "RoboTwin 2.0"
+      ],
+      "core_loc": 0,
+      "contract_loc": 0,
+      "engine_core_loc": 0,
+      "core_loc_per_benchmark": 0.0,
+      "handwritten_plumbing_loc": 0
+    }
+  },
+  "non_onboarding_core_work": {
+    "c45a460": {
+      "what": "P0 layering refactor (spec/sdk split, zero cycles, Harbor overlay)",
+      "core_loc": 10221
+    },
+    "8514eb0": {
+      "what": "Chamber Format v0.3 (host-path-free RoboDojo / Mind2Act)",
+      "core_loc": 1720
+    }
+  },
+  "wave2_core_diff_lines": 0
+}

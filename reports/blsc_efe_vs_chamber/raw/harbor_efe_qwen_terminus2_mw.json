@@ -1,0 +1,87 @@
+{
+  "job": "efe_qwen_terminus2_mw",
+  "n_trials": 4,
+  "n_with_reward": 0,
+  "n_exceptions": 4,
+  "exceptions": [
+    "RuntimeError: Command timed out after 120 seconds"
+  ],
+  "success_rate": 0.0,
+  "wall_sec_cli": null,
+  "wall_sec_trials_span": 159.434,
+  "trial_total_sec": {
+    "mean": 155.353,
+    "std": 2.817,
+    "min": 151.593,
+    "max": 159.222
+  },
+  "environment_setup_sec": {
+    "mean": 13.117,
+    "std": 2.746,
+    "min": 9.359,
+    "max": 16.776
+  },
+  "agent_setup_sec": {
+    "mean": 122.07,
+    "std": 0.116,
+    "min": 121.9,
+    "max": 122.181
+  },
+  "agent_execution_sec": null,
+  "verifier_sec": null,
+  "state_shas": [],
+  "trials": [
+    {
+      "trial": "metaworldplus-assembly-i00-privi__47XseVJ",
+      "total_sec": 154.15085,
+      "environment_setup_sec": 12.014213,
+      "agent_setup_sec": 122.17262,
+      "agent_execution_sec": null,
+      "verifier_sec": null,
+      "reward": null,
+      "exception": "RuntimeError",
+      "exception_msg": "Command timed out after 120 seconds",
+      "verifier_success": null,
+      "state_sha": null
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__T7BQePi",
+      "total_sec": 156.44733,
+      "environment_setup_sec": 14.319054,
+      "agent_setup_sec": 122.024819,
+      "agent_execution_sec": null,
+      "verifier_sec": null,
+      "reward": null,
+      "exception": "RuntimeError",
+      "exception_msg": "Command timed out after 120 seconds",
+      "verifier_success": null,
+      "state_sha": null
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__s7akcV5",
+      "total_sec": 159.221605,
+      "environment_setup_sec": 16.775941,
+      "agent_setup_sec": 121.899525,
+      "agent_execution_sec": null,
+      "verifier_sec": null,
+      "reward": null,
+      "exception": "RuntimeError",
+      "exception_msg": "Command timed out after 120 seconds",
+      "verifier_success": null,
+      "state_sha": null
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__wCPxdkp",
+      "total_sec": 151.592561,
+      "environment_setup_sec": 9.358821,
+      "agent_setup_sec": 122.181497,
+      "agent_execution_sec": null,
+      "verifier_sec": null,
+      "reward": null,
+      "exception": "RuntimeError",
+      "exception_msg": "Command timed out after 120 seconds",
+      "verifier_success": null,
+      "state_sha": null
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# BoxPushWorld parameters (world/world.py): a 1 m x 1 m table rendered at 100 x 100 px
+# (1 px = 1 cm). The box starts at a seed-drawn spot on the left half; the goal is fixed.
+image_px: 100
+goal: [0.75, 0.5]
+goal_tol: 0.05
+max_step: 0.03
+box_half: 0.06
+pusher_half: 0.04

@@ -1,0 +1,27 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "blender@4.2"
+kinds = ["build"]
+description = "Blender 4.2 LTS (headless, Cycles) for `kind = \"build\"` 3D coding tasks."
+
+[locked]
+# No world process. bwrap binds the `blender` env (bin/blender + a Python with
+# numpy/trimesh and Chamber) read-only into both the agent sandbox and the separate verifier.
+image = "ghcr.io/chamber-framework/engine-blender:4.2"
+world_command = []
+python = "3.12"
+
+# chamber/0.4 task defaults (`EngineResources`; a task overrides any key).
+[resources]
+cpus = 4
+memory_mb = 8192
+
+[host]
+venv = "blender"
+
+# What the engine can do (`EngineCapabilities`; never locked).
+[capabilities]
+paradigm = "artifact_build"
+headless_gl = "none"
+transport = "cli"
+scaffold = "blender_build"

@@ -1,0 +1,36 @@
+{
+ "task": "blendergym/upstream-lighting11",
+ "host": "5090b",
+ "gpu": "CUDA_VISIBLE_DEVICES=4 (RTX 5090)",
+ "settings_all_runs": "upstream single_render_script.py: Cycles GPU, 512 samples, 512x512, Camera1; the .blend's own denoiser (OIDN, adaptive sampling 0.01, Filmic)",
+ "blend_saved_with": "Blender 3.6.11",
+ "upstream_goal_render_mean_8bit": 107.4,
+ "goal_vs_upstream_goal_render1": [
+  {"blender": "4.2.23", "device": "OPTIX", "variant": "Chamber oracle (render_edit.py)", "mae": 5.79, "psnr_db": 30.78, "mean_8bit": 113.14},
+  {"blender": "4.2.23", "device": "CUDA", "variant": "upstream device", "mae": 5.79, "psnr_db": 30.78},
+  {"blender": "4.2.23", "device": "CUDA", "variant": "denoising_use_gpu = false", "mae": 5.79, "psnr_db": 30.78},
+  {"blender": "4.2.23", "device": "OPTIX", "variant": "denoising_use_gpu = false", "mae": 5.79, "psnr_db": 30.78},
+  {"blender": "4.2.23", "device": "OPTIX", "variant": "use_denoising = false", "mae": 5.849, "psnr_db": 30.72},
+  {"blender": "4.2.23", "device": "OPTIX", "variant": "top_area spread = pi", "mae": 5.79, "psnr_db": 30.78},
+  {"blender": "4.5.17", "device": "OPTIX", "variant": "newer LTS", "mae": 5.618, "psnr_db": 31.15},
+  {"blender": "3.6.11", "device": "CUDA", "variant": "the blend's own version, upstream device", "mae": 0.006, "psnr_db": 68.29, "mean_8bit": 107.4},
+  {"blender": "3.6.11", "device": "OPTIX", "variant": "the blend's own version", "mae": 0.009, "psnr_db": 66.85}
+ ],
+ "start_vs_upstream_start_render1": [
+  {"blender": "4.2.23", "device": "OPTIX", "mae": 0.187, "psnr_db": 53.21},
+  {"blender": "3.6.11", "device": "CUDA", "mae": 0.003, "psnr_db": 73.01}
+ ],
+ "isolation_3_6_vs_4_2": {
+  "all_meshes_plain_diffuse_bsdf": {"mae": 6.169, "psnr_db": 30.44},
+  "plus_standard_view_transform": {"mae": 7.329, "psnr_db": 28.62},
+  "plus_light_tree_off": {"mae": 7.328, "psnr_db": 28.62},
+  "linear_radiance_mean_no_denoise": {"3.6.11": 0.1325, "4.2.23": 0.1599, "ratio": 1.207}
+ },
+ "not_applied_energy_sweep_4_2": [
+  {"top_area_energy": 300, "mae": 1.388, "psnr_db": 42.51},
+  {"top_area_energy": 340, "mae": 1.897, "psnr_db": 40.43},
+  {"top_area_energy": 360, "mae": 3.206, "psnr_db": 35.84},
+  {"top_area_energy": 380, "mae": 4.521, "psnr_db": 32.9},
+  {"top_area_energy": 400, "mae": 5.79, "psnr_db": 30.78}
+ ]
+}

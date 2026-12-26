@@ -1,0 +1,79 @@
+{
+ "task": "libero-spatial/spatial-0",
+ "seed": 0,
+ "init_state": "LIBERO benchmark init_states[0] (libero_spatial/0)",
+ "probe": {
+  "trial": "spatial-0__6BfqBhP",
+  "verifier_rewards": {
+   "success": 1.0,
+   "grasped_black_bowl": 1.0
+  },
+  "exception": null,
+  "exception_message": null,
+  "environment": "bwrap",
+  "network": "loopback-only",
+  "gpu_ids": [
+   4
+  ],
+  "asset_binds": [
+   {
+    "source": "/mnt/workspace/chamber/assets/libero-assets/8f1084e",
+    "target": "/opt/chamber/assets/libero-assets/8f1084e",
+    "read_only": true
+   }
+  ],
+  "world": {
+   "physics_backend": "mujoco",
+   "total_steps": 120,
+   "success": 1.0,
+   "first_success_step": 97,
+   "stages": {
+    "grasped_black_bowl": 46
+   }
+  }
+ },
+ "committed_oracle": {
+  "trial": "spatial-0__VhsP25R",
+  "verifier_rewards": {
+   "success": 0.0,
+   "grasped_black_bowl": 0.0
+  },
+  "exception": "NonZeroAgentExitCodeError",
+  "exception_message": "Oracle solution exited with code 1",
+  "environment": "bwrap",
+  "network": "loopback-only",
+  "gpu_ids": [
+   4
+  ],
+  "asset_binds": [
+   {
+    "source": "/mnt/workspace/chamber/assets/libero-assets/8f1084e",
+    "target": "/opt/chamber/assets/libero-assets/8f1084e",
+    "read_only": true
+   }
+  ],
+  "world": {
+   "physics_backend": null,
+   "total_steps": null,
+   "success": null,
+   "first_success_step": null,
+   "stages": null
+  }
+ },
+ "visual_parity_sandbox_vs_original_libero": {
+  "agentview": {
+   "mae": 0.0,
+   "max_abs": 1,
+   "psnr_db": 101.067,
+   "ssim": 1.0,
+   "identical_pixels_frac": 0.99998
+  },
+  "robot0_eye_in_hand": {
+   "mae": 0.0,
+   "max_abs": 2,
+   "psnr_db": 92.036,
+   "ssim": 1.0,
+   "identical_pixels_frac": 0.99995
+  }
+ }
+}

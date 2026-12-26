@@ -1,0 +1,9 @@
+[dataset]
+name = "robocasa"
+version = "1.0"
+description = "RoboCasa (MuJoCo, PandaOmron): long-horizon mobile manipulation in a kitchen, with declarative appliance triggers and ordered stages."
+kind = "world"
+engines = ["mujoco@3.2"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

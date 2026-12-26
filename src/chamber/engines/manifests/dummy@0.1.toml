@@ -1,0 +1,20 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "dummy@0.1"
+kinds = ["world", "build"]
+description = "Pure-Python DummyWorld (M2), run from the Chamber package itself."
+
+[locked]
+world_command = ["python", "-m", "chamber.runtime.dummy"]
+python = ">=3.11"
+
+# chamber/0.3 `world.entry = "kit:dummy/<Class>"` (`chamber.spec.entry`).
+[kit]
+DummyWorld = "chamber.runtime.dummy:DummyWorld"
+
+# What the engine can do (`EngineCapabilities`; never locked).
+[capabilities]
+paradigm = "hybrid"
+warm_reset = true
+transport = "http"
+scaffold = "dummy_world"

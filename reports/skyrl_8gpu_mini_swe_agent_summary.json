@@ -1,0 +1,87 @@
+{
+  "experiment": "skyrl_8gpu_libero_mini_swe_agent_qwen35_2b",
+  "date": "2026-12-22",
+  "host": "5090b (8x RTX 5090 32GB)",
+  "commit": "1bf4111",
+  "task": "benchmarks/libero-spatial/spatial-0",
+  "model": "Qwen/Qwen3.5-2B",
+  "harness": "mini-swe-agent==2.4.6",
+  "ephemeral_install": {
+    "temp_dir_observed": "/dev/shm/chamber/tmp/chamber-harness-l6i9i944",
+    "installs_per_job": 1,
+    "leftover_harness_dirs": 0,
+    "leftover_episode_dirs": 0,
+    "root_fs_free_after": "2.8G"
+  },
+  "config": {
+    "policy_gpus": [0, 1, 2, 3],
+    "sim_gpus": [4, 5, 6, 7],
+    "num_prompts": 4,
+    "group_size": 2,
+    "episodes_per_step": 8,
+    "max_turns": 6,
+    "max_steps": 2,
+    "workers": 8,
+    "physics": "native",
+    "format_penalty": 1.0,
+    "mm_device_do_normalize": false,
+    "remove_microbatch_padding": false
+  },
+  "exit_code": 0,
+  "steps": [
+    {
+      "step": 1,
+      "policy_loss": 0.009737,
+      "grad_norm": 0.9177,
+      "logprob_abs_diff_mean": 0.0209,
+      "generate_sec": 29.85,
+      "train_sec": 24.23,
+      "sync_weights_sec": 3.86,
+      "step_total_sec": 58.34,
+      "chamber_worker_boots": 8,
+      "chamber_worker_reuses": 0,
+      "chamber_worker_restarts": 0,
+      "chamber_harness_failures": 0,
+      "chamber_format_errors": 5,
+      "chamber_reset_sec_mean": 0.0254,
+      "chamber_sim_steps_mean": 0.0,
+      "chamber_submit_rate": 0.0,
+      "chamber_success_rate": 0.0
+    },
+    {
+      "step": 2,
+      "policy_loss": 0.022236,
+      "grad_norm": 0.8118,
+      "logprob_abs_diff_mean": 0.0199,
+      "generate_sec": 16.59,
+      "train_sec": 15.13,
+      "sync_weights_sec": 2.65,
+      "step_total_sec": 34.96,
+      "chamber_worker_boots": 8,
+      "chamber_worker_reuses": 8,
+      "chamber_worker_restarts": 0,
+      "chamber_harness_failures": 0,
+      "chamber_format_errors": 7,
+      "chamber_reset_sec_mean": 0.0247,
+      "chamber_sim_steps_mean": 1.875,
+      "chamber_submit_rate": 0.0,
+      "chamber_success_rate": 0.0
+    }
+  ],
+  "skycap_capture": {
+    "record_files": 16,
+    "bash_code_blocks_in_records": 128,
+    "chamber_session_references_in_records": 228,
+    "image_markers_in_records": 104,
+    "num_error_trajectories": 0
+  },
+  "gpu_vram_peak_mib": {
+    "policy_gpus_0_to_3": [27559, 27659, 27659, 27559],
+    "sim_gpus_4_to_7": [1085, 1085, 1085, 1085]
+  },
+  "live_fix_committed": {
+    "commit": "1bf4111",
+    "summary": "Render initial camera views on reset and inject them into mini-swe-agent's first user message so every trajectory always carries images for VLM FSDP training."
+  },
+  "remote_artifacts": "/dev/shm/chamber/runs/libero_8gpu_mini_swe_agent"
+}

@@ -1,0 +1,90 @@
+[project]
+name = "chamber-framework"
+version = "0.1.0"
+description = "Chamber: a physical-world agent evaluation platform built on Harbor."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "harbor>=0.30.0,<0.31",
+    # The default random policy runs in the host process for native adapter tasks.
+    "numpy>=1.26",
+    "pydantic>=2",
+    "typer>=0.12",
+    "tomli-w>=1.0",
+    # `chamber.format.lint` / `chamber.generate` parse YAML scenes on the host.
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+# Imported at module level by `chamber.generate.{mesh_collision,procedural_assets}`.
+generate = ["numpy>=1.26"]
+# `chamber.engines.blender.geometry` (the `blender@4.2` verifier helpers).
+blender = ["numpy>=1.26"]
+# `chamber assets pull` of `hf://` sources (`chamber.assets`, `huggingface_hub.snapshot_download`).
+assets = ["huggingface-hub>=0.25"]
+# Pose and waypoint transforms in the Open-RUA controller.
+open-rua = ["scipy>=1.12"]
+# Validate SSH wire keys locally for the optional tunnel CLI.
+tunnel = ["cryptography>=41"]
+
+[project.scripts]
+chamber = "chamber.cli.main:app"
+chamber-mcp-stdio = "chamber.runtime.mcp:main"
+
+[project.entry-points."harbor.plugins"]
+gpu = "chamber.plugins.gpu:GpuSlotPlugin"
+judge = "chamber.plugins.judge:JudgePlugin"
+
+[project.entry-points."chamber.direct_vlm"]
+pear = "chamber.rollout.harnesses.pear:Pear"
+
+# Old public imports and policy names from pre-hub installations.
+[project.entry-points."chamber.policy_aliases"]
+openpi_libero = "chamber.agents.policy_io:OpenPIOscIO"
+
+[project.entry-points."chamber.layout_aliases"]
+robodojo_layout = "chamber.engines.isaacsim.eval_layout"
+
+[project.entry-points."chamber.symbol_aliases"]
+OpenPILiberoIO = "chamber.agents.policy_io:OpenPIOscIO"
+RoboDojoLayout = "chamber.engines.isaacsim.eval_layout:EvalLayout"
+ROBODOJO_ENV_SPACING = "chamber.engines.isaacsim.eval_layout:DEFAULT_ENV_SPACING"
+robodojo_env_spacing = "chamber.engines.isaacsim.eval_layout:env_spacing"
+robodojo_ground_mesh = "chamber.engines.isaacsim.eval_layout:ground_mesh"
+robodojo_layout_usda = "chamber.engines.isaacsim.eval_layout:layout_usda"
+robodojo_repo_root = "chamber.engines.isaacsim.eval_layout:repo_root"
+robodojo_robots = "chamber.engines.isaacsim.eval_layout:layout_robots"
+
+[dependency-groups]
+dev = [
+    "numpy>=1.26",
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.21,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "chamber"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The repo root on sys.path for the offline `converters/` package.
+pythonpath = ["."]
+addopts = "-q"
+markers = [
+    "compose_cli: needs the docker CLI + compose plugin (no daemon) for Harbor's compose lint",
+    "bwrap: needs a working bubblewrap on Linux (live sandbox tests)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Run artifacts (job reports, staged copies) and byte-pinned upstream oracle factories.
+extend-exclude = ["reports", "benchmarks/3dcodebench/upstream-armchair/solution/ArmChair_seed0.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

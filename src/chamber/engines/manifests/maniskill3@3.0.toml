@@ -1,0 +1,28 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "maniskill3@3.0"
+kinds = ["world"]
+description = "ManiSkill3 3.0 on SAPIEN 3 (PhysX physics, Vulkan rendering)."
+
+[locked]
+# Docker image not published yet; bwrap runs the same entrypoint from the `maniskill3` venv.
+image = "ghcr.io/chamber-framework/engine-maniskill3:3.0"
+# The chamber/0.2 wrapper over `chamber.runtime.world_main` with exactly the knobs below.
+world_command = ["python", "-m", "chamber.engines.maniskill3.entrypoint"]
+task_world = true
+gl_backends = ["vulkan"]
+# chamber/0.4 tasks that omit `entry` run the native world (no pack).
+default_adapter = "chamber.engines.maniskill3.native:ManiSkill3NativeWorld"
+python = "3.12"
+
+[host]
+venv = "maniskill3"
+
+# What the engine can do (`EngineCapabilities`; never locked). The shipped adapters run
+# one env per world process.
+[capabilities]
+paradigm = "interactive_world"
+warm_reset = true
+headless_gl = "vulkan"
+transport = "http"
+typical_vram_gb = 4.0

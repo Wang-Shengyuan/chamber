@@ -1,0 +1,25 @@
+# Meta-World metaworld==3.0.0 button-press-v3 (MT1 task 0) as a chamber/0.4 native scene: MuJoCo's
+# built-in world runs it (no pack). Meta-World's frame: the Sawyer base at the origin, the
+# table top at z = 0, the hand starting at [0.0, 0.6, 0.2]. Units: metres; box sizes are half
+# extents. The red button sticks out of the yellow box towards the robot (-y), like
+# Meta-World's, and travels 0.04 m into it; `button` is that travel. The cap is centred
+# on the joint's handle, so on real MuJoCo it is the part that moves. `success` is the
+# button pressed (nearly) all the way in, as Meta-World's own criterion.
+instruction: Press the red button on the yellow box all the way in with the gripper.
+control_freq: 80
+objects:
+  table: {aabb: [[-0.5, 0.35, -0.05], [0.5, 1.0, 0.0]], fixed: true, rgba: [0.45, 0.33, 0.25, 1]}
+  button_box: {aabb: [[-0.07, 0.86, 0.0], [0.07, 0.96, 0.23]], fixed: true, rgba: [0.9, 0.8, 0.1, 1]}
+  button_cap: {size: [0.02, 0.035, 0.02], pos: [0.0, 0.825, 0.115], fixed: true, rgba: [0.85, 0.1, 0.1, 1]}
+joints:
+  button: {range: [0.0, 0.04], handle: [0.0, 0.825, 0.115], drive: [0, 1, 0], gain: 1.0, reach: 0.075}
+init_state:
+  ee: [0.0, 0.6, 0.2]
+  gripper: 1.0
+cameras:
+  corner: {pos: [1.1, -0.1, 0.9], lookat: [0.0, 0.7, 0.1], fovy: 45}
+  topview: {pos: [0.0, 0.7, 1.5], lookat: [0.0, 0.7, 0.0], fovy: 45}
+stages:
+  - name: button_touched
+    when: {joint_gt: [button, 0.005]}
+success: {joint_gt: [button, 0.035]}

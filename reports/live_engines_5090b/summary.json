@@ -1,0 +1,607 @@
+{
+  "results": {
+    "cadquery": {
+      "engine": "cadquery",
+      "backend": "cadquery-occt",
+      "cadquery_version": "2.8.0",
+      "spec": {
+        "bolt_circle_mm": 60.0,
+        "bolt_count": 6,
+        "bolt_hole_mm": 6.6,
+        "bore_mm": 20.0,
+        "outer_diameter_mm": 80.0,
+        "thickness_mm": 8.0,
+        "units": "mm"
+      },
+      "features": {
+        "boss_diameter_mm": 36.0,
+        "boss_height_mm": 6.0,
+        "chamfer_mm": 1.5
+      },
+      "brep_valid": true,
+      "brep_faces": 13,
+      "brep_volume_mm3": 40000.03,
+      "mesh": {
+        "vertices": 2394,
+        "faces": 4812,
+        "edges": 7218,
+        "boundary_edges": 0,
+        "non_manifold_edges": 0,
+        "inconsistent_edges": 0,
+        "components": 1,
+        "genus": 7,
+        "volume": 39983.454357745,
+        "area": 13350.424791959,
+        "bbox_min": [
+          -40.0,
+          -39.987568,
+          0.0
+        ],
+        "bbox_max": [
+          40.0,
+          39.987568,
+          14.0
+        ],
+        "watertight": true
+      },
+      "mesh_volume_rel_err": 0.000414,
+      "expected_genus": 7,
+      "genus_ok": true,
+      "watertight": true,
+      "build_s": 0.053
+    },
+    "genesis": {
+      "engine": "genesis",
+      "backend": "genesis-gpu",
+      "genesis_version": "1.7.0",
+      "torch_version": "2.7.1+cu128",
+      "torch_gate_shim": "GS_ENABLE_ZEROCOPY=0; torch presented as 2.8.0 to gs.init only",
+      "gpu": "NVIDIA GeForce RTX 5090",
+      "num_envs": 8,
+      "steps": 250,
+      "dt": 0.004,
+      "substeps": 10,
+      "mpm_particles_per_env": 215,
+      "build_s": 2.91,
+      "timed_steps": 241,
+      "steps_per_sec": 91.25,
+      "env_steps_per_sec": 729.98,
+      "block_com_displacement_m": [
+        0.0574,
+        0.0738,
+        0.0966,
+        0.1145,
+        0.1252,
+        0.1364,
+        0.1462,
+        0.1562
+      ],
+      "pusher_speed_mps": [
+        0.12,
+        0.131,
+        0.143,
+        0.154,
+        0.166,
+        0.177,
+        0.189,
+        0.2
+      ],
+      "frames": [
+        "genesis_step_0000.png",
+        "genesis_step_0083.png",
+        "genesis_step_0166.png",
+        "genesis_step_0250.png"
+      ]
+    },
+    "mjwarp": {
+      "engine": "mujoco_warp",
+      "backend": "mujoco_warp-cuda",
+      "mujoco_warp_version": "4.2.0",
+      "warp_version": "1.20.1",
+      "mujoco_version": "4.2.0",
+      "gpu": "NVIDIA GeForce RTX 5090",
+      "nworld": 4096,
+      "bodies_per_world": 12,
+      "timestep": 0.002,
+      "steps": 500,
+      "compile_s": 1.85,
+      "steps_per_sec": 1351.9,
+      "world_steps_per_sec": 5537196.0,
+      "sim_time_s": 1.0,
+      "settled_body_z_mean_m": 0.2466,
+      "settled_body_z_min_m": 0.2398,
+      "bodies_below_floor": 0,
+      "nconmax_per_world": 96,
+      "njmax_per_world": 384,
+      "render": "world 0 copied to MjData, rendered by mujoco.Renderer (EGL)"
+    },
+    "blender": {
+      "engine": "blender",
+      "backend": "blender-cycles",
+      "blender_version": "4.2.23 LTS",
+      "render_engine": "CYCLES",
+      "cycles_device": "OPTIX",
+      "samples": 128,
+      "mesh_vertices": 2394,
+      "mesh_polygons": 4812,
+      "setup_s": 0.23,
+      "render_s": 1.21,
+      "input": "flange.stl"
+    },
+    "inventory": {
+      "roots": {
+        "/root/.cache/huggingface/hub": 2,
+        "/mnt/workspace": 513,
+        "/mnt/workspace/models": 0,
+        "/mnt/oss": 177,
+        "/data": 0,
+        "/models": 0
+      },
+      "hits": [
+        {
+          "path": "/mnt/workspace/qwen9b_choice_20261122",
+          "size": "19G"
+        },
+        {
+          "path": "/mnt/workspace/szh/vlm_3d_bench_pilot",
+          "size": "3.7G"
+        },
+        {
+          "path": "/mnt/workspace/vlm_rl_20261118",
+          "size": "52G"
+        },
+        {
+          "path": "/mnt/workspace/vlm_robotwin_multitask_10h_20261119",
+          "size": "7.9G"
+        },
+        {
+          "path": "/mnt/oss/embodied_vlm",
+          "size": "?"
+        }
+      ],
+      "weights": [
+        {
+          "dir": "/mnt/workspace/vlm_robotwin_multitask_10h_20261119",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_a_coverage_20261121/w3",
+          "files": 17,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_a_coverage_20261121/w2",
+          "files": 17,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_signal_curriculum_20261120/visual_probe",
+          "files": 2,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_signal_curriculum_20261120/visual_rl",
+          "files": 12,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/open_drawer_ppo_v2",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/open_drawer_ppo_v3",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/reach_state_ppo",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/reach_handle_ppo",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/open_drawer_ppo",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/open_drawer_bc",
+          "files": 2,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/reach_xyz_ppo",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_policy_pilot_20261210/open_drawer_ppo_shaped",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/penalty/health_checkpoints",
+          "files": 3,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/penalty",
+          "files": 9,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/penalty/reward_v4_migration",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/control/health_checkpoints",
+          "files": 3,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/control",
+          "files": 9,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_visibility_rl_20261120/control/reward_v4_migration",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_fullrl_20261121/previous_run/w3",
+          "files": 3,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_fullrl_20261121/previous_run/w2",
+          "files": 3,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_fullrl_20261121/checkpoints/step_000003",
+          "files": 32,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_fullrl_20261121/tiny_checkpoints/step_000001",
+          "files": 32,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/robotwin_fullrl_20261121/deps/bin",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-2-rep-2",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-2-rep-3",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-0-rep-2",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-0-rep-3",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-1-rep-2",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-3-rep-2",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-3-rep-3",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_day_factorial_20261124/cpu_runs/cell-1-rep-3",
+          "files": 1,
+          "kind": [
+            "pt"
+          ],
+          "model_type": null,
+          "architectures": null
+        },
+        {
+          "dir": "/mnt/workspace/jev_full_sft_n24/rl_bases/generation-00038520-d8fd19a6",
+          "files": 69,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_full_sft_n24/sft_paused_n27/generation-00038875-f5a8b5b4",
+          "files": 71,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_full_sft_n24/train/generation-00038760-a662063d",
+          "files": 71,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_full_sft_n24/train/generation-00038875-f5a8b5b4",
+          "files": 71,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_night_n24/weights",
+          "files": 2,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_night_n24/original/model",
+          "files": 4,
+          "kind": [
+            "safetensors"
+          ],
+          "model_type": "qwen3_5",
+          "architectures": [
+            "Qwen3_5ForConditionalGeneration"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_night_n24/original",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/vlm_rl_20261118/Qwen3.8-27B",
+          "files": 18,
+          "kind": [
+            "safetensors"
+          ],
+          "model_type": "qwen3_5",
+          "architectures": [
+            "Qwen3_5ForConditionalGeneration"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/qwen9b_choice_20261122/model",
+          "files": 4,
+          "kind": [
+            "safetensors"
+          ],
+          "model_type": "qwen3_5",
+          "architectures": [
+            "Qwen3_5ForConditionalGeneration"
+          ]
+        },
+        {
+          "dir": "/mnt/workspace/jev_stepwise_base_n27/success_benchmark_final_32346",
+          "files": 1,
+          "kind": [
+            "pt"
+          ]
+        }
+      ],
+      "frameworks": [
+        "/root/miniconda3/envs/RoboDojo/lib/python3.1/site-packages/transformers",
+        "/root/miniconda3/envs/RoboDojo/lib/python3.11/site-packages/transformers",
+        "/root/miniconda3/envs/RoboDojo_astra/lib/python3.1/site-packages/transformers",
+        "/root/miniconda3/envs/RoboDojo_astra/lib/python3.11/site-packages/transformers"
+      ]
+    }
+  },
+  "pngs": [
+    {
+      "path": "reports/live_engines_5090b/blender_render.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 175.37,
+      "std": 16.09,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/cadquery_render.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 212.21,
+      "std": 64.49,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/engine_gallery.png",
+      "size": [
+        2340,
+        1395
+      ],
+      "mean": 195.34,
+      "std": 62.88,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/genesis_render.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 194.05,
+      "std": 29.61,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/genesis_step_0000.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 193.42,
+      "std": 30.87,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/genesis_step_0083.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 193.55,
+      "std": 30.77,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/genesis_step_0166.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 194.01,
+      "std": 29.76,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/genesis_step_0250.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 194.05,
+      "std": 29.61,
+      "non_blank": true
+    },
+    {
+      "path": "reports/live_engines_5090b/mjwarp_render.png",
+      "size": [
+        960,
+        640
+      ],
+      "mean": 128.04,
+      "std": 47.38,
+      "non_blank": true
+    },
+    {
+      "path": "reports/real3d_e2e/mujoco/traj_front_step_0060.png",
+      "size": [
+        320,
+        240
+      ],
+      "mean": 114.04,
+      "std": 64.46,
+      "non_blank": true
+    },
+    {
+      "path": "reports/real3d_e2e/isaacsim/traj_front_step_0060.png",
+      "size": [
+        320,
+        240
+      ],
+      "mean": 180.98,
+      "std": 31.91,
+      "non_blank": true
+    }
+  ],
+  "gpu_after": "0, 656 MiB, 0 %\n1, 9234 MiB, 0 %\n2, 3009 MiB, 1 %\n3, 2249 MiB, 1 %\n4, 535 MiB, 0 %\n5, 528 MiB, 0 %\n6, 526 MiB, 0 %\n7, 528 MiB, 0 %\n/dev/vda         30G   27G  1.1G  97% /tmp\n"
+}

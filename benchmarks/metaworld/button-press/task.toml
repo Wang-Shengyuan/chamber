@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "metaworld/button-press"
+description = "Meta-World button-press-v3 (Sawyer, MT1 task 0): press the red button on the yellow box all the way in with the gripper."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mujoco@3.2"
+robot = "sawyer"
+controller = "osc_position"
+max_steps = 500
+
+[metadata.chamber.source]
+benchmark = "metaworld"
+upstream_ref = "metaworld==3.0.0"
+task = "MT1/button-press-v3/0"
+converter = "metaworld"
+
+[metadata.chamber.observe]
+cameras = ["corner", "topview"]
+image_hw = [256, 256]
+
+[metadata.chamber.verify]
+reward_keys = ["success", "button_touched"]

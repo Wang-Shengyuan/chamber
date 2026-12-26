@@ -1,0 +1,25 @@
+schema_version = "1.4"
+
+[task]
+name = "newton/cable-route"
+description = "Newton 1.0 (GPU Warp physics): route a cable through a clip, a three-stage cable routing task with a planar pusher."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "newton@1.0"
+robot = "planar_pusher"
+controller = "planar_push"
+max_steps = 150
+observe = { cameras = ["top"], image_hw = [128, 128] }
+
+[metadata.chamber.source]
+benchmark = "chamber-newton"
+task = "cable-routing/single-clip"
+converter = "newton"
+
+[metadata.chamber.verify]
+reward_keys = ["cable_grasped", "routed_clip", "success"]

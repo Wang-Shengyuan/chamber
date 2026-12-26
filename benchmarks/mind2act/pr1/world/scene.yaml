@@ -1,0 +1,38 @@
+# Mind2Act PR1 (linear resistor adjustment) on Chamber's native Isaac Sim world (no pack).
+# Metres, z up; box sizes are half extents. The table top is at z = 0.768.
+# The rheostat's carriage is the prismatic joint `carriage` (metres from the guide bar's
+# left end at x = -0.2): while a gripper is on the bar (within `reach` of its centre), the
+# carriage follows the gripper's x motion 1:1. world/hooks.py turns its position into the
+# resistance between the left terminal and the wiper (Tier 2).
+# `scene_file` is the original Mind2Act station USD in the task's read-only `mind2act-mini`
+# asset (table, dual ARX X5 with wrist cameras, lights): on Isaac Sim,
+# chamber.engines.isaacsim.usd_loader loads it with PhysX contact physics and binds `table` to
+# its Worktable. The rheostat's `mesh` is Mind2Act's own PR1 fixture (numbered 0-40 ohm scale,
+# copper winding, terminals, carriage), exported once to a static USD in the same asset:
+# `guide_bar` binds to its GuideBar and the `carriage` joint to its Carriage (a PhysX prismatic
+# joint). Without the asset (the reference backend) both are the boxes below.
+scene_file: "@mind2act-mini/layers/PR1/medium/station/station-relocation/0000.usda"
+instruction: Set the sliding rheostat to 28.5 ohm.
+control_freq: 30
+n_substeps: 4
+objects:
+  table: {aabb: [[-0.6, -0.6, 0.0], [0.6, 0.3, 0.768]], fixed: true, rgba: [0.55, 0.42, 0.3, 1]}
+  rheostat: {aabb: [[-0.285, -0.215, 0.768], [0.285, 0.045, 0.788]], fixed: true, rgba: [0.03, 0.04, 0.05, 1],
+             mesh: "@mind2act-mini/pr1_rheostat.usd"}
+  guide_bar: {aabb: [[-0.237, -0.043, 0.8585], [0.237, -0.029, 0.8715]], fixed: true, rgba: [0.65, 0.7, 0.73, 1]}
+joints:
+  carriage: {range: [0.0, 0.4], q: 0.1, handle: [0.0, -0.036, 0.935], drive: [1, 0, 0], gain: 1.0,
+             reach: 0.2}
+init_state:
+  ee: [[-0.3, -0.35, 0.95], [0.3, -0.35, 0.95]]
+  # Mind2Act's X5 rest pose (spec `robot_rest`), left arm then right arm.
+  robot_joints: [0.0, 1.1345, 1.7453, -1.1345, 0.0, 0.0, 0.0, 1.1345, 1.7453, -1.1345, 0.0, 0.0]
+cameras:
+  # The station's HeadCamera: 30 deg pitch, 640x480 at 96 deg HFOV.
+  cam_head: {pos: [0.0, -0.41, 1.308], lookat: [0.0, -0.0965, 0.765], fovy: 79.6}
+  cam_left_wrist: {follow: robot0_eef}
+  cam_right_wrist: {follow: robot1_eef}
+stages:
+  - name: carriage_moved
+    when: {joint_gt: [carriage, 0.1925]}
+success: {flag_true: resistance_in_range}

@@ -1,0 +1,418 @@
+{
+  "plan": {
+    "zone_code": "cn-zhongwei-ec",
+    "service_model": "vgpu.split10.rtx5090.xeon6530.xlarge",
+    "service_type": "rtx5090",
+    "gpus": 0.1,
+    "gpu_memory_gb": 3.2,
+    "cpus": 1.0,
+    "memory_gb": 12.0,
+    "image_uuid": "ackci-publ000000",
+    "image_name": "PyTorch-25.01-py3",
+    "billing_type": "PostPaid",
+    "sold_out": null,
+    "hourly_price_cny": 0.3,
+    "cash_balance_cny": 14920.18599,
+    "max_hourly_cny": 1.0,
+    "max_minutes": 15,
+    "max_cost_cny": 0.075,
+    "image_source": "public",
+    "selection_mode": "explicit",
+    "requested_vram_gb": 0.0,
+    "min_vram_gb": 0.0,
+    "vram_by_task": {},
+    "selection": "explicit 0.1 GPU (3.2 GB VRAM)",
+    "quoted": [
+      {
+        "zone_code": "cn-zhongwei-ec",
+        "service_model": "vgpu.split10.rtx5090.xeon6530.xlarge",
+        "hourly_price_cny": 0.3
+      }
+    ]
+  },
+  "job_name": "oci-spike-20261220-195043",
+  "phases": {
+    "provision_and_ssh_s": 57.6,
+    "setup_s": 15.8,
+    "upload_s": 0.7,
+    "probes_s": 157.9
+  },
+  "container": {
+    "zone_code": "cn-zhongwei-ec",
+    "service_model": "vgpu.split10.rtx5090.xeon6530.xlarge",
+    "gpus": 0.1,
+    "gpu_memory_gb": 3.2,
+    "image_name": "PyTorch-25.01-py3",
+    "hourly_price_cny": 0.3,
+    "duration_s": 232.9,
+    "estimated_cost_cny": 0.0194,
+    "deleted": true,
+    "shared_cache_used": false
+  },
+  "probes": {
+    "ref": "python:3.12-slim",
+    "host": {
+      "os": "Ubuntu 24.04.1 LTS",
+      "id": "uid=0(root) gid=0(root) groups=0(root)",
+      "kernel": "5.15.0-119-generic",
+      "nvidia_smi": "GPU 0: NVIDIA GeForce RTX 5090 (UUID: GPU-e081cb6d-58a5-8c9d-5fd5-576146d6f487)",
+      "nvidia_smi_mem": "NVIDIA GeForce RTX 5090, 3260 MiB, 570.172.08",
+      "dev_nvidia": [
+        "/dev/nvidia-uvm",
+        "/dev/nvidia-uvm-tools",
+        "/dev/nvidia0",
+        "/dev/nvidiactl"
+      ],
+      "ld_so_preload": "/usr/local/vgpu/libvgpu.so",
+      "gpu_env": {
+        "NVIDIA_VISIBLE_DEVICES": "GPU-e081cb6d-58a5-8c9d-5fd5-576146d6f487",
+        "CUDA_DEVICE_SM_LIMIT": "10",
+        "NVIDIA_DRIVER_CAPABILITIES": "compute,utility",
+        "CUDA_DEVICE_MEMORY_LIMIT_0": "3260m",
+        "CUDA_DEVICE_MEMORY_SHARED_CACHE": "/usr/local/vgpu/7e5f5e96-6c6e-42f3-9758-7e3488c32ece.cache",
+        "LIBCUDA_LOG_LEVEL": "0",
+        "_CUDA_COMPAT_PATH": "/usr/local/cuda/compat"
+      },
+      "bwrap": "/usr/bin/bwrap\nbubblewrap 0.9.0",
+      "setpriv": "/usr/bin/setpriv",
+      "root_mode": "700",
+      "python3": "Python 3.12.3"
+    },
+    "cache_root": "/root/shared-nvme/chamber-cache",
+    "cache_on_shared_nvme": true,
+    "cache_df": "JuiceFS:shared-juice3   50G  812M   50G   2% /root/shared-nvme",
+    "p1_pull": {
+      "ok": true,
+      "cached_already": true,
+      "wall_s": 0.074,
+      "digest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+      "rootfs": "/root/shared-nvme/chamber-cache/oci/c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd/rootfs",
+      "rootfs_bytes": 119859637,
+      "meta": {
+        "canonical": "docker.io/library/python:3.12-slim",
+        "compressed_bytes": 43305682,
+        "digest": "sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+        "download_s": 190.186,
+        "http_requests": 9,
+        "index_digest": "sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14",
+        "layers": [
+          "sha256:95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b",
+          "sha256:a60f705b6f2be224b2b7e953f0ca53465e9738ff1e549a65b77864c3252bdfcd",
+          "sha256:00bfd61f23e6dc859d54b11457108667a7c8e9714bb6d694d7b09b95d9da4964",
+          "sha256:7e491ac8ab84d7386bdafa69ec97ad3503f4e0f958386f3b4174afb4d3ed9158"
+        ],
+        "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
+        "platform": "linux/amd64",
+        "pulled_at": "2026-12-21T03:47:34Z",
+        "reference": "python:3.12-slim",
+        "registry_endpoint": "docker.1ms.run",
+        "unpack": {
+          "chown_failures": 0,
+          "dirs": 709,
+          "files": 4443,
+          "hardlinks": 1,
+          "opaque_dirs": 0,
+          "skipped_devices": 0,
+          "symlinks": 502,
+          "whiteouts": 0
+        },
+        "unpack_s": 60.212
+      },
+      "log": [],
+      "image_env": {
+        "PATH": "/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C.UTF-8",
+        "GPG_KEY": "7169605F62C751356D054A26A821E680E5FA6305",
+        "PYTHON_VERSION": "3.12.16",
+        "PYTHON_SHA256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c"
+      },
+      "image_cmd": [
+        "python3"
+      ]
+    },
+    "p2_warm": {
+      "ok": true,
+      "cached": true,
+      "elapsed_s": 0.003,
+      "wall_s": 0.00303,
+      "network_calls": 0,
+      "same_digest": true
+    },
+    "p3_isolation": {
+      "ok": true,
+      "primary": "setpriv_traversable_copy",
+      "variants": {
+        "setpriv_direct": {
+          "rc": 1,
+          "wall_s": 0.01,
+          "stdout_tail": "",
+          "stderr_tail": "bwrap: Can't find source path /root/shared-nvme/chamber-cache/oci/c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd/rootfs: Permission denied\n",
+          "isolated": false
+        },
+        "setpriv_staged": {
+          "rc": 1,
+          "wall_s": 0.059,
+          "stdout_tail": "",
+          "stderr_tail": "Traceback (most recent call last):\n  File \"/opt/chamber-oci-spike/staging.py\", line 124, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"/opt/chamber-oci-spike/staging.py\", line 116, in main\n    enter_private_namespace()\n  File \"/opt/chamber-oci-spike/staging.py\", line 109, in enter_private_namespace\n    raise RuntimeError(\"staging: failed to write the identity uid/gid map\")\nRuntimeError: staging: failed to write the identity uid/gid map\n",
+          "isolated": false
+        },
+        "bwrap_uid_only_as_root": {
+          "rc": 0,
+          "wall_s": 0.467,
+          "inner": {
+            "dumpable_before": 1,
+            "set_dumpable_rc": 0,
+            "dumpable_after": 0,
+            "executable": "/usr/local/bin/python3.12",
+            "python": "3.12.16",
+            "os_id": "debian",
+            "os_pretty": "Debian GNU/Linux 13 (trixie)",
+            "uid": 62900,
+            "euid": 62900,
+            "gid": 62900,
+            "groups": [
+              62900
+            ],
+            "uid_map": "62900 0 1",
+            "write_etc": "EROFS",
+            "write_usr": "EROFS",
+            "write_slash": "EROFS",
+            "write_tmp": "WRITABLE",
+            "net_tcp_ip": "OSError:ENETUNREACH",
+            "net_tcp_dns": "gaierror:-3",
+            "net_ifaces": [
+              "lo"
+            ],
+            "host_marker_visible": false,
+            "shared_nvme_visible": false,
+            "root_listing": [
+              ".bashrc",
+              ".profile",
+              ".wget-hsts"
+            ],
+            "hostname": "chamber-oci",
+            "setpriv_in_image": true
+          },
+          "isolated": true
+        },
+        "setpriv_traversable_copy": {
+          "rc": 0,
+          "wall_s": 0.139,
+          "inner": {
+            "dumpable_before": 1,
+            "set_dumpable_rc": 0,
+            "dumpable_after": 0,
+            "executable": "/usr/local/bin/python3.12",
+            "python": "3.12.16",
+            "os_id": "debian",
+            "os_pretty": "Debian GNU/Linux 13 (trixie)",
+            "uid": 62900,
+            "euid": 62900,
+            "gid": 62900,
+            "groups": [],
+            "uid_map": "62900 0 1",
+            "write_etc": "EROFS",
+            "write_usr": "EROFS",
+            "write_slash": "EROFS",
+            "write_tmp": "WRITABLE",
+            "net_tcp_ip": "OSError:ENETUNREACH",
+            "net_tcp_dns": "gaierror:-3",
+            "net_ifaces": [
+              "lo"
+            ],
+            "host_marker_visible": false,
+            "shared_nvme_visible": false,
+            "root_listing": "EACCES",
+            "hostname": "chamber-oci",
+            "setpriv_in_image": true
+          },
+          "copy_s": 30.69,
+          "isolated": true
+        }
+      }
+    },
+    "p4_chamber_code": {
+      "rc": 0,
+      "wall_s": 0.754,
+      "inner": {
+        "chamber_version": "0.1.0",
+        "chamber_file": "/opt/chamber/chamber/__init__.py",
+        "imports": {
+          "chamber.format": "ModuleNotFoundError: No module named 'harbor'",
+          "chamber.runtime": "ModuleNotFoundError: No module named 'pydantic'",
+          "chamber.environments.bwrap.layout": "ModuleNotFoundError: No module named 'harbor'"
+        },
+        "write_code": "EROFS",
+        "server_ready_line": "CHAMBER_BWRAP_READY pid=1900 sock=/tmp/ctl/exec.sock",
+        "ping": {
+          "ok": true,
+          "pid": 1900,
+          "userns": "user:[4026541042]",
+          "subreaper": true
+        },
+        "exec": {
+          "rc": 0,
+          "stdout": "62900\ndebian 13\n3.12.16\n",
+          "stderr": "",
+          "timed_out": false
+        },
+        "server_rc": 0
+      },
+      "ok": true
+    },
+    "p5_gpu": {
+      "host_baseline": {
+        "rc": 0,
+        "wall_s": 0.911,
+        "inner": {
+          "dev_nodes": [
+            "nvidia-uvm",
+            "nvidia-uvm-tools",
+            "nvidia0",
+            "nvidiactl"
+          ],
+          "open_nvidia0": "ok",
+          "ld_library_path": "/usr/local/nvidia/lib:/usr/local/nvidia/lib64",
+          "ld_preload": null,
+          "cuInit": 0,
+          "cuDeviceGetCount": 0,
+          "cuda_devices": 1,
+          "cuda_name": "NVIDIA GeForce RTX 5090",
+          "cuda_total_mem_mib": 3260,
+          "cuCtxCreate": 0,
+          "cuMemGetInfo": 0,
+          "ctx_total_mem_mib": 3260,
+          "cuMemAlloc_64MiB": 0,
+          "nvmlInit": 0,
+          "nvmlHandle": 0,
+          "nvml_name": "NVIDIA GeForce RTX 5090",
+          "nvmlMem": 0,
+          "nvml_total_mem_mib": 3260,
+          "driver": "570.172.08"
+        }
+      },
+      "libs": [
+        "/usr/lib/x86_64-linux-gnu/libcuda.so",
+        "/usr/lib/x86_64-linux-gnu/libcuda.so.1",
+        "/usr/lib/x86_64-linux-gnu/libcuda.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-allocator.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-allocator.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-cfg.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-cfg.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-gpucomp.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-nvvm.so.4",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-nvvm.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-opencl.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-opencl.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-pkcs11-openssl3.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-pkcs11.so.570.172.08",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.570.172.08"
+      ],
+      "lib_dirs": [
+        "/usr/lib/x86_64-linux-gnu"
+      ],
+      "sandbox": {
+        "rc": 0,
+        "wall_s": 0.504,
+        "inner": {
+          "dev_nodes": [
+            "nvidia-uvm",
+            "nvidia-uvm-tools",
+            "nvidia0",
+            "nvidiactl"
+          ],
+          "open_nvidia0": "ok",
+          "ld_library_path": "/opt/chamber-nvidia/lib",
+          "ld_preload": null,
+          "cuInit": 0,
+          "cuDeviceGetCount": 0,
+          "cuda_devices": 1,
+          "cuda_name": "NVIDIA GeForce RTX 5090",
+          "cuda_total_mem_mib": 32119,
+          "cuCtxCreate": 0,
+          "cuMemGetInfo": 0,
+          "ctx_total_mem_mib": 32119,
+          "cuMemAlloc_64MiB": 0,
+          "nvmlInit": 0,
+          "nvmlHandle": 0,
+          "nvml_name": "NVIDIA GeForce RTX 5090",
+          "nvmlMem": 0,
+          "nvml_total_mem_mib": 32607,
+          "driver": "570.172.08"
+        }
+      },
+      "vgpu_rw_binds": [
+        "/usr/local/vgpu"
+      ],
+      "vgpu_dir_listing": "total 640\ndrwxrwxrwx  2 nobody nogroup      74 Dec 21 11:51 .\ndrwxr-xr-x 13 root   root       4096 Dec 21 11:51 ..\n-rw-rw-rw-  1 nobody nogroup 2008953 Dec 21 11:52 7e5f5e96-6c6e-42f3-9758-7e3488c32ece.cache\n-rwxr-xr-x  1 nobody nogroup  638376 Nov 21  2025 libvgpu.so",
+      "sandbox_with_preload": {
+        "rc": 0,
+        "wall_s": 52.876,
+        "inner": {
+          "dev_nodes": [
+            "nvidia-uvm",
+            "nvidia-uvm-tools",
+            "nvidia0",
+            "nvidiactl"
+          ],
+          "open_nvidia0": "ok",
+          "ld_library_path": "/opt/chamber-nvidia/lib",
+          "ld_preload": "/usr/local/vgpu/libvgpu.so",
+          "cuInit": 0,
+          "cuDeviceGetCount": 0,
+          "cuda_devices": 1,
+          "cuda_name": "NVIDIA GeForce RTX 5090",
+          "cuda_total_mem_mib": 3260,
+          "cuCtxCreate": 0,
+          "cuMemGetInfo": 0,
+          "ctx_total_mem_mib": 3260,
+          "cuMemAlloc_64MiB": 0,
+          "nvmlInit": 0,
+          "nvmlHandle": 0,
+          "nvml_name": "NVIDIA GeForce RTX 5090",
+          "nvmlMem": 0,
+          "nvml_total_mem_mib": 3260,
+          "driver": "570.172.08"
+        },
+        "stderr_tail": "[HAMI-core ERROR (pid:1951 thread=139863088674624 multiprocess_memory_limit.c:830)]: HOST PID NOT FOUND. 1951\n"
+      },
+      "sandbox_with_preload_root_backed": {
+        "rc": 0,
+        "wall_s": 67.098,
+        "inner": {
+          "dev_nodes": [
+            "nvidia-uvm",
+            "nvidia-uvm-tools",
+            "nvidia0",
+            "nvidiactl"
+          ],
+          "open_nvidia0": "ok",
+          "ld_library_path": "/opt/chamber-nvidia/lib",
+          "ld_preload": "/usr/local/vgpu/libvgpu.so",
+          "cuInit": 0,
+          "cuDeviceGetCount": 0,
+          "cuda_devices": 1,
+          "cuda_name": "NVIDIA GeForce RTX 5090",
+          "cuda_total_mem_mib": 3260,
+          "cuCtxCreate": 0,
+          "cuMemGetInfo": 0,
+          "ctx_total_mem_mib": 3260,
+          "cuMemAlloc_64MiB": 0,
+          "nvmlInit": 0,
+          "nvmlHandle": 0,
+          "nvml_name": "NVIDIA GeForce RTX 5090",
+          "nvmlMem": 0,
+          "nvml_total_mem_mib": 3260,
+          "driver": "570.172.08"
+        },
+        "stderr_tail": "[HAMI-core ERROR (pid:1976 thread=140560710059840 multiprocess_memory_limit.c:830)]: HOST PID NOT FOUND. 1976\n"
+      },
+      "ok": true,
+      "vgpu_limit_enforced": true,
+      "vgpu_limit_enforced_root_backed": true
+    }
+  }
+}

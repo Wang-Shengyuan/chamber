@@ -1,0 +1,58 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/maniskill3-push-cube"
+description = "ManiSkill3 PushCube-v1 (Franka Panda, SAPIEN, seed 0): push the blue cube along the table onto the red/white target."
+
+[environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 900.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.2"
+kind = "world"
+engine = "maniskill3@3.0"
+engine_lock = "sha256:8708d956662c0841e32ef89b0a62c3ef064e1278fa00f30d6b2050dd5209b08b"
+
+[metadata.chamber.resources]
+gpus = 1
+vram_gb = 4.0
+cpus = 4
+memory_mb = 8192
+
+[metadata.chamber.capture]
+rollout_mp4 = true
+keyframes = 8
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success"]
+
+[metadata.chamber.world]
+adapter = "chamber.engines.maniskill3.adapter:ManiSkill3WorldAdapter"
+clock = "step"
+max_steps = 300
+blind = true
+action_space = "maniskill3.pd_ee_delta_pos/1"
+proprio_layout = "maniskill3.qpos_tcp_pose/1"
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["render_camera", "base_camera"]
+image_hw = [256, 256]
+
+# Policy agents (`chamber run --agent policy`) may only send action chunks.
+[metadata.chamber.world.tracks.policy]
+tools = ["step_chunk"]

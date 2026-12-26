@@ -1,0 +1,304 @@
+"""`chamber run -c job.yaml`: the job config of `chamber run` (eval or RL rollout).
+
+One flat schema, loadable from YAML or JSON and mergeable (later files win, explicit CLI
+flags win over every file), like `harbor run -c`:
+
+    mode: rl                 # eval (Harbor trials, default) | rl (warm-pool rollouts)
+    paths: [benchmarks/maniskill3/push-cube]
+    episodes: 8              # or: groups: 4, group_size: 8 (GRPO)
+    policy: openai-vlm
+    policy_url: http://localhost:8000/v1
+    export_atif: true        # trajectories/*.atif.json (Harbor ATIF-v1.6, the default)
+    export_verl: false       # verl.jsonl / verl.parquet
+    export_lerobot: false    # lerobot/ (LeRobot v3.0)
+
+`policy: mini-swe-agent` (`chamber run --mode rl -a mini-swe-agent`) runs every world
+task's episodes as upstream mini-swe-agent physical-coding episodes on warm workers
+(`chamber.rollout.harness.run_mini_swe_agent_episode`), with the same harness settings as
+build tasks. `calibrate_vram: true` (`--calibrate-vram`) sizes a `workers: auto` single-task
+pool from one probe worker's measured VRAM instead of the task's declared `vram_gb`.
+
+Build tasks (`kind = "build"`) in an `rl` job run upstream mini-swe-agent
+(`harness_version`, or the binary `harness_bin`) per episode against `policy_url` /
+`policy_model` (an OpenAI-compatible endpoint), `max_turns` steps and `episode_timeout_s`
+seconds at most, graded by the task's verifier.
+
+`registry` (`--registry`, else `$CHAMBER_REGISTRY`) is the Chamber Hub `registry.json`
+that `dataset` names fall back to (`chamber.registry`). Native adapter tasks
+(`chamber.rollout.adapters`) run their worker in `world_python` (`--world-python`, else
+`$CHAMBER_WORLD_PYTHON`, else this interpreter), or with `sandbox: docker` in their
+`world.deps.docker_image`.
+
+`chamber run -c job.yaml --print-config` prints the resolved config and the warm-pool
+VRAM packing plan as JSON without booting any simulator.
+"""
+
+import dataclasses
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from chamber.rollout.harnesses import HARNESSES, RUNNERS
+
+MODES = ("eval", "rl")
+TOPOLOGIES = ("collocated", "disaggregated")
+PHYSICS = ("auto", "native", "reference")
+# `docker`: native adapter tasks only (their `world.deps.docker_image`).
+SANDBOXES = ("auto", "local", "bwrap", "oci", "docker")
+POLICIES = ("random", "openai-vlm", "local-vlm", "vla-http", "vla-lerobot", *HARNESSES)
+#: The `policy` that runs world episodes through the upstream coding harness.
+HARNESS_POLICY = "mini-swe-agent"
+# Keys `--mode eval` takes from a config file (the rest are rollout knobs).
+EVAL_KEYS = (
+    "agent", "env", "model", "jobs_dir", "job_name", "n_concurrent", "n_attempts",
+)  # fmt: skip
+_LISTS = ("paths", "dataset", "task_name", "tag")
+
+
+class RunConfigError(ValueError):
+    """A config file or value `chamber run` cannot use."""
+
+
+def parse_shard(value: str) -> tuple[int, int]:
+    parts = str(value).split("/")
+    if len(parts) == 2 and all(p.isdecimal() for p in parts):
+        index, total = map(int, parts)
+        if 0 <= index < total:
+            return index, total
+    raise RunConfigError("--shard must be index/total with 0 <= index < total (e.g. 0/8)")
+
+
+def shard_tasks(tasks: list[Path], shard: str | None) -> list[Path]:
+    """Stripe the resolved inventory before scheduling or sampling."""
+    if shard is None:
+        return tasks
+    index, total = parse_shard(shard)
+    return sorted(tasks, key=lambda path: path.resolve().as_posix())[index::total]
+
+
+@dataclass
+class RolloutJobConfig:
+    """Everything `chamber run` needs, with the CLI's defaults."""
+
+    mode: str = "eval"
+    eval_lifecycle: Literal["cold", "warm"] = "cold"
+    guard_host_processes: bool = True
+    tag: list[str] = field(default_factory=list)
+    # Task selection (same as positional paths / -p / -d / -t).
+    paths: list[str] = field(default_factory=list)
+    dataset: list[str] = field(default_factory=list)
+    task_name: list[str] = field(default_factory=list)
+    registry: str | None = None  # Chamber Hub registry.json (path, dir or URL).
+    shard: str | None = None
+    # --mode eval: the Harbor job.
+    agent: str | None = None
+    env: str = "bwrap"
+    model: str | None = None
+    jobs_dir: str = "jobs"
+    job_name: str | None = None
+    n_concurrent: int = 1
+    n_attempts: int = 1
+    # --mode rl: the warm-pool rollout.
+    out: str | None = None
+    episodes: int | None = None
+    all_episodes: bool = False
+    groups: int | None = None
+    group_size: int = 4
+    topology: str = "collocated"
+    sim_gpus: str | None = None
+    policy_gpus: str | None = None
+    gpu_vram_gb: float | None = None
+    gpus: int = 1
+    workers: str = "auto"
+    num_envs: int = 1
+    bridge: bool = False
+    vram_per_env_gb: float = 0.0
+    target_vram_util: float = 0.85
+    calibrate_vram: bool = False
+    policy_reserved_gb: float = 0.0
+    max_staleness: int | None = None
+    max_turns: int | None = None
+    stop_on_success: bool = False
+    policy: str = "random"
+    policy_url: str | None = None
+    policy_model: str | None = None
+    chunk: int = 1
+    physics: str = "auto"
+    sandbox: str = "auto"
+    world_python: str | None = None  # Native adapter tasks: the worker's interpreter.
+    world_python_map: dict[str, str] = field(default_factory=dict)
+    seed: int = 0
+    price_per_gpu_hour: float = 2.0
+    keep_images: bool = False
+    # --mode rl build tasks: the upstream coding harness of each episode.
+    harness_version: str = "2.4.6"
+    harness_bin: str | None = None
+    harness: str | None = None
+    harness_runtime: str | None = None
+    codex_multi_agent: bool = False
+    episode_timeout_s: float = 900.0
+    # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
+    temperature: float | None = None
+    max_tokens: int | None = None
+    export_atif: bool = True
+    export_verl: bool = False
+    export_lerobot: bool = False
+
+    # ------------------------------------------------------------------ building
+
+    @classmethod
+    def field_names(cls) -> set[str]:
+        return {f.name for f in dataclasses.fields(cls)}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "RolloutJobConfig":
+        return cls().merge(data)
+
+    def merge(self, data: Mapping[str, Any]) -> "RolloutJobConfig":
+        """A copy with `data` applied (keys may use `-` or `_`; unknown keys fail)."""
+        known = self.field_names()
+        values = self.to_dict()
+        for raw, value in data.items():
+            key = str(raw).replace("-", "_")
+            if key not in known:
+                raise RunConfigError(
+                    f"unknown config key {raw!r} (known: {', '.join(sorted(known))})"
+                )
+            if key in _LISTS:
+                value = [] if value is None else [value] if isinstance(value, str) else value
+                value = [str(v) for v in value]
+            values[key] = value
+        return RolloutJobConfig(**values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    # ------------------------------------------------------------------ checks
+
+    def validate(self) -> "RolloutJobConfig":
+        """Raise `RunConfigError` naming the offending `--flag` / key."""
+        if self.mode not in MODES:
+            raise RunConfigError(f"--mode must be one of {list(MODES)}, got {self.mode!r}")
+        choices = (
+            ("eval-lifecycle", self.eval_lifecycle, ("cold", "warm")),
+            ("topology", self.topology, TOPOLOGIES),
+            ("physics", self.physics, PHYSICS),
+            ("sandbox", self.sandbox, SANDBOXES),
+            ("policy", self.policy, POLICIES),
+        )
+        for name, value, allowed in choices:
+            if value not in allowed:
+                raise RunConfigError(f"--{name} must be one of {list(allowed)}, got {value!r}")
+        workers = str(self.workers)
+        if self.harness is not None and self.harness not in HARNESSES:
+            raise RunConfigError(f"harness must be one of {HARNESSES}")
+        if self.shard is not None:
+            parse_shard(self.shard)
+        if not isinstance(self.world_python_map, dict) or not all(
+            isinstance(x, str) and x.strip() for pair in self.world_python_map.items() for x in pair
+        ):
+            raise RunConfigError("world_python_map must map dataset names to interpreter paths")
+        if workers != "auto" and (not workers.isdecimal() or int(workers) < 1):
+            raise RunConfigError(f"--workers must be 'auto' or a count, got {self.workers!r}")
+        if not isinstance(self.all_episodes, bool):
+            raise RunConfigError("all_episodes must be a boolean")
+        if self.all_episodes and (self.episodes is not None or self.groups is not None):
+            raise RunConfigError("--all-episodes cannot be combined with --episodes/-k or --groups")
+        for name in ("episodes", "groups", "max_turns"):
+            value = getattr(self, name)
+            if value is not None and int(value) < 1:
+                raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1, got {value}")
+        for name in ("group_size", "num_envs", "chunk", "gpus", "n_concurrent", "n_attempts"):
+            if int(getattr(self, name)) < 1:
+                raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1")
+        if float(self.episode_timeout_s) <= 0:
+            raise RunConfigError("episode_timeout_s must be > 0")
+        if self.temperature is not None and float(self.temperature) < 0:
+            raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
+        if self.max_tokens is not None and int(self.max_tokens) < 1:
+            raise RunConfigError(f"max_tokens must be >= 1, got {self.max_tokens}")
+        return self
+
+    # ------------------------------------------------------------------ views
+
+    def rollout_opts(self, out: Path, world_mode: str = "rl") -> dict[str, Any]:
+        """The options dict of `chamber.cli.rollout.run_rollout`.
+
+        `world_mode` is the warm pool's lifecycle: `rl` reuses warm worlds, `eval` boots a
+        fresh world per episode unless warm native evaluation was requested."""
+        opts: dict[str, Any] = {
+            k: getattr(self, k)
+            for k in (
+                "gpu_vram_gb", "gpus", "topology", "sim_gpus", "policy_gpus", "num_envs",
+                "bridge", "vram_per_env_gb", "target_vram_util", "policy_reserved_gb",
+                "max_staleness", "max_turns", "policy", "policy_url", "policy_model", "chunk",
+                "physics", "sandbox", "seed", "episodes", "all_episodes", "groups", "group_size",
+                "export_verl", "export_atif", "export_lerobot", "keep_images",
+                "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
+                "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
+                "harness_runtime", "codex_multi_agent",
+                "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
+            )
+        }  # fmt: skip
+        if self.harness in RUNNERS:
+            opts["policy"] = self.harness
+        if self.agent in HARNESSES:
+            opts["policy"] = self.agent
+        if opts["policy"] in RUNNERS:
+            opts["stop_on_success"] = False
+        return {**opts, "mode": world_mode, "workers": str(self.workers), "out": out}
+
+
+def read_config_file(path: Path) -> dict[str, Any]:
+    """A YAML (`.yaml` / `.yml`) or JSON config file as a mapping."""
+    path = Path(path)
+    try:
+        text = path.read_text()
+    except OSError as exc:
+        raise RunConfigError(f"{path}: {exc.strerror or exc}") from exc
+    data = _parse(path, text)
+    if data is None:
+        return {}
+    if not isinstance(data, Mapping):
+        raise RunConfigError(f"{path}: a config file must be a mapping, got {type(data).__name__}")
+    return dict(data)
+
+
+def _parse(path: Path, text: str) -> Any:
+    if path.suffix.lower() == ".json":
+        try:
+            return json.loads(text)
+        except ValueError as exc:
+            raise RunConfigError(f"{path}: invalid JSON: {exc}") from exc
+    import yaml
+
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RunConfigError(f"{path}: invalid YAML: {exc}") from exc
+
+
+def load_run_config(
+    files: Iterable[Path] = (), overrides: Mapping[str, Any] | None = None
+) -> RolloutJobConfig:
+    """Defaults < each config file in order < `overrides` (explicit CLI flags)."""
+    config = RolloutJobConfig()
+    for path in files:
+        config = config.merge(read_config_file(path))
+    if overrides:
+        config = config.merge(overrides)
+    return config.validate()
+
+
+__all__ = [
+    "EVAL_KEYS",
+    "HARNESS_POLICY",
+    "MODES",
+    "POLICIES",
+    "RolloutJobConfig",
+    "RunConfigError",
+    "load_run_config",
+    "read_config_file",
+]

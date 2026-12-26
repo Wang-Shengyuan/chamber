@@ -1,0 +1,26 @@
+schema_version = "1.4"
+
+[task]
+name = "maniskill3/pick-cube"
+description = "ManiSkill3 PickCube-v1 (Franka Panda, SAPIEN 3, osc_position): pick up the red cube and hold it inside the green goal."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "maniskill3@3.0"
+robot = "franka_panda"
+controller = "osc_position"
+max_steps = 100
+observe = { cameras = ["base_camera", "render_camera"], image_hw = [128, 128] }
+
+[metadata.chamber.source]
+benchmark = "maniskill3"
+upstream_ref = "mani-skill==3.0.1"
+task = "PickCube-v1"
+converter = "maniskill3"
+
+[metadata.chamber.verify]
+reward_keys = ["success", "grasped_cube", "lifted_cube"]

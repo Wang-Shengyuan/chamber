@@ -1,0 +1,5 @@
+# ArmChair_seed0.py is the upstream 3DCodeBench ground-truth factory, kept byte-for-byte.
+extend = "../../../../pyproject.toml"
+
+[lint]
+exclude = ["ArmChair_seed0.py"]

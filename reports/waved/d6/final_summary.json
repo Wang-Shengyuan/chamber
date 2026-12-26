@@ -1,0 +1,283 @@
+{
+ "wave": "D-Final B",
+ "host": "5090b",
+ "gpu": "CUDA_VISIBLE_DEVICES=7 (Kit activeGpu=7)",
+ "native_path": "IsaacSimNativeWorld -> IsaacSimUsdBackend -> UsdSceneLoader (backend 'isaacsim-usd')",
+ "scores_640x480": {
+  "robodojo": {
+   "cam_head": {
+    "before_polish2": {
+     "mean_abs_diff": 16.62,
+     "psnr_db": 18.52,
+     "gray_80x60_correlation": 0.8663
+    },
+    "after_final_b": {
+     "mean_abs_diff": 13.42,
+     "psnr_db": 20.38,
+     "gray_80x60_correlation": 0.9442
+    }
+   },
+   "cam_left_wrist": {
+    "before_polish2": {
+     "mean_abs_diff": 17.24,
+     "psnr_db": 18.29,
+     "gray_80x60_correlation": 0.9271
+    },
+    "after_final_b": {
+     "mean_abs_diff": 17.34,
+     "psnr_db": 18.05,
+     "gray_80x60_correlation": 0.9229
+    }
+   },
+   "cam_right_wrist": {
+    "before_polish2": {
+     "mean_abs_diff": 12.48,
+     "psnr_db": 22.36,
+     "gray_80x60_correlation": 0.9578
+    },
+    "after_final_b": {
+     "mean_abs_diff": 12.44,
+     "psnr_db": 21.72,
+     "gray_80x60_correlation": 0.9481
+    }
+   }
+  },
+  "mind2act": {
+   "cam_head": {
+    "before_d6_box_twin": {
+     "mean_abs_diff": 10.64,
+     "psnr_db": 18.49,
+     "gray_80x60_correlation": 0.8924
+    },
+    "after_final_b": {
+     "mean_abs_diff": 3.94,
+     "psnr_db": 30.68,
+     "gray_80x60_correlation": 0.9975
+    }
+   },
+   "cam_left_wrist": {
+    "before_d6_box_twin": {
+     "mean_abs_diff": 13.35,
+     "psnr_db": 16.6,
+     "gray_80x60_correlation": 0.8572
+    },
+    "after_final_b": {
+     "mean_abs_diff": 2.03,
+     "psnr_db": 34.49,
+     "gray_80x60_correlation": 0.9996
+    }
+   }
+  }
+ },
+ "table_uv_fix": {
+  "cause": "RoboDojo's Table is Kit's CreateMeshPrimCommand Cube (u/v/w_patches=10): points +-0.5, one 0..1 UV square per face, scaled by xformOp:scale (1.4, 1.1, 0.05). Chamber's box mesh had UVs in metres (-0.7..0.7 x -0.55..0.55), so the wood grain was 1.4x denser and offset. The Mahogany_Planks MDL keeps its defaults (texture_scale 1, translate 0, rotate 0, project_uvw false), and EvalEnv authors no shader inputs.",
+  "probe_table": {
+   "ops": [
+    [
+     "xformOp:translate",
+     [
+      0.0,
+      -0.05000000074505806,
+      0.7400000095367432
+     ]
+    ],
+    [
+     "xformOp:orient",
+     "(1, 0, 0, 0)"
+    ],
+    [
+     "xformOp:scale",
+     [
+      1.399999976158142,
+      1.100000023841858,
+      0.05000000074505806
+     ]
+    ]
+   ],
+   "n_points": 602,
+   "n_faces": 600,
+   "st_n": 2400,
+   "st_min": [
+    0.0,
+    0.0
+   ],
+   "st_max": [
+    1.0,
+    1.0
+   ],
+   "normals_interp": "faceVarying"
+  },
+  "probe_ground": {
+   "ops": [
+    [
+     "xformOp:translate",
+     [
+      0.0,
+      0.0,
+      -0.0024999999441206455
+     ]
+    ],
+    [
+     "xformOp:orient",
+     "(1, 0, 0, 0)"
+    ],
+    [
+     "xformOp:scale",
+     [
+      3.5,
+      3.5,
+      0.05000000074505806
+     ]
+    ]
+   ],
+   "n_points": 8,
+   "st_min": [
+    0.0,
+    0.0
+   ],
+   "st_max": [
+    1.0,
+    1.0
+   ],
+   "normals_interp": "uniform"
+  },
+  "fix": "usd_loader.kit_cube_mesh() ports omni.kit.primitive.mesh 1.0.17 CubeEvaluator (602 points, 600 quads, 2400 faceVarying st, identical to the probe); the ground is RoboDojo's +-1 cube at env_spacing 7 m (scale 3.5, 3.5, 0.05; z = -0.0025 as probed)."
+ },
+ "look_in_scene_yaml": {
+  "lighting": {
+   "dome": {
+    "name": "Background",
+    "intensity": 1000.0,
+    "exposure": 0.0,
+    "color": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "normalize": false,
+    "texture:format": "automatic"
+   },
+   "lights": [
+    {
+     "name": "RectLight",
+     "type": "rect",
+     "intensity": 15000.0,
+     "exposure": 1.0,
+     "color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "width": 500.0,
+     "height": 50.0,
+     "normalize": false
+    }
+   ]
+  },
+  "rendering": {
+   "isaacsim": {
+    "/rtx/post/aa/op": 4,
+    "/rtx/post/dlss/execMode": 2,
+    "/rtx/ambientOcclusion/denoiserMode": 0,
+    "/rtx/raytracing/subpixel/mode": 1,
+    "/omni/replicator/RTSubframes": 3
+   }
+  },
+  "applied": [
+   "setting /rtx/post/aa/op = 4",
+   "setting /rtx/post/dlss/execMode = 2",
+   "setting /rtx/ambientOcclusion/denoiserMode = 0",
+   "setting /rtx/raytracing/subpixel/mode = 1",
+   "setting /omni/replicator/RTSubframes = 3",
+   "light /World/Background: DomeLight",
+   "light /World/Room/simple_room/RectLight: RectLight"
+  ]
+ },
+ "robodojo_oracle_grasp": {
+  "controller": "bimanual_ee Tier-0 targets -> usd_loader.X5Kinematics IK (DLS, tool point 0.13 m along link6 x) -> joint PD targets (RoboDojo gains); grippers joint7/8 targets 0.044 open / -0.01 closed",
+  "pepper_lift_m": 0.1501,
+  "fingers_stopped_m": [
+   0.0246,
+   0.0225
+  ],
+  "control_steps": 27,
+  "grasped": [
+   "pepper"
+  ],
+  "attachments": [],
+  "success": 1.0,
+  "stages": {
+   "grasped_pepper": 12
+  },
+  "build_s": 19.7,
+  "total_s": 26.1,
+  "robodojo_or_mind2act_modules_imported": []
+ },
+ "mind2act_pr1": {
+  "asset": "/mnt/workspace/chamber/assets/mind2act-mini/pr1_rheostat.usd (+ pr1_rheostat_ruler.png), exported once by scripts/final_export_pr1_rheostat.py from mind2act_eval 1.0.7 tasks/PR1/mechanism.py author_geometry; 113 prims, 844608 bytes",
+  "scene_yaml": "rheostat: mesh: \"@mind2act-mini/pr1_rheostat.usd\"",
+  "bound": {
+   "table": "/World/Worktable",
+   "rheostat": "/World/Chamber/rheostat",
+   "guide_bar": "/World/Chamber/rheostat/PR1Rheostat/GuideBar"
+  },
+  "joint": {
+   "carriage": {
+    "path": "/World/Chamber/rheostat/PR1Rheostat/Carriage",
+    "asset": true
+   }
+  },
+  "rheostat_prims": {
+   "Scale": true,
+   "ResistanceWindingMesh": true,
+   "EndATerminal": true,
+   "WiperTerminal": true,
+   "Carriage": true
+  },
+  "hook_trace_step_q_ohm": [
+   [
+    1,
+    0.11534,
+    11.5344
+   ],
+   [
+    16,
+    0.2844,
+    28.4398
+   ],
+   [
+    31,
+    0.285,
+    28.4998
+   ],
+   [
+    46,
+    0.285,
+    28.4999
+   ],
+   [
+    61,
+    0.285,
+    28.4999
+   ],
+   [
+    76,
+    0.285,
+    28.4999
+   ]
+  ],
+  "resistance_ohm_final": 28.4999,
+  "success": 1.0,
+  "first_success_step": 14,
+  "attachments": [],
+  "mind2act_modules_imported": [],
+  "build_s": 22.6,
+  "total_s": 28.7
+ },
+ "scripts": [
+  "scripts/final_robodojo_original.py (robodojo_original_v2.py + the Table / Ground mesh dump)",
+  "scripts/final_export_pr1_rheostat.py",
+  "scripts/final_native.py",
+  "scripts/final_gallery.py"
+ ]
+}

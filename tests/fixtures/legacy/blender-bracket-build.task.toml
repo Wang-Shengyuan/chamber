@@ -1,0 +1,47 @@
+schema_version = "1.4"
+# The deliverables are collected from main and uploaded back to the same path in the
+# separate verifier, which re-grades them with its own headless Blender.
+artifacts = ["/app/output/"]
+
+[task]
+name = "chamber/blender-bracket-build"
+description = "3D physical coding: model a watertight parametric L-bracket with two M6 clearance holes in headless Blender (bracket.blend + bracket.stl) matching world/spec.yaml."
+
+[environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 900.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.1"
+kind = "build"
+engine = "blender@4.2"
+engine_lock = "sha256:4f78cd49f177bb5ec9b3f42cf2a9c5eb564673b0fa2b02b16987c303bd7c6a92"
+
+[metadata.chamber.resources]
+cpus = 4
+memory_mb = 8192
+
+[metadata.chamber.capture]
+rollout_mp4 = false
+keyframes = 0
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["watertight", "bbox_score", "thickness_score", "volume_score", "clearance_score", "consistency_score", "render_score", "success"]
+
+[metadata.chamber.build]
+output_dir = "/app/output"
+deliverables = ["bracket.blend", "bracket.stl"]
+
+[metadata.chamber.build.scene]
+config = "world/spec.yaml"

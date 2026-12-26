@@ -1,0 +1,97 @@
+{
+  "job": "efe_mw_serial_k4",
+  "n_trials": 4,
+  "n_with_reward": 4,
+  "n_exceptions": 0,
+  "exceptions": [],
+  "success_rate": 1.0,
+  "wall_sec_cli": 299.361,
+  "wall_sec_trials_span": 292.685,
+  "trial_total_sec": {
+    "mean": 73.128,
+    "std": 0.96,
+    "min": 71.902,
+    "max": 74.323
+  },
+  "environment_setup_sec": {
+    "mean": 8.404,
+    "std": 0.289,
+    "min": 8.116,
+    "max": 8.857
+  },
+  "agent_setup_sec": {
+    "mean": 0.0,
+    "std": 0.0,
+    "min": 0.0,
+    "max": 0.0
+  },
+  "agent_execution_sec": {
+    "mean": 5.313,
+    "std": 0.121,
+    "min": 5.148,
+    "max": 5.488
+  },
+  "verifier_sec": {
+    "mean": 38.495,
+    "std": 0.653,
+    "min": 37.664,
+    "max": 39.454
+  },
+  "state_shas": [
+    "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+  ],
+  "trials": [
+    {
+      "trial": "metaworldplus-assembly-i00-privi__MjPUoat",
+      "total_sec": 73.759156,
+      "environment_setup_sec": 8.856608,
+      "agent_setup_sec": 0.000239,
+      "agent_execution_sec": 5.488239,
+      "verifier_sec": 38.637268,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__pjYG55v",
+      "total_sec": 71.901955,
+      "environment_setup_sec": 8.194119,
+      "agent_setup_sec": 0.000164,
+      "agent_execution_sec": 5.147731,
+      "verifier_sec": 37.664233,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__wAZE2zZ",
+      "total_sec": 74.323272,
+      "environment_setup_sec": 8.11628,
+      "agent_setup_sec": 0.00017,
+      "agent_execution_sec": 5.296841,
+      "verifier_sec": 39.453966,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    },
+    {
+      "trial": "metaworldplus-assembly-i00-privi__yZYYBSn",
+      "total_sec": 72.529609,
+      "environment_setup_sec": 8.447938,
+      "agent_setup_sec": 0.000175,
+      "agent_execution_sec": 5.317239,
+      "verifier_sec": 38.224072,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+    }
+  ]
+}

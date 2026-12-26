@@ -1,0 +1,28 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mjwarp@0.1"
+robot = "unitree_g1"
+controller = "joint_pos"
+max_steps = {{max_steps}}
+observe = { cameras = ["front", "side"], image_hw = [128, 128] }
+# The G1 model (`<version>.urdf` + meshes), host store $CHAMBER_ASSET_UNITREE_G1; optional (CPU CI
+# runs the reference backend; $CHAMBER_ROBOT_MODEL_UNITREE_G1 is the legacy fallback).
+world = { scene = { assets = [{ name = "unitree-g1", version = "g1_29dof_rev_1_0", format = "urdf", optional = true }] } }
+
+[metadata.chamber.source]
+benchmark = "chamber-mjwarp"
+task = "{{source_task}}"
+converter = "mjwarp"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}

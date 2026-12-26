@@ -1,0 +1,282 @@
+{
+ "task": "mind2act/pr1",
+ "scene_file": "@mind2act-mini/layers/PR1/medium/station/station-relocation/0000.usda",
+ "resolved_scene_file": "/mnt/workspace/chamber/assets/mind2act-mini/layers/PR1/medium/station/station-relocation/0000.usda",
+ "physics_dt": 0.008333333333333333,
+ "build_s": 22.3,
+ "bound_objects": {
+  "table": "/World/Worktable"
+ },
+ "spawned_objects": [
+  "rheostat",
+  "guide_bar"
+ ],
+ "robots": [
+  "/World/RobotLeft/Asset",
+  "/World/RobotRight/Asset"
+ ],
+ "dof_names": [
+  [
+   "joint1",
+   "joint2",
+   "joint3",
+   "joint4",
+   "joint5",
+   "joint6",
+   "joint7",
+   "joint8"
+  ],
+  [
+   "joint1",
+   "joint2",
+   "joint3",
+   "joint4",
+   "joint5",
+   "joint6",
+   "joint7",
+   "joint8"
+  ]
+ ],
+ "camera_paths": {
+  "cam_head": "/World/ChamberCameras/cam_head",
+  "cam_left_wrist": "/World/RobotLeft/Asset/camera/chamber_cam_left_wrist",
+  "cam_right_wrist": "/World/RobotRight/Asset/camera/chamber_cam_right_wrist"
+ },
+ "links": {
+  "robot0/base_link": [
+   [
+    2.220446049250313e-16,
+    -1.0,
+    0.0,
+    -0.3
+   ],
+   [
+    1.0,
+    2.220446049250313e-16,
+    0.0,
+    -0.45
+   ],
+   [
+    0.0,
+    0.0,
+    1.0,
+    0.765
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "robot0/camera": [
+   [
+    6.783711855103443e-06,
+    -1.0000001191833874,
+    2.405288857266648e-06,
+    -0.2994993925211019
+   ],
+   [
+    0.9396811360466889,
+    7.197259273361954e-06,
+    0.3420520033999556,
+    -0.26780000030994416
+   ],
+   [
+    -0.3420520441841836,
+    -6.017766460939683e-08,
+    0.9396810240524661,
+    0.9715000981092453
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "robot0/link6": [
+   [
+    2.220446049250313e-16,
+    -1.0,
+    0.0,
+    -0.2994996011373587
+   ],
+   [
+    1.0,
+    2.220446049250313e-16,
+    0.0,
+    -0.3522999852895737
+   ],
+   [
+    0.0,
+    0.0,
+    1.0,
+    0.9215000861883164
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "robot1/base_link": [
+   [
+    2.220446049250313e-16,
+    -1.0,
+    0.0,
+    0.3
+   ],
+   [
+    1.0,
+    2.220446049250313e-16,
+    0.0,
+    -0.45
+   ],
+   [
+    0.0,
+    0.0,
+    1.0,
+    0.765
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "robot1/camera": [
+   [
+    6.783711855103443e-06,
+    -1.0000001191833874,
+    2.405288857266648e-06,
+    0.30050063134403904
+   ],
+   [
+    0.9396811360466889,
+    7.197259273361954e-06,
+    0.3420520033999556,
+    -0.26780000030994416
+   ],
+   [
+    -0.3420520441841836,
+    -6.017766460939683e-08,
+    0.9396810240524661,
+    0.9715000981092453
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "robot1/link6": [
+   [
+    2.220446049250313e-16,
+    -1.0,
+    0.0,
+    0.30050042272778227
+   ],
+   [
+    1.0,
+    2.220446049250313e-16,
+    0.0,
+    -0.3522999852895737
+   ],
+   [
+    0.0,
+    0.0,
+    1.0,
+    0.9215000861883164
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ]
+ },
+ "settle": {},
+ "frames": {
+  "start_cam_head": [
+   480,
+   640,
+   3
+  ],
+  "start_cam_left_wrist": [
+   480,
+   640,
+   3
+  ],
+  "start_cam_right_wrist": [
+   480,
+   640,
+   3
+  ],
+  "adjusted_cam_head": [
+   480,
+   640,
+   3
+  ],
+  "adjusted_cam_left_wrist": [
+   480,
+   640,
+   3
+  ],
+  "adjusted_cam_right_wrist": [
+   480,
+   640,
+   3
+  ]
+ },
+ "hook_reset": {
+  "ohm": 10.0,
+  "flags": {
+   "resistance_in_range": false
+  }
+ },
+ "hook": {
+  "carriage_q_final_m": 0.2849994570016861,
+  "resistance_ohm_final": 28.4999,
+  "resistance_in_range": true,
+  "trace_every_15": [
+   [
+    0.1154,
+    11.5396,
+    false
+   ],
+   [
+    0.28435,
+    28.4348,
+    true
+   ],
+   [
+    0.285,
+    28.4998,
+    true
+   ],
+   [
+    0.285,
+    28.4999,
+    true
+   ],
+   [
+    0.285,
+    28.4999,
+    true
+   ],
+   [
+    0.285,
+    28.4999,
+    true
+   ]
+  ],
+  "first_in_range_step": 14,
+  "attachments": []
+ },
+ "total_s": 24.8
+}

@@ -1,0 +1,70 @@
+{
+ "env": {
+  "mujoco": "3.2.6",
+  "MUJOCO_GL": "egl",
+  "CUDA_VISIBLE_DEVICES": "4",
+  "MUJOCO_EGL_DEVICE_ID": "4",
+  "chamber": "/mnt/workspace/chamber/scratch/finalc/repo/src/chamber/__init__.py"
+ },
+ "tasks": {
+  "metaworld/reach": {
+   "physics_backend": "mujoco",
+   "steps": 36,
+   "max_steps": 500,
+   "waypoints": [
+    [
+     -0.1,
+     0.8,
+     0.2
+    ]
+   ],
+   "success": 1.0,
+   "stages": {},
+   "first_success_step": 17,
+   "ee_final": [
+    -0.1,
+    0.8,
+    0.2
+   ],
+   "joints": {}
+  },
+  "metaworld/button-press": {
+   "physics_backend": "mujoco",
+   "steps": 51,
+   "max_steps": 500,
+   "waypoints": [
+    [
+     0.0,
+     0.74,
+     0.115
+    ],
+    [
+     0.0,
+     0.789,
+     0.115
+    ]
+   ],
+   "success": 1.0,
+   "stages": {
+    "button_touched": 33
+   },
+   "first_success_step": 36,
+   "ee_final": [
+    0.0,
+    0.7891,
+    0.115
+   ],
+   "joints": {
+    "button": {
+     "q": 0.040025,
+     "range": [
+      0.0,
+      0.04
+     ]
+    }
+   },
+   "button_travel_max": 0.04405,
+   "button_travel_final": 0.04002
+  }
+ }
+}

@@ -1,0 +1,28 @@
+# Engine manifest: CadQuery 2.4, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities] and [host] do not.
+id = "cadquery@2.4"
+kinds = ["build"]
+description = "CadQuery 2.4 (Python parametric CAD over the OpenCASCADE B-rep kernel; STEP / STL export), headless."
+
+[locked]
+# No world process. The agent and the separate verifier both get the image's Python with
+# `cadquery` (OCP) on PATH; the verifier re-checks the exported mesh itself.
+image = "ghcr.io/chamber-framework/engine-cadquery:2.4"
+world_command = []
+python = "3.12"
+
+[capabilities]
+paradigm = "artifact_build"
+warm_reset = true        # Each `python part.py` is a fresh run: nothing to reboot.
+headless_gl = "none"     # B-rep modelling and tessellation need no GPU or display.
+transport = "cli"
+typical_vram_gb = 0.0
+deterministic_seed = true
+
+# chamber/0.4 task defaults (`EngineResources`; a task overrides any key).
+[resources]
+cpus = 2
+memory_mb = 4096
+
+[host]
+venv = "cadquery"

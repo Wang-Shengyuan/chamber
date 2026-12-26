@@ -1,0 +1,42 @@
+"""Oracle: deliver `{{stem}}.py` (the CadQuery program) and `{{stem}}.stl`.
+
+With CadQuery importable (the cadquery@2.4 engine image) the program itself builds the
+mesh; otherwise the pure-Python reference kernel (`cadquery_{{stem}}.py`, vendored from
+`converters/families/cadquery_{{stem}}.py`) writes the same part.
+"""
+
+import argparse
+import importlib.util
+import os
+import runpy
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--spec", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HERE / "{{stem}}.py", args.out / "{{stem}}.py")
+    if importlib.util.find_spec("cadquery") is not None:
+        os.environ["CHAMBER_INPUT_DIR"] = str(args.spec.parent)
+        os.environ["CHAMBER_BUILD_OUTPUT_DIR"] = str(args.out)
+        runpy.run_path(str(HERE / "{{stem}}.py"), run_name="__main__")
+        backend = "cadquery"
+    else:
+        from cadquery_{{stem}} import FlangeSpec, flange_stl
+
+        spec = FlangeSpec.from_json(args.spec.read_text())
+        (args.out / "{{stem}}.stl").write_bytes(flange_stl(spec))
+        backend = "reference"
+    print(f"wrote {{stem}}.py and {{stem}}.stl (backend: {backend})")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+{{oracle_comment}}set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="${CHAMBER_BUILD_OUTPUT_DIR:-/app/output}"
+SPEC="${CHAMBER_TASK_WORLD_DIR:-/chamber/task/world}/spec.yaml"
+mkdir -p "$OUT"
+python3 -c 'import json, sys, yaml; json.dump(yaml.safe_load(open(sys.argv[1])), open(sys.argv[2], "w"))' \
+  "$SPEC" /tmp/{{spec_stem}}-spec.json
+blender -b --factory-startup --python "$HERE/{{builder}}" -- /tmp/{{spec_stem}}-spec.json "$OUT"
+ls -l "$OUT"

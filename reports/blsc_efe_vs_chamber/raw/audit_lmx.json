@@ -1,0 +1,278 @@
+{
+  "kind": "lmx",
+  "task": "libero-max-goal-akita-black-bowl-in-wooden-cabinet-top-target-relocation-i00-privileged",
+  "oracle_len": 247,
+  "boot_sec": 42.403,
+  "capabilities": {
+    "warm_reset": true,
+    "efe_kind": "lmx"
+  },
+  "action_space": {
+    "action_dim": 7,
+    "expected_dim": 7,
+    "low": -1.0,
+    "high": 1.0,
+    "names": [
+      "dx",
+      "dy",
+      "dz",
+      "drx",
+      "dry",
+      "drz",
+      "grip"
+    ],
+    "instruction": "Open the top layer of the drawer and put the bowl inside",
+    "cameras": {
+      "agentview": [
+        256,
+        256,
+        3
+      ],
+      "wrist": [
+        256,
+        256,
+        3
+      ]
+    }
+  },
+  "physical_response": {
+    "axis0_+1_x10": {
+      "eef_delta_m": [
+        0.10079,
+        0.00042,
+        -0.01613
+      ],
+      "qpos_l2_change": 0.44906889676921263
+    },
+    "axis1_+1_x10": {
+      "eef_delta_m": [
+        -0.0038,
+        0.11688,
+        -0.00148
+      ],
+      "qpos_l2_change": 0.30955728822949474
+    },
+    "axis2_+1_x10": {
+      "eef_delta_m": [
+        -0.00866,
+        -0.00016,
+        0.11522
+      ],
+      "qpos_l2_change": 0.37571434600942155
+    },
+    "out_of_range_5.0_clipped_like_1.0": true,
+    "malformed_actions": {
+      "too_short": "rejected: audit-lmx: RuntimeError: ValueError: actions must have shape (T, 7), got [1, 6]",
+      "nan": "rejected: audit-lmx: RuntimeError: ValueError: actions contain NaN or inf"
+    }
+  },
+  "warm_reset_zero_leak": {
+    "integration_max_abs_diff": 0.0,
+    "state_sha_ep1": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8",
+    "state_sha_ep10": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8",
+    "proprio_max_abs_diff": 0.0,
+    "pixel_mae_agentview": 0.0,
+    "pixel_mae_wrist": 0.0,
+    "reset_sec": [
+      0.8844,
+      1.0624,
+      1.0101,
+      1.0824,
+      1.08,
+      1.1515,
+      1.1345,
+      0.9429,
+      0.848,
+      0.8234
+    ],
+    "oracle_after_8_dirty_episodes": {
+      "success": true,
+      "state_sha_equal_ep1": true
+    }
+  },
+  "parity": {
+    "oracle": {
+      "chamber": {
+        "success": true,
+        "reward": 1.0,
+        "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae",
+        "steps": 247
+      },
+      "efe_verifier": {
+        "success": true,
+        "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae",
+        "exit_code": 0,
+        "wall_s": 563.81,
+        "reward_json": {
+          "success": 1,
+          "deterministic": 1,
+          "determinism_checked": 0,
+          "replays": 1,
+          "missing_trajectory": 0,
+          "invalid_trajectory": 0,
+          "grader_error": 0,
+          "infra_error": 0,
+          "n_actions": 247,
+          "sim_steps": 247,
+          "event_fired": 1,
+          "video_rendered": 1,
+          "resource_enforced": 0,
+          "limits_violation_observed": 0,
+          "resource_monitor_missing": 1,
+          "peak_gpu_memory_gb": 0.0,
+          "peak_memory_gb": 0.0,
+          "peak_processes": 0.0,
+          "peak_disk_gb": 0.0,
+          "peak_cpus": 0.0,
+          "peak_pids": 0.0,
+          "resource_memory_kills": 0,
+          "resource_pids_kills": 0,
+          "resource_disk_kills": 0,
+          "resource_gpu_memory_kills": 0,
+          "resource_monitor_kills": 0,
+          "resource_emergency_kills": 0,
+          "resource_limit_exceeded": 0,
+          "resource_cpu_throttles": 0,
+          "resource_cpu_throttled_sec": 0.0,
+          "resource_oom_kills": 0,
+          "resource_host_oom_kills": 0,
+          "resource_service_oom_kills": 0
+        }
+      },
+      "efe_env_image": {
+        "success": true,
+        "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae",
+        "initial_state_sha": "1acda49848e52cd6dbb8edba6654a4540b2fcb44e83cf9b17419be3ec779aee8"
+      },
+      "success_match": true,
+      "state_sha_match": true,
+      "reward_match": true,
+      "env_image_state_sha_match": true
+    },
+    "nop": {
+      "chamber": {
+        "success": false,
+        "reward": 0.0,
+        "state_sha": "0938d416a5eb1b9a1faea9e7cfe86885259449d98c8879c17d84dbc2330601bb"
+      },
+      "efe_verifier": {
+        "success": false,
+        "state_sha": "0938d416a5eb1b9a1faea9e7cfe86885259449d98c8879c17d84dbc2330601bb",
+        "exit_code": 0,
+        "wall_s": 533.08,
+        "reward_json": {
+          "success": 0,
+          "deterministic": 1,
+          "determinism_checked": 0,
+          "replays": 1,
+          "missing_trajectory": 0,
+          "invalid_trajectory": 0,
+          "grader_error": 0,
+          "infra_error": 0,
+          "n_actions": 247,
+          "sim_steps": 247,
+          "event_fired": 0,
+          "video_rendered": 1,
+          "resource_enforced": 0,
+          "limits_violation_observed": 0,
+          "resource_monitor_missing": 1,
+          "peak_gpu_memory_gb": 0.0,
+          "peak_memory_gb": 0.0,
+          "peak_processes": 0.0,
+          "peak_disk_gb": 0.0,
+          "peak_cpus": 0.0,
+          "peak_pids": 0.0,
+          "resource_memory_kills": 0,
+          "resource_pids_kills": 0,
+          "resource_disk_kills": 0,
+          "resource_gpu_memory_kills": 0,
+          "resource_monitor_kills": 0,
+          "resource_emergency_kills": 0,
+          "resource_limit_exceeded": 0,
+          "resource_cpu_throttles": 0,
+          "resource_cpu_throttled_sec": 0.0,
+          "resource_oom_kills": 0,
+          "resource_host_oom_kills": 0,
+          "resource_service_oom_kills": 0
+        }
+      },
+      "success_match": true,
+      "state_sha_match": true,
+      "reward_match": true
+    }
+  },
+  "frames": {
+    "t0_agentview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "t0_wrist": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "t0_integration_max_abs_diff": 0.0,
+    "t0_eef_pos_efe": [
+      -0.19976,
+      -0.00645,
+      1.17926
+    ],
+    "mid_agentview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "mid_wrist": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "mid_integration_max_abs_diff": 0.0,
+    "mid_eef_pos_efe": [
+      -0.27009,
+      0.03598,
+      0.98866
+    ],
+    "final_agentview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "final_wrist": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        256,
+        256,
+        3
+      ]
+    },
+    "final_integration_max_abs_diff": 0.0,
+    "final_eef_pos_efe": [
+      0.05887,
+      -0.0434,
+      1.19632
+    ]
+  }
+}

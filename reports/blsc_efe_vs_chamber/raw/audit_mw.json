@@ -1,0 +1,276 @@
+{
+  "kind": "mw",
+  "task": "metaworldplus-assembly-i00-privileged",
+  "oracle_len": 95,
+  "boot_sec": 1.881,
+  "capabilities": {
+    "warm_reset": true,
+    "efe_kind": "mw"
+  },
+  "action_space": {
+    "action_dim": 4,
+    "expected_dim": 4,
+    "low": -1.0,
+    "high": 1.0,
+    "names": [
+      "dx",
+      "dy",
+      "dz",
+      "grip"
+    ],
+    "instruction": "Place the nut onto the peg.",
+    "cameras": {
+      "front": [
+        240,
+        320,
+        3
+      ],
+      "topview": [
+        240,
+        320,
+        3
+      ]
+    }
+  },
+  "physical_response": {
+    "axis0_+1_x10": {
+      "eef_delta_m": [
+        0.06514,
+        -0.00329,
+        0.00027
+      ],
+      "qpos_l2_change": 0.16084908266310863
+    },
+    "axis1_+1_x10": {
+      "eef_delta_m": [
+        -0.00812,
+        0.06306,
+        -0.00023
+      ],
+      "qpos_l2_change": 0.22612056351310603
+    },
+    "axis2_+1_x10": {
+      "eef_delta_m": [
+        -0.00165,
+        0.00015,
+        0.06604
+      ],
+      "qpos_l2_change": 0.23530125065424662
+    },
+    "out_of_range_5.0_clipped_like_1.0": true,
+    "malformed_actions": {
+      "too_short": "rejected: audit-mw: ValueError: an action is 4 finite numbers [dx, dy, dz, grip]",
+      "nan": "rejected: audit-mw: ValueError: an action is 4 finite numbers [dx, dy, dz, grip]"
+    }
+  },
+  "warm_reset_zero_leak": {
+    "integration_max_abs_diff": 0.0,
+    "state_sha_ep1": "1248b1ff4de992b7fbaf7639b2ad2793c478918b76c280ed3a66c0119d6f108f",
+    "state_sha_ep10": "1248b1ff4de992b7fbaf7639b2ad2793c478918b76c280ed3a66c0119d6f108f",
+    "proprio_max_abs_diff": 0.0,
+    "pixel_mae_front": 0.0,
+    "pixel_mae_topview": 0.0,
+    "reset_sec": [
+      2.6696,
+      1.301,
+      1.2133,
+      1.2045,
+      1.2781,
+      1.2215,
+      1.3213,
+      1.1928,
+      1.2208,
+      1.2061
+    ],
+    "oracle_after_8_dirty_episodes": {
+      "success": true,
+      "state_sha_equal_ep1": true
+    }
+  },
+  "parity": {
+    "oracle": {
+      "chamber": {
+        "success": true,
+        "reward": 1.0,
+        "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33",
+        "steps": 95
+      },
+      "efe_verifier": {
+        "success": true,
+        "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33",
+        "exit_code": 0,
+        "wall_s": 30.99,
+        "reward_json": {
+          "success": 1,
+          "deterministic": 1,
+          "determinism_checked": 0,
+          "replays": 1,
+          "replay_success": 1,
+          "missing_trajectory": 0,
+          "invalid_trajectory": 0,
+          "grader_error": 0,
+          "n_actions": 95,
+          "sim_steps": 95,
+          "video_rendered": 1,
+          "final_reward": 10.0,
+          "verifier_wall_s": 2.31,
+          "resource_enforced": 0,
+          "limits_violation_observed": 0,
+          "resource_monitor_missing": 1,
+          "peak_gpu_memory_gb": 0.0,
+          "peak_memory_gb": 0.0,
+          "peak_processes": 0.0,
+          "peak_disk_gb": 0.0,
+          "peak_cpus": 0.0,
+          "peak_pids": 0.0,
+          "resource_memory_kills": 0,
+          "resource_pids_kills": 0,
+          "resource_disk_kills": 0,
+          "resource_gpu_memory_kills": 0,
+          "resource_monitor_kills": 0,
+          "resource_emergency_kills": 0,
+          "resource_limit_exceeded": 0,
+          "resource_cpu_throttles": 0,
+          "resource_cpu_throttled_sec": 0.0,
+          "resource_oom_kills": 0,
+          "resource_host_oom_kills": 0,
+          "resource_service_oom_kills": 0
+        }
+      },
+      "efe_env_image": {
+        "success": true,
+        "state_sha": "4a1be77a24d8375ade7f43bd3c80e2876cea395f04d933224c2cb2705b670c33"
+      },
+      "success_match": true,
+      "state_sha_match": true,
+      "reward_match": true,
+      "env_image_state_sha_match": true
+    },
+    "nop": {
+      "chamber": {
+        "success": false,
+        "reward": 0.0,
+        "state_sha": "05b9e3ab1aa316a358a8414fe68e2ae0f502426f43c8af48b28cca0a4dec5a72"
+      },
+      "efe_verifier": {
+        "success": false,
+        "state_sha": "05b9e3ab1aa316a358a8414fe68e2ae0f502426f43c8af48b28cca0a4dec5a72",
+        "exit_code": 0,
+        "wall_s": 25.26,
+        "reward_json": {
+          "success": 0,
+          "deterministic": 1,
+          "determinism_checked": 0,
+          "replays": 1,
+          "replay_success": 0,
+          "missing_trajectory": 0,
+          "invalid_trajectory": 0,
+          "grader_error": 0,
+          "n_actions": 95,
+          "sim_steps": 95,
+          "video_rendered": 1,
+          "final_reward": 0.4086278211118661,
+          "verifier_wall_s": 2.28,
+          "resource_enforced": 0,
+          "limits_violation_observed": 0,
+          "resource_monitor_missing": 1,
+          "peak_gpu_memory_gb": 0.0,
+          "peak_memory_gb": 0.0,
+          "peak_processes": 0.0,
+          "peak_disk_gb": 0.0,
+          "peak_cpus": 0.0,
+          "peak_pids": 0.0,
+          "resource_memory_kills": 0,
+          "resource_pids_kills": 0,
+          "resource_disk_kills": 0,
+          "resource_gpu_memory_kills": 0,
+          "resource_monitor_kills": 0,
+          "resource_emergency_kills": 0,
+          "resource_limit_exceeded": 0,
+          "resource_cpu_throttles": 0,
+          "resource_cpu_throttled_sec": 0.0,
+          "resource_oom_kills": 0,
+          "resource_host_oom_kills": 0,
+          "resource_service_oom_kills": 0
+        }
+      },
+      "success_match": true,
+      "state_sha_match": true,
+      "reward_match": true
+    }
+  },
+  "frames": {
+    "t0_front": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "t0_topview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "t0_integration_max_abs_diff": 0.0,
+    "t0_eef_pos_efe": [
+      0.0043,
+      0.60142,
+      0.15014
+    ],
+    "mid_front": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "mid_topview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "mid_integration_max_abs_diff": 0.0,
+    "mid_eef_pos_efe": [
+      0.11249,
+      0.59532,
+      0.15539
+    ],
+    "final_front": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "final_topview": {
+      "mae": 0.0,
+      "psnr_db": Infinity,
+      "shape": [
+        240,
+        320,
+        3
+      ]
+    },
+    "final_integration_max_abs_diff": 0.0,
+    "final_eef_pos_efe": [
+      0.20362,
+      0.83072,
+      0.09733
+    ]
+  }
+}

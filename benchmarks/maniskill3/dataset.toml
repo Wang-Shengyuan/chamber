@@ -1,0 +1,9 @@
+[dataset]
+name = "maniskill3"
+version = "1.0"
+description = "ManiSkill3 (SAPIEN 3) tabletop manipulation with a Franka Panda: native chamber/0.4 scenes with declarative success."
+kind = "world"
+engines = ["maniskill3@3.0"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

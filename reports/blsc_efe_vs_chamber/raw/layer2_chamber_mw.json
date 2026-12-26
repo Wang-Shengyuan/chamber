@@ -1,0 +1,175 @@
+{
+  "red_blue": {
+    "red": {
+      "answer": " red",
+      "correct": true,
+      "sec": 0.803
+    },
+    "blue": {
+      "answer": " blue",
+      "correct": true,
+      "sec": 0.09
+    }
+  },
+  "kind": "mw",
+  "pool_size": 8,
+  "passes": [
+    {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 20.045,
+      "wall_sec_excl_boot": 17.483,
+      "first_wave_done_sec": 10.467,
+      "mean_episode_sec": 8.1294,
+      "std_episode_sec": 1.3769,
+      "episodes_per_min": 54.91,
+      "success_rate": 0.0,
+      "reset_sec_mean": 2.3555,
+      "step_sec_mean": 3.186,
+      "policy_sec_mean": 2.5852,
+      "verify_sec_mean": 0.0019,
+      "state_shas": [
+        "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147"
+      ],
+      "stats": {
+        "label": "mw-pass0",
+        "mode": "rl",
+        "episodes": 16,
+        "failed_episodes": 0,
+        "wall_sec": 17.483,
+        "gpu_count": 1,
+        "sim_steps": 96,
+        "episodes_per_gpu_hour": 3294.6,
+        "steps_per_sec": 5.49,
+        "boot_fraction": 0.1232,
+        "reset_fraction": 0.2541,
+        "sim_fraction": 0.3437,
+        "policy_fraction": 0.2789,
+        "verify_fraction": 0.0002,
+        "boot_sec_total": 18.274,
+        "worker_boots": 8,
+        "worker_restarts": 0,
+        "mean_episode_sec": 8.1294,
+        "peak_vram_gb": 0.0,
+        "price_per_gpu_hour": 2.0,
+        "estimated_cost_per_1k_episodes": 0.6071,
+        "success_rate": 0.0,
+        "mean_episode_reward": 0.0,
+        "extra": {},
+        "dropped_stale": 0,
+        "max_staleness_seen": 0,
+        "vram": {}
+      }
+    }
+  ],
+  "pool_boot_sec": 2.562,
+  "pool": {
+    "mode": "rl",
+    "lifecycle": "warm_reset",
+    "size": 8,
+    "worker": "efe-mw",
+    "vram_per_worker_gb": 0.0,
+    "num_envs": 1,
+    "plan": {},
+    "decision": {
+      "topology": "collocated",
+      "sim_gpus": [],
+      "policy_gpus": [],
+      "workers_per_gpu": {},
+      "num_envs": 1,
+      "total_workers": 8,
+      "total_lanes": 8,
+      "vram_per_worker_gb": 0.0,
+      "budget_gb": {},
+      "planned_vram_gb": {},
+      "estimated_vram_utilization_pct": 0.0,
+      "per_gpu_utilization_pct": {},
+      "reserved_headroom_gb": 0.0,
+      "target_vram_utilization": 0.85,
+      "policy_reserved_gb": 0.0,
+      "notes": [
+        "CPU-only worker: 8 worker(s), not GPU-bound"
+      ]
+    },
+    "boots": 8,
+    "boot_sec_total": 18.274,
+    "boot_sec_mean": 2.284,
+    "restarts": 0,
+    "boot_failures": 0,
+    "acquires": 16,
+    "reuses": 8,
+    "teardowns": 0,
+    "peak_live_workers": 8,
+    "peak_reserved_vram_gb": 0.0
+  },
+  "parse_stats": {
+    "ok": 96,
+    "fallback": 0
+  },
+  "atif_files": [
+    "/opt/efe_bench/results/layer2/chamber_mw/atif/trajectories/sess-31f7c7ae29c8.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_mw/atif/trajectories/sess-bd83180a9f76.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_mw/atif/trajectories/sess-51395bffc179.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_mw/atif/trajectories/sess-9a191183053c.atif.json"
+  ],
+  "qwen_rollout_parity": {
+    "n_actions": 6,
+    "chamber": {
+      "success": false,
+      "reward": 0.0,
+      "state_sha": "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147"
+    },
+    "efe_verifier": {
+      "success": false,
+      "state_sha": "b0dcc259c4c2a128aa46180bd5c570db67f0f297f609dc2b8d5539c8beeca147",
+      "exit_code": 0,
+      "wall_s": 7.62,
+      "reward_json": {
+        "success": 0,
+        "deterministic": 1,
+        "determinism_checked": 0,
+        "replays": 1,
+        "replay_success": 0,
+        "missing_trajectory": 0,
+        "invalid_trajectory": 0,
+        "grader_error": 0,
+        "n_actions": 6,
+        "sim_steps": 6,
+        "video_rendered": 1,
+        "final_reward": 0.4099188899951448,
+        "verifier_wall_s": 2.12,
+        "resource_enforced": 0,
+        "limits_violation_observed": 0,
+        "resource_monitor_missing": 1,
+        "peak_gpu_memory_gb": 0.0,
+        "peak_memory_gb": 0.0,
+        "peak_processes": 0.0,
+        "peak_disk_gb": 0.0,
+        "peak_cpus": 0.0,
+        "peak_pids": 0.0,
+        "resource_memory_kills": 0,
+        "resource_pids_kills": 0,
+        "resource_disk_kills": 0,
+        "resource_gpu_memory_kills": 0,
+        "resource_monitor_kills": 0,
+        "resource_emergency_kills": 0,
+        "resource_limit_exceeded": 0,
+        "resource_cpu_throttles": 0,
+        "resource_cpu_throttled_sec": 0.0,
+        "resource_oom_kills": 0,
+        "resource_host_oom_kills": 0,
+        "resource_service_oom_kills": 0
+      }
+    },
+    "success_match": true,
+    "state_sha_match": true,
+    "distinct_action_sequences": 1,
+    "texts_sample": [
+      "[0.0, 0.0, 0.0, 1]",
+      "[0.0, 0.0, 0.0, 1]"
+    ]
+  }
+}

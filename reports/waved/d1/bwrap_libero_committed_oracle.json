@@ -1,0 +1,42 @@
+{
+ "task": "libero-spatial/spatial-0",
+ "what": "The committed benchmarks/libero-spatial/spatial-0/solution/solve.sh (converter-generated; no scratch copy, no probe script) on real LIBERO MuJoCo inside bwrap on 5090b GPU 4.",
+ "oracle_design": "Pinch the named bowl's -y wall: grip site 0.05 m from the bowl centre at z 0.94, release at z 0.96 over the plate. scene.yaml's bowl/plate/ramekin/bowl_2 centres are LIBERO's init state 0 (settled), so the same trajectory solves real MuJoCo and the reference backend.",
+ "layout_init_state_0": {"black_bowl": [-0.063, 0.202], "plate": [0.053, 0.205], "ramekin": [-0.197, 0.189], "black_bowl_2": [-0.189, 0.32]},
+ "oracle": {
+  "trial": "spatial-0__LcExzZY",
+  "verifier_rewards": {"success": 1.0, "grasped_black_bowl": 1.0},
+  "graded_by": "scene",
+  "exception": null,
+  "world": {
+   "physics_backend": "mujoco",
+   "seed": 0,
+   "total_steps": 115,
+   "max_steps": 220,
+   "stages": {"grasped_black_bowl": 42},
+   "first_success_step": 92,
+   "final_grasped": [],
+   "attachments": [],
+   "grasp_mechanism": "contact of the bowl with both finger sides (MujocoNativeWorld has no weld/attach path)",
+   "final_black_bowl_pos": [0.057906, 0.201598, 0.906162],
+   "final_plate_pos": [0.053417, 0.20518, 0.902493]
+  }
+ },
+ "nop": {
+  "trial": "spatial-0__GmCg4p2",
+  "verifier_rewards": {"success": 0.0, "grasped_black_bowl": 0.0},
+  "verifier_status": "no episode_record.json: finish() was never called"
+ },
+ "sandbox": {
+  "environment": "bwrap",
+  "network": "loopback-only",
+  "gpu_ids": [4],
+  "asset_binds": [{"source": "/mnt/workspace/chamber/assets/libero-assets/8f1084e", "target": "/opt/chamber/assets/libero-assets/8f1084e", "read_only": true}]
+ },
+ "reference_backend": "tests/unit/test_wavec_mujoco_benchmarks.py::test_oracle_solve_sh_scores_one_on_every_key[libero-spatial/spatial-0] passes (1.0 on every key) on macOS without mujoco.",
+ "host_setup_not_code": "5090b's shared mujoco and chamber-dev venvs hold a stale or unbound Chamber, so the run used two symlink-free overlay envs on ossfs: /mnt/oss/chamber-engines/mujoco-v04 (repo_v04/src + the mujoco venv's site-packages via .pth) and /mnt/oss/chamber-engines/chamber-v04 (Chamber from repo_v04 for the agent and verifier).",
+ "commands": [
+  "CHAMBER_ASSET_LIBERO_ASSETS=/mnt/workspace/chamber/assets/libero-assets/8f1084e CUDA_VISIBLE_DEVICES=4 CHAMBER_ENGINE_VENV_MUJOCO=/mnt/oss/chamber-engines/mujoco-v04 CHAMBER_ENGINE_EXTRA_RO_MUJOCO=/mnt/workspace/chamber/repo_v04/src:/mnt/workspace/chamber/envs/mujoco chamber run -p benchmarks/libero-spatial/spatial-0 -e bwrap -a oracle --gpu-ids 4 --ek venv_path=/mnt/oss/chamber-engines/chamber-v04",
+  "same with -a nop"
+ ]
+}

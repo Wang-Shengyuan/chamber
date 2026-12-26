@@ -1,0 +1,56 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "isaacsim@5.1"
+kinds = ["world"]
+description = "NVIDIA Isaac Sim 5.1 (Kit 107.3, Python 3.11, RTX/Vulkan) headless, shared by every Isaac benchmark pack."
+
+[locked]
+# Each benchmark adapter starts Kit with its own Kit args (ext folders, experience files).
+# Docker builds on nvcr.io/nvidia/isaac-sim.
+image = "ghcr.io/chamber-framework/engine-isaacsim:5.1"
+# The chamber/0.2 wrapper over `chamber.runtime.world_main` with exactly the knobs below.
+world_command = ["python", "-m", "chamber.engines.isaacsim.entrypoint"]
+task_world = true
+gl_backends = ["kit"]
+main_thread = true  # Kit owns the main thread (SimulationApp installs signal handlers).
+exit_hard = true    # os._exit after adapter.close(): IsaacLab's simulation_app.close() hangs.
+# chamber/0.4 tasks that omit `entry` run the native world (no pack).
+default_adapter = "chamber.engines.isaacsim.native:IsaacSimNativeWorld"
+python = "3.11"
+
+# Named GL backends this engine ships (`gl_backends` / `--gl kit`). Not locked: only the
+# name `kit` is part of the locked world_command preset.
+[graphics]
+kit = "chamber.engines.isaacsim.kit:configure_gl"
+
+[host]
+# `$CHAMBER_ENGINE_VENV_ISAACSIM`, e.g. a conda env with isaacsim 5.1.0; Chamber's source
+# (and every installed pack's) is bound on PYTHONPATH.
+venv = "isaacsim"
+# Kit start (~10 s) + benchmark scene build and reset (simulation offline: ~100 s) + a cold
+# shader cache (+60 s).
+ready_timeout_sec = 300.0
+extra_ro_paths_env = "CHAMBER_ENGINE_EXTRA_RO_ISAACSIM"
+writable_overlays_env = "CHAMBER_ENGINE_OVERLAYS_ISAACSIM"
+prewarm_cache = "/tmp/kit"
+prewarm_cache_env = "CHAMBER_ENGINE_CACHE_ISAACSIM"
+chamber_pythonpath = true
+
+[host.world_env]
+OMNI_KIT_ACCEPT_EULA = "YES"
+VK_ICD_FILENAMES = "/etc/vulkan/icd.d/nvidia_icd.json"
+OPTIX_CACHE_PATH = "/tmp/kit/optix"
+CUDA_CACHE_PATH = "/tmp/kit/cuda"
+CUDA_CACHE_MAXSIZE = "4294967296"
+PYTHONDONTWRITEBYTECODE = "1"
+CHAMBER_KIT_PORTABLE_ROOT = "/tmp/kit"
+
+# What the engine can do (`EngineCapabilities`; never locked). Kit's shader / extension
+# warm-up is the prewarm (see `prewarm_cache`).
+[capabilities]
+paradigm = "interactive_world"
+warm_reset = true
+prewarm_jit = true
+headless_gl = "rtx"
+transport = "http"
+typical_vram_gb = 12.0

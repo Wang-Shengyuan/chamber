@@ -1,0 +1,58 @@
+{
+  "job": "warmup_lmx",
+  "n_trials": 1,
+  "n_with_reward": 1,
+  "n_exceptions": 0,
+  "exceptions": [],
+  "success_rate": 1.0,
+  "wall_sec_cli": null,
+  "wall_sec_trials_span": 834.998,
+  "trial_total_sec": {
+    "mean": 834.998,
+    "std": 0.0,
+    "min": 834.998,
+    "max": 834.998
+  },
+  "environment_setup_sec": {
+    "mean": 9.764,
+    "std": 0.0,
+    "min": 9.764,
+    "max": 9.764
+  },
+  "agent_setup_sec": {
+    "mean": 0.0,
+    "std": 0.0,
+    "min": 0.0,
+    "max": 0.0
+  },
+  "agent_execution_sec": {
+    "mean": 242.099,
+    "std": 0.0,
+    "min": 242.099,
+    "max": 242.099
+  },
+  "verifier_sec": {
+    "mean": 563.342,
+    "std": 0.0,
+    "min": 563.342,
+    "max": 563.342
+  },
+  "state_shas": [
+    "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+  ],
+  "trials": [
+    {
+      "trial": "libero-max-goal-akita-black-bowl__8W9uKwY",
+      "total_sec": 834.997612,
+      "environment_setup_sec": 9.764182,
+      "agent_setup_sec": 0.000254,
+      "agent_execution_sec": 242.099076,
+      "verifier_sec": 563.342226,
+      "reward": 1.0,
+      "exception": null,
+      "exception_msg": null,
+      "verifier_success": 1,
+      "state_sha": "10545324b42e57a21c25721047bb644df3ac18b81e754ed7676d0f1345f339ae"
+    }
+  ]
+}

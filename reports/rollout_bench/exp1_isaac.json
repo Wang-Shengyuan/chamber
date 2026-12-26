@@ -1,0 +1,223 @@
+{
+ "gpu": 7,
+ "runs": [
+  {
+   "label": "naive_cold_sequential",
+   "mode": "eval",
+   "episodes": 3,
+   "failed_episodes": 0,
+   "wall_sec": 34.612,
+   "gpu_count": 1,
+   "sim_steps": 120,
+   "episodes_per_gpu_hour": 312.0,
+   "steps_per_sec": 3.47,
+   "boot_fraction": 0.9489,
+   "reset_fraction": 0.0023,
+   "sim_fraction": 0.0387,
+   "policy_fraction": 0.01,
+   "verify_fraction": 0.0,
+   "boot_sec_total": 30.929,
+   "worker_boots": 3,
+   "worker_restarts": 0,
+   "mean_episode_sec": 10.8652,
+   "peak_vram_gb": 3.227,
+   "price_per_gpu_hour": 2.0,
+   "estimated_cost_per_1k_episodes": 6.4097,
+   "success_rate": 0.3333,
+   "mean_episode_reward": 0.3431,
+   "extra": {
+    "engine_track": "isaac",
+    "workers": 1,
+    "max_batch": 1,
+    "steady_state_sec": 34.612,
+    "steady_episodes_per_gpu_hour": 312.0,
+    "vram_baseline_mib": 1033,
+    "vram_peak_mib": 4337,
+    "vram_peak_delta_mib": 3304,
+    "boot_secs": [
+     10.3,
+     10.159,
+     10.47
+    ],
+    "batcher": {
+     "batches": 30,
+     "requests": 30,
+     "mean_batch": 1.0,
+     "max_batch": 1,
+     "single_key_batch_fraction": 1.0,
+     "infer_sec": 0.325,
+     "reloads": 0,
+     "reload_sec": 0.0,
+     "versions": []
+    },
+    "worlds": {
+     "mode": "eval",
+     "lifecycle": "cold_sandbox",
+     "size": 1,
+     "worker": "isaac",
+     "vram_per_worker_gb": 6.0,
+     "plan": {
+      "7": 5
+     },
+     "boots": 3,
+     "boot_sec_total": 30.929,
+     "boot_sec_mean": 10.31,
+     "restarts": 0,
+     "acquires": 3,
+     "reuses": 0,
+     "teardowns": 3,
+     "peak_live_workers": 1,
+     "peak_reserved_vram_gb": 6.0
+    },
+    "live_worker_pids_at_end": [],
+    "errors": []
+   }
+  },
+  {
+   "label": "chamber_warm_1worker",
+   "mode": "rl",
+   "episodes": 20,
+   "failed_episodes": 0,
+   "wall_sec": 14.13,
+   "gpu_count": 1,
+   "sim_steps": 800,
+   "episodes_per_gpu_hour": 5095.5,
+   "steps_per_sec": 56.62,
+   "boot_fraction": 0.7214,
+   "reset_fraction": 0.014,
+   "sim_fraction": 0.2437,
+   "policy_fraction": 0.0204,
+   "verify_fraction": 0.0004,
+   "boot_sec_total": 10.191,
+   "worker_boots": 1,
+   "worker_restarts": 0,
+   "mean_episode_sec": 0.1969,
+   "peak_vram_gb": 3.107,
+   "price_per_gpu_hour": 2.0,
+   "estimated_cost_per_1k_episodes": 0.3925,
+   "success_rate": 0.05,
+   "mean_episode_reward": -0.2698,
+   "extra": {
+    "engine_track": "isaac",
+    "workers": 1,
+    "max_batch": 1,
+    "steady_state_sec": 3.939,
+    "steady_episodes_per_gpu_hour": 18278.9,
+    "vram_baseline_mib": 1155,
+    "vram_peak_mib": 4337,
+    "vram_peak_delta_mib": 3182,
+    "boot_secs": [
+     10.191
+    ],
+    "batcher": {
+     "batches": 200,
+     "requests": 200,
+     "mean_batch": 1.0,
+     "max_batch": 1,
+     "single_key_batch_fraction": 1.0,
+     "infer_sec": 0.2789,
+     "reloads": 0,
+     "reload_sec": 0.0,
+     "versions": []
+    },
+    "worlds": {
+     "mode": "rl",
+     "lifecycle": "warm_reset",
+     "size": 1,
+     "worker": "isaac",
+     "vram_per_worker_gb": 6.0,
+     "plan": {
+      "7": 4
+     },
+     "boots": 1,
+     "boot_sec_total": 10.191,
+     "boot_sec_mean": 10.191,
+     "restarts": 0,
+     "acquires": 20,
+     "reuses": 19,
+     "teardowns": 0,
+     "peak_live_workers": 1,
+     "peak_reserved_vram_gb": 6.0
+    },
+    "live_worker_pids_at_end": [
+     210850
+    ],
+    "errors": []
+   }
+  },
+  {
+   "label": "chamber_warm_packed_2",
+   "mode": "rl",
+   "episodes": 20,
+   "failed_episodes": 0,
+   "wall_sec": 13.31,
+   "gpu_count": 1,
+   "sim_steps": 800,
+   "episodes_per_gpu_hour": 5409.3,
+   "steps_per_sec": 60.1,
+   "boot_fraction": 0.8305,
+   "reset_fraction": 0.0077,
+   "sim_fraction": 0.1467,
+   "policy_fraction": 0.0149,
+   "verify_fraction": 0.0002,
+   "boot_sec_total": 21.91,
+   "worker_boots": 2,
+   "worker_restarts": 0,
+   "mean_episode_sec": 0.2238,
+   "peak_vram_gb": 6.211,
+   "price_per_gpu_hour": 2.0,
+   "estimated_cost_per_1k_episodes": 0.3697,
+   "success_rate": 0.0,
+   "mean_episode_reward": -0.4977,
+   "extra": {
+    "engine_track": "isaac",
+    "workers": 2,
+    "max_batch": 8,
+    "steady_state_sec": 2.277,
+    "steady_episodes_per_gpu_hour": 31616.4,
+    "vram_baseline_mib": 1155,
+    "vram_peak_mib": 7515,
+    "vram_peak_delta_mib": 6360,
+    "boot_secs": [
+     10.878,
+     11.032
+    ],
+    "batcher": {
+     "batches": 195,
+     "requests": 200,
+     "mean_batch": 1.026,
+     "max_batch": 2,
+     "single_key_batch_fraction": 0.974,
+     "infer_sec": 0.3508,
+     "reloads": 0,
+     "reload_sec": 0.0,
+     "versions": []
+    },
+    "worlds": {
+     "mode": "rl",
+     "lifecycle": "warm_reset",
+     "size": 2,
+     "worker": "isaac",
+     "vram_per_worker_gb": 6.0,
+     "plan": {
+      "7": 4
+     },
+     "boots": 2,
+     "boot_sec_total": 21.91,
+     "boot_sec_mean": 10.955,
+     "restarts": 0,
+     "acquires": 20,
+     "reuses": 18,
+     "teardowns": 0,
+     "peak_live_workers": 2,
+     "peak_reserved_vram_gb": 12.0
+    },
+    "live_worker_pids_at_end": [
+     212036,
+     212037
+    ],
+    "errors": []
+   }
+  }
+ ]
+}

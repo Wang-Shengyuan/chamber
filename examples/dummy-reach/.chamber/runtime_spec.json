@@ -1,0 +1,148 @@
+{
+  "engine_lock": "sha256:7536769c09fa16749ebf231a7be7733eaef448b9e621bf45247d648c29f30bd9",
+  "runtime_spec": {
+    "agent_network_mode": "no-network",
+    "build": null,
+    "capture": {
+      "depth": false,
+      "keyframes": 4,
+      "rollout_mp4": false
+    },
+    "embodiment": {
+      "arms": null,
+      "gripper": null,
+      "robot": "dummy_grid_agent"
+    },
+    "engine_id": "dummy@0.1",
+    "engine_image": null,
+    "engine_image_digest": null,
+    "format": "chamber/0.3",
+    "kind": "world",
+    "mcp_proxy_cmd": "chamber-mcp-stdio",
+    "processes": [
+      {
+        "address": null,
+        "command": null,
+        "env": {
+          "CHAMBER_ENGINE": "dummy@0.1",
+          "CHAMBER_KIND": "world",
+          "CHAMBER_WORLD_PORT": "8765",
+          "CHAMBER_WORLD_URL": "http://127.0.0.1:8765"
+        },
+        "name": "main",
+        "network_namespace": "main"
+      },
+      {
+        "address": "127.0.0.1:8765",
+        "command": [
+          "python",
+          "-m",
+          "chamber.runtime.dummy"
+        ],
+        "env": {
+          "CHAMBER_ENGINE": "dummy@0.1",
+          "CHAMBER_TASK_WORLD_DIR": "/chamber/task/world",
+          "CHAMBER_TRACKS": "{\"policy\":{\"controls\":[\"grid\"],\"max_steps\":null,\"tools\":[\"move\"]}}",
+          "CHAMBER_WORLD_CONFIG": "{\"assets\":{},\"capture\":{\"depth\":false,\"keyframes\":4,\"rollout_mp4\":false},\"clock\":\"step\",\"entry\":\"kit:dummy/DummyWorld\",\"observe\":{\"cameras\":[\"top\"],\"depth\":false,\"image_hw\":[80,80]},\"scene_config\":\"/chamber/task/world/scene.yaml\",\"scene_entry\":null}",
+          "CHAMBER_WORLD_HOST": "127.0.0.1",
+          "CHAMBER_WORLD_PORT": "8765"
+        },
+        "name": "world",
+        "network_namespace": "main"
+      }
+    ],
+    "readonly_assets": [],
+    "resources": {
+      "agent": {
+        "cpus": 2,
+        "gpus": 0,
+        "memory_mb": 4096,
+        "vram_gb": 0.0
+      },
+      "verifier": {
+        "cpus": 2,
+        "gpus": 0,
+        "memory_mb": 4096,
+        "vram_gb": 0.0
+      }
+    },
+    "source": {
+      "benchmark": "chamber-dummy",
+      "converter": null,
+      "task": "grid-reach",
+      "upstream_ref": null
+    },
+    "spec_version": "chamber.runtime/0.3",
+    "verifier_environment_mode": "separate",
+    "verifier_network_mode": "no-network",
+    "verify": {
+      "entry": "verify/checks.py",
+      "reward_keys": [
+        "success",
+        "progress"
+      ]
+    },
+    "world": {
+      "action_space": "dummy.grid.delta/1",
+      "adapter": null,
+      "agent_tracks": {
+        "coding": "mcp",
+        "vlm": "mcp_proxy"
+      },
+      "blind": true,
+      "clock": "step",
+      "controls": {
+        "grid": {
+          "convention": "dummy.grid.delta/1",
+          "interface": "ee_delta_pose",
+          "parity": "upstream",
+          "tools": [
+            "move"
+          ]
+        }
+      },
+      "entry": "kit:dummy/DummyWorld",
+      "max_steps": 50,
+      "observe": {
+        "cameras": [
+          "top"
+        ],
+        "depth": false,
+        "image_hw": [
+          80,
+          80
+        ]
+      },
+      "packs": [],
+      "proprio_layout": "dummy.grid.position/1",
+      "scene_config": "world/scene.yaml",
+      "scene_entry": null,
+      "seed_default": 3,
+      "seeds_allowed": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "tracks": {
+        "policy": {
+          "controls": [
+            "grid"
+          ],
+          "max_steps": null,
+          "tools": [
+            "move"
+          ]
+        }
+      },
+      "world_port": 8765
+    },
+    "writable_paths": [
+      "/app",
+      "/app/output",
+      "/tmp",
+      "/logs",
+      "/logs/artifacts"
+    ]
+  }
+}

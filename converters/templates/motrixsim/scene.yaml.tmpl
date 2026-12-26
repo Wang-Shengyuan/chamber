@@ -1,0 +1,35 @@
+# MotrixSim {{source_task}}: a Unitree Go2 at the start of a lane, joint position
+# control, on Chamber's native (GPU-vectorized) MotrixSim world (no pack). Radians; joints
+# in the `unitree_go2` action order (FR, FL, RR, RL legs, each hip / thigh / calf).
+# A trot is graded in joint space. Two Tier-1 triggers latch the diagonal strides: one pair
+# swings forward (thigh < {{swing_thigh}}, calf folded < {{swing_calf}}) while the other pair
+# sweeps back (thigh > {{stance_thigh}}). Then the robot must end square in its upright
+# standing pose (every joint within {{tol}} rad of hip 0, thigh 0.8, calf -1.5).
+instruction: Trot forward with two diagonal strides, then stand square and upright.
+control_freq: 50
+objects:
+  lane: {aabb: [[-0.3, -0.25, 0.0], [1.3, 0.25, 0.002]], fixed: true, rgba: [0.45, 0.45, 0.5, 1]}
+  finish_line: {aabb: [[1.0, -0.25, 0.002], [1.02, 0.25, 0.004]], fixed: true, rgba: [0.2, 0.75, 0.3, 1]}
+cameras:
+  track: {pos: [0.5, -1.4, 1.0], lookat: [0.5, 0.0, 0.2], fovy: 50}
+triggers:
+  - name: first_stride
+    when:
+      all:
+{{stride_a}}
+    set_flag: {first_stride: true}
+  - name: second_stride
+    when:
+      all:
+        - flag_true(first_stride)
+{{stride_b}}
+    set_flag: {second_stride: true}
+stages:
+  - name: first_stride
+    when: {flag_true: first_stride}
+  - name: second_stride
+    when: {flag_true: second_stride}
+success:
+  all:
+    - flag_true(second_stride)
+{{stand}}

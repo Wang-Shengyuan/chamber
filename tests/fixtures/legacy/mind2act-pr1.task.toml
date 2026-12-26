@@ -1,0 +1,75 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/mind2act-pr1"
+description = "Mind2Act World Mini PR1 Linear Resistor Adjustment (medium/clean, Isaac Sim 5.1, dual ARX X5): slide a rheostat's carriage from 10 to 28.5 ohm, graded by Mind2Act's physics-measured resistance."
+
+[environment]
+network_mode = "no-network"
+cpus = 8
+memory_mb = 32768
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 1200.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.2"
+kind = "world"
+engine = "isaacsim@5.1"
+engine_lock = "sha256:0e29a08ac8a25748c537cd11782382fb7b5c81f99d570374ff0cbb0285b988ee"
+
+[metadata.chamber.resources]
+gpus = 1
+vram_gb = 10.0
+cpus = 8
+memory_mb = 32768
+
+[metadata.chamber.capture]
+rollout_mp4 = true
+keyframes = 8
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success"]
+
+[metadata.chamber.world]
+adapter = "chamber.engines.isaacsim.mind2act:Mind2ActWorldAdapter"
+clock = "step"
+# Control steps of 1/30 s (4 physics ticks each). 752 = Mind2Act's tool-agent budget for PR1
+# (4 x the 752-tick E2E budget, in 30 Hz rows); the policy track keeps the E2E budget below.
+max_steps = 752
+blind = true
+action_space = "mind2act.arx_x5.joint14/1"
+proprio_layout = "mind2act.arx_x5.state/1"
+
+# One Mind2Act instance per task (world/scene.yaml): the seed is not used.
+[metadata.chamber.world.seeds]
+allowed = [0]
+default = 0
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["cam_head", "cam_left_wrist", "cam_right_wrist"]
+image_hw = [240, 320]
+
+# VLM agents: Mind2Act's high-level tool-agent tools only.
+[metadata.chamber.world.tracks.vlm]
+tools = ["move_eef", "wait_steps", "hold", "give_up"]
+
+# Coding agents may mix high-level tools and raw joint chunks.
+[metadata.chamber.world.tracks.coding]
+tools = ["move_eef", "wait_steps", "step", "step_chunk", "hold", "give_up"]
+
+# VLA / policy agents: 14-D joint chunks only (no privileged move_eef IK), with Mind2Act's
+# E2E budget for PR1 (752 physics ticks = 188 control rows).
+[metadata.chamber.world.tracks.policy]
+tools = ["step", "step_chunk", "hold"]
+max_steps = 188

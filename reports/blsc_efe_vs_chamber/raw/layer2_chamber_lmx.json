@@ -1,0 +1,179 @@
+{
+  "red_blue": {
+    "red": {
+      "answer": " red",
+      "correct": true,
+      "sec": 0.267
+    },
+    "blue": {
+      "answer": " blue",
+      "correct": true,
+      "sec": 0.073
+    }
+  },
+  "kind": "lmx",
+  "pool_size": 8,
+  "passes": [
+    {
+      "pass": 0,
+      "label": "cold boot + first waves",
+      "episodes": 16,
+      "errors": [],
+      "n_errors": 0,
+      "wall_sec": 71.996,
+      "wall_sec_excl_boot": 26.471,
+      "first_wave_done_sec": 14.63,
+      "mean_episode_sec": 11.9243,
+      "std_episode_sec": 1.0201,
+      "episodes_per_min": 36.27,
+      "success_rate": 0.0,
+      "reset_sec_mean": 1.01,
+      "step_sec_mean": 8.7714,
+      "policy_sec_mean": 2.1398,
+      "verify_sec_mean": 0.0021,
+      "state_shas": [
+        "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e",
+        "a7b19f70d9b38d8afa9bb40e54ffe50b92f1c90e19bec5b424d706ea26148179",
+        "ab1415bfa3eba1a222d1058c2fbd447d2b5a35f5be87215061c191b01ed8205d",
+        "b2c3cfb973fa93b8c301928abb700fb836900daf6d408a7174faa1e9486bb8c5",
+        "b463d28514d7b67076aafa82dbfc79f7212fdadb1da78b5ed83708134b7e3447",
+        "eb19aec04cd3ea59f12cb90b896c68677efdccf88cd9254ca2bb2dc6d812ea02"
+      ],
+      "stats": {
+        "label": "lmx-pass0",
+        "mode": "rl",
+        "episodes": 16,
+        "failed_episodes": 0,
+        "wall_sec": 26.471,
+        "gpu_count": 1,
+        "sim_steps": 96,
+        "episodes_per_gpu_hour": 2176.0,
+        "steps_per_sec": 3.63,
+        "boot_fraction": 0.6418,
+        "reset_fraction": 0.0303,
+        "sim_fraction": 0.2635,
+        "policy_fraction": 0.0643,
+        "verify_fraction": 0.0001,
+        "boot_sec_total": 341.805,
+        "worker_boots": 8,
+        "worker_restarts": 0,
+        "mean_episode_sec": 11.9243,
+        "peak_vram_gb": 0.0,
+        "price_per_gpu_hour": 2.0,
+        "estimated_cost_per_1k_episodes": 0.9191,
+        "success_rate": 0.0,
+        "mean_episode_reward": 0.0,
+        "extra": {},
+        "dropped_stale": 0,
+        "max_staleness_seen": 0,
+        "vram": {}
+      }
+    }
+  ],
+  "pool_boot_sec": 45.525,
+  "pool": {
+    "mode": "rl",
+    "lifecycle": "warm_reset",
+    "size": 8,
+    "worker": "efe-lmx",
+    "vram_per_worker_gb": 0.0,
+    "num_envs": 1,
+    "plan": {},
+    "decision": {
+      "topology": "collocated",
+      "sim_gpus": [],
+      "policy_gpus": [],
+      "workers_per_gpu": {},
+      "num_envs": 1,
+      "total_workers": 8,
+      "total_lanes": 8,
+      "vram_per_worker_gb": 0.0,
+      "budget_gb": {},
+      "planned_vram_gb": {},
+      "estimated_vram_utilization_pct": 0.0,
+      "per_gpu_utilization_pct": {},
+      "reserved_headroom_gb": 0.0,
+      "target_vram_utilization": 0.85,
+      "policy_reserved_gb": 0.0,
+      "notes": [
+        "CPU-only worker: 8 worker(s), not GPU-bound"
+      ]
+    },
+    "boots": 8,
+    "boot_sec_total": 341.805,
+    "boot_sec_mean": 42.726,
+    "restarts": 0,
+    "boot_failures": 0,
+    "acquires": 16,
+    "reuses": 8,
+    "teardowns": 0,
+    "peak_live_workers": 8,
+    "peak_reserved_vram_gb": 0.0
+  },
+  "parse_stats": {
+    "ok": 96,
+    "fallback": 0
+  },
+  "atif_files": [
+    "/opt/efe_bench/results/layer2/chamber_lmx/atif/trajectories/sess-968ccd08b6f4.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_lmx/atif/trajectories/sess-ceb2db191846.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_lmx/atif/trajectories/sess-2159442782ad.atif.json",
+    "/opt/efe_bench/results/layer2/chamber_lmx/atif/trajectories/sess-00212eb7b12c.atif.json"
+  ],
+  "qwen_rollout_parity": {
+    "n_actions": 6,
+    "chamber": {
+      "success": false,
+      "reward": 0.0,
+      "state_sha": "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e"
+    },
+    "efe_verifier": {
+      "success": false,
+      "state_sha": "67c64b770974a01b5c0deca2498810f8a7c0900ea777ea68e690d4f76f739f1e",
+      "exit_code": 0,
+      "wall_s": 86.49,
+      "reward_json": {
+        "success": 0,
+        "deterministic": 1,
+        "determinism_checked": 0,
+        "replays": 1,
+        "missing_trajectory": 0,
+        "invalid_trajectory": 0,
+        "grader_error": 0,
+        "infra_error": 0,
+        "n_actions": 6,
+        "sim_steps": 6,
+        "event_fired": 0,
+        "video_rendered": 1,
+        "resource_enforced": 0,
+        "limits_violation_observed": 0,
+        "resource_monitor_missing": 1,
+        "peak_gpu_memory_gb": 0.0,
+        "peak_memory_gb": 0.0,
+        "peak_processes": 0.0,
+        "peak_disk_gb": 0.0,
+        "peak_cpus": 0.0,
+        "peak_pids": 0.0,
+        "resource_memory_kills": 0,
+        "resource_pids_kills": 0,
+        "resource_disk_kills": 0,
+        "resource_gpu_memory_kills": 0,
+        "resource_monitor_kills": 0,
+        "resource_emergency_kills": 0,
+        "resource_limit_exceeded": 0,
+        "resource_cpu_throttles": 0,
+        "resource_cpu_throttled_sec": 0.0,
+        "resource_oom_kills": 0,
+        "resource_host_oom_kills": 0,
+        "resource_service_oom_kills": 0
+      }
+    },
+    "success_match": true,
+    "state_sha_match": true,
+    "distinct_action_sequences": 6,
+    "texts_sample": [
+      "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1]",
+      "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1]"
+    ]
+  }
+}

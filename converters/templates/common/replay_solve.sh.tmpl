@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+{{oracle_comment}}set -euo pipefail
+ACTIONS="$(dirname "$0")/demo_actions.json" exec python3 - <<'PY'
+import json, os
+
+from chamber.runtime.client import WorldClient
+
+actions = json.load(open(os.environ["ACTIONS"]))["actions"]
+client = WorldClient(timeout_s=300)
+client.wait_ready(timeout_s=120)
+for i in range(0, len(actions), {{chunk}}):
+    obs = client.act("step_chunk", {"actions": actions[i : i + {{chunk}}]})
+print(f"replayed {len(actions)} actions; step={obs.step}")
+print("finish:", client.finish().model_dump())
+PY

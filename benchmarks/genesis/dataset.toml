@@ -1,0 +1,9 @@
+[dataset]
+name = "genesis"
+version = "1.0"
+description = "Genesis 0.2 (GPU-batched physics) planar pushing on Chamber's native vectorized Genesis world."
+kind = "world"
+engines = ["genesis@0.2"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

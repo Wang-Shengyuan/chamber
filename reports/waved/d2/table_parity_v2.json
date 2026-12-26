@@ -1,0 +1,142 @@
+{
+  "host": "dsw-566890-86769569ff-bxzbc",
+  "cuda_visible_devices": "5",
+  "sapien": "3.0.3",
+  "mani_skill": "3.0.1",
+  "original": {
+    "qpos": [
+      0.035281,
+      0.4007022,
+      0.0195748,
+      -1.9186776,
+      0.0373512,
+      2.3366489,
+      0.8043999,
+      0.04,
+      0.04
+    ],
+    "cube_pose": [
+      -0.0007487,
+      0.0536444,
+      0.02,
+      0.5687612,
+      0.0,
+      0.0,
+      0.8225027
+    ],
+    "goal_pos": [
+      0.0268157,
+      -0.0019813,
+      0.2889335
+    ],
+    "tcp_pos": [
+      0.0122535,
+      0.0380113,
+      0.1821522
+    ]
+  },
+  "chamber": {
+    "physics_backend": "maniskill3",
+    "real_panda_arms": 1,
+    "scenery_loaded": {
+      "floor": "/mnt/workspace/chamber/envs/maniskill3/lib/python3.12/site-packages/mani_skill/utils/building/assets/grid_texture.png",
+      "table": "/mnt/workspace/chamber/envs/maniskill3/lib/python3.12/site-packages/mani_skill/utils/scene_builder/table/assets/table.glb"
+    },
+    "qpos": [
+      0.035281,
+      0.4007022,
+      0.0195748,
+      -1.9186776,
+      0.0373512,
+      2.3366489,
+      0.8043999,
+      0.04,
+      0.04
+    ],
+    "cube_pose": [
+      -0.0007487,
+      0.0536444,
+      0.02,
+      0.5687612,
+      0.0,
+      0.0,
+      0.8225027
+    ],
+    "tcp_pos": [
+      0.012254,
+      0.038011,
+      0.182152
+    ]
+  },
+  "camera_hw": {
+    "render_camera": [
+      512,
+      512
+    ],
+    "base_camera": [
+      128,
+      128
+    ]
+  },
+  "render_parity": {
+    "render_camera": {
+      "mean_abs_diff": 0.03,
+      "psnr_db": 42.02,
+      "mean_rgb_original": [
+        120.9,
+        89.4,
+        73.5
+      ],
+      "mean_rgb_chamber": [
+        120.9,
+        89.4,
+        73.5
+      ]
+    },
+    "base_camera": {
+      "mean_abs_diff": 0.0,
+      "psnr_db": 76.85,
+      "mean_rgb_original": [
+        164.7,
+        115.8,
+        90.0
+      ],
+      "mean_rgb_chamber": [
+        164.7,
+        115.8,
+        90.0
+      ]
+    }
+  },
+  "oracles": {
+    "maniskill3/pick-cube": {
+      "reward": {
+        "success": 1.0,
+        "grasped_cube": 1.0,
+        "lifted_cube": 1.0
+      },
+      "graded_by": "scene",
+      "signed": true,
+      "physics_backend": "maniskill3",
+      "steps": 52,
+      "stages": {
+        "grasped_cube": 24,
+        "lifted_cube": 31
+      },
+      "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+      "solve_wall_s": 0.84
+    },
+    "maniskill3/push-cube": {
+      "reward": {
+        "success": 1.0
+      },
+      "graded_by": "scene",
+      "signed": true,
+      "physics_backend": "maniskill3",
+      "steps": 27,
+      "stages": {},
+      "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+      "solve_wall_s": 0.61
+    }
+  }
+}

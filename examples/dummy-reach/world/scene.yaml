@@ -1,0 +1,3 @@
+# DummyWorld scene: a 5x5 grid; the goal cell is drawn from the episode seed.
+grid_size: 5
+cell_px: 16

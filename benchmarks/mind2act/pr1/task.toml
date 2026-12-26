@@ -1,0 +1,27 @@
+schema_version = "1.4"
+
+[task]
+name = "mind2act/pr1"
+description = "Mind2Act World Mini PR1 linear resistor adjustment (dual ARX X5, Isaac Sim 5.1): slide a rheostat's carriage from 10 to 28.5 ohm, graded by a task-local virtual-circuit hook."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "isaacsim@5.1"
+robot = "arx_x5_dual"
+controller = "bimanual_ee"
+max_steps = 300
+world = { scene = { assets = [{ name = "mind2act-mini", version = "1.0.7" }] } }
+observe = { cameras = ["cam_head", "cam_left_wrist", "cam_right_wrist"], image_hw = [240, 320] }
+
+[metadata.chamber.source]
+benchmark = "mind2act"
+upstream_ref = "mind2act-dev==1.0.7"
+task = "PR1_medium_04b867fb0d33c0b3"
+converter = "mind2act"
+
+[metadata.chamber.verify]
+reward_keys = ["success", "carriage_moved"]

@@ -1,0 +1,28 @@
+schema_version = "1.4"
+
+[task]
+name = "mjwarp/g1-balance"
+description = "MuJoCo Warp 0.1 (GPU-batched MuJoCo): Unitree G1 push recovery, bring a 29-DoF Unitree G1 from a leaning posture back to a level upright stance with joint position control."
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "mjwarp@0.1"
+robot = "unitree_g1"
+controller = "joint_pos"
+max_steps = 200
+observe = { cameras = ["front", "side"], image_hw = [128, 128] }
+# The G1 model (`<version>.urdf` + meshes), host store $CHAMBER_ASSET_UNITREE_G1; optional (CPU CI
+# runs the reference backend; $CHAMBER_ROBOT_MODEL_UNITREE_G1 is the legacy fallback).
+world = { scene = { assets = [{ name = "unitree-g1", version = "g1_29dof_rev_1_0", format = "urdf", optional = true }] } }
+
+[metadata.chamber.source]
+benchmark = "chamber-mjwarp"
+task = "unitree_g1/push-recovery"
+converter = "mjwarp"
+
+[metadata.chamber.verify]
+reward_keys = ["success", "ankles_level", "hips_level"]

@@ -1,0 +1,73 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/dummy-reach"
+description = "Move the red square onto the green goal cell in DummyWorld, then finish."
+
+[environment]
+network_mode = "no-network"
+cpus = 2
+memory_mb = 4096
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 600.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.3"
+kind = "world"
+engine = "dummy@0.1"
+engine_lock = "sha256:7536769c09fa16749ebf231a7be7733eaef448b9e621bf45247d648c29f30bd9"
+
+[metadata.chamber.source]
+benchmark = "chamber-dummy"
+task = "grid-reach"
+
+[metadata.chamber.embodiment]
+robot = "dummy_grid_agent"
+
+[metadata.chamber.resources]
+gpus = 0
+cpus = 2
+memory_mb = 4096
+
+[metadata.chamber.capture]
+rollout_mp4 = false
+keyframes = 4
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success", "progress"]
+
+[metadata.chamber.world]
+entry = "kit:dummy/DummyWorld"
+clock = "step"
+max_steps = 50
+blind = true
+world_port = 8765
+proprio_layout = "dummy.grid.position/1"
+
+[metadata.chamber.world.seeds]
+allowed = [0, 1, 2, 3]
+default = 3
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["top"]
+image_hw = [80, 80]
+
+# Grid moves: `move` with dx, dy in {-1, 0, 1}.
+[metadata.chamber.world.controls.grid]
+interface = "ee_delta_pose"
+convention = "dummy.grid.delta/1"
+tools = ["move"]
+
+[metadata.chamber.world.tracks.policy]
+controls = ["grid"]

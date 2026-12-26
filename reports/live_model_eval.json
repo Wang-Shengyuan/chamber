@@ -1,0 +1,522 @@
+{
+  "milestone": "M6.5",
+  "host": "5090b",
+  "endpoint": "https://api.edgecloudapp.com/v2/llm",
+  "credentials": "sourced from /root/.chamber_vlm_secret on 5090b; never logged (auditor searched every job file for the key value: 0 hits)",
+  "budget": {
+    "cap": 120,
+    "http_requests_sent": 75,
+    "probe_requests": 3,
+    "agent_requests": 72,
+    "note": "ledger = cross-process flock request ledger ($CHAMBER_VLM_REQUEST_LEDGER), counts every HTTP attempt incl. retries; 0 retries happened"
+  },
+  "probe": [
+    {
+      "model": "gpt-6-astra",
+      "ok": false,
+      "error": "VLMBackendError: [400] HTTP error from https://api.edgecloudapp.com/v2/llm/chat/completions: {\"error\":{\"message\":\"Function tools with reasoning_effort are not supported for gpt-6-astra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.\",\"type\":\"invalid_request_error\",\"param\":\"reasoning_effort\",\"requestid\":\"\u2026\"}}",
+      "latency_s": 1.15,
+      "http_requests": 1
+    },
+    {
+      "model": "kimi-k3",
+      "ok": false,
+      "error": "VLMBackendError: [400] HTTP error from https://api.edgecloudapp.com/v2/llm/chat/completions: {\"error\":{\"message\":\"The request parameter temperature is invalid: only 1 is allowed for this model. (request id: 202612191338308891862698268d9d6SbUiE83y)\",\"type\":\"invalid_request_error\",\"requestid\":\"\u2026\"}}",
+      "latency_s": 1.46,
+      "http_requests": 1
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "ok": true,
+      "accepts_image_and_tools": true,
+      "tool_called": true,
+      "color": "green",
+      "sees_image": true,
+      "tool_calls": [
+        {
+          "name": "report_color",
+          "arguments": {
+            "color": "green"
+          }
+        }
+      ],
+      "prompt_tokens": 505,
+      "completion_tokens": 46,
+      "finish_reason": "tool_calls",
+      "latency_s": 1.17,
+      "http_requests": 1
+    }
+  ],
+  "model_settings": {
+    "gpt-6-astra": "Responses API (/responses), reasoning.effort=low (embodied) / medium (build), no temperature; chat/completions rejects function tools with reasoning",
+    "deepseek-v4.1-flash": "chat/completions, temperature=0",
+    "kimi-k3": "chat/completions, temperature=1 (only allowed value)"
+  },
+  "audit_summary": {
+    "n_trials": 11,
+    "total_api_calls": 72,
+    "total_prompt_tokens": 224514,
+    "total_completion_tokens": 31929,
+    "total_leakage_findings": 0,
+    "trials_with_problems": 1,
+    "trials_with_exceptions": 0,
+    "secret_envs_checked": [
+      "CHAMBER_VLM_API_KEY"
+    ],
+    "ledger_requests": 75,
+    "within_budget": true
+  },
+  "file_secret_hits": [],
+  "trials": [
+    {
+      "step": "A-fix",
+      "task": "dummy-reach",
+      "agent": "chamber-vlm",
+      "model": "gpt-6-astra",
+      "api": "chat",
+      "turns": 1,
+      "api_calls": 1,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "tool_calls": 0,
+      "tool_errors": 0,
+      "stop_reason": "backend_error",
+      "rewards": {
+        "success": 0.0,
+        "progress": 0.0
+      },
+      "success": 0.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [
+        "agent error: VLMBackendError: [400] HTTP error from https://api.edgecloudapp.com/v2/llm/chat/completions: {\"error\":{\"message\":\"Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'.\",\"type\":\"invalid_request_error\",\"param\":\"reasoning_effort\",\"code\":\"unsupported_value\"}}"
+      ],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 1,
+        "images_received": 1,
+        "frames_checked": 1,
+        "frames_valid_png": 1,
+        "frame_sizes": [
+          [
+            80,
+            80
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 0
+        }
+      },
+      "wall_time_s": 3.932,
+      "job_trial": "x-astra-chat-400/2026-12-19__21-40-30/dummy-reach__N6a8wyk"
+    },
+    {
+      "step": "B",
+      "task": "dummy-reach",
+      "agent": "chamber-vlm",
+      "model": "deepseek-v4.1-flash",
+      "api": "chat",
+      "turns": 6,
+      "api_calls": 6,
+      "prompt_tokens": 13198,
+      "completion_tokens": 1038,
+      "tool_calls": 6,
+      "tool_errors": 0,
+      "stop_reason": "world_finish",
+      "rewards": {
+        "success": 1.0,
+        "progress": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 6,
+        "frames_checked": 6,
+        "frames_valid_png": 6,
+        "frame_sizes": [
+          [
+            80,
+            80
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 4
+        }
+      },
+      "wall_time_s": 12.429,
+      "job_trial": "b-dummy-deepseek/2026-12-19__21-42-06/dummy-reach__A7voFXH"
+    },
+    {
+      "step": "B",
+      "task": "dummy-reach",
+      "agent": "chamber-vlm",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 5,
+      "api_calls": 5,
+      "prompt_tokens": 5506,
+      "completion_tokens": 110,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "stop_reason": "world_finish",
+      "rewards": {
+        "success": 1.0,
+        "progress": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 5,
+        "frames_checked": 5,
+        "frames_valid_png": 5,
+        "frame_sizes": [
+          [
+            80,
+            80
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 4
+        }
+      },
+      "wall_time_s": 13.489,
+      "job_trial": "b-dummy-astra/2026-12-19__21-41-40/dummy-reach__YZbpPNb"
+    },
+    {
+      "step": "B",
+      "task": "dummy-reach",
+      "agent": "chamber-vlm",
+      "model": "kimi-k3",
+      "api": "chat",
+      "turns": 5,
+      "api_calls": 5,
+      "prompt_tokens": 7645,
+      "completion_tokens": 749,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "stop_reason": "world_finish",
+      "rewards": {
+        "success": 1.0,
+        "progress": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 5,
+        "frames_checked": 5,
+        "frames_valid_png": 5,
+        "frame_sizes": [
+          [
+            80,
+            80
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 4
+        }
+      },
+      "wall_time_s": 18.488,
+      "job_trial": "b-dummy-kimi/2026-12-19__21-51-06/dummy-reach__rnLibXb"
+    },
+    {
+      "step": "C",
+      "task": "libero-spatial-0",
+      "agent": "chamber-vlm",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 8,
+      "api_calls": 8,
+      "prompt_tokens": 19784,
+      "completion_tokens": 590,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "stop_reason": "max_turns",
+      "rewards": {
+        "success": 0.0
+      },
+      "success": 0.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 18,
+        "frames_checked": 18,
+        "frames_valid_png": 18,
+        "frame_sizes": [
+          [
+            256,
+            256
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 151
+        }
+      },
+      "wall_time_s": 42.141,
+      "job_trial": "c-libero-spatial-0-astra/2026-12-19__21-42-40/libero-spatial-0__SH7D6GJ"
+    },
+    {
+      "step": "C",
+      "task": "maniskill3-pick-cube",
+      "agent": "chamber-vlm",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 8,
+      "api_calls": 8,
+      "prompt_tokens": 19680,
+      "completion_tokens": 594,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "stop_reason": "max_turns",
+      "rewards": {
+        "success": 0.0
+      },
+      "success": 0.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 18,
+        "frames_checked": 18,
+        "frames_valid_png": 18,
+        "frame_sizes": [
+          [
+            256,
+            256
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 33
+        }
+      },
+      "wall_time_s": 50.777,
+      "job_trial": "c-maniskill3-pick-cube-astra/2026-12-19__21-44-19/maniskill3-pick-cube__bguLGC6"
+    },
+    {
+      "step": "C",
+      "task": "metaworld-reach",
+      "agent": "chamber-vlm",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 8,
+      "api_calls": 8,
+      "prompt_tokens": 15941,
+      "completion_tokens": 719,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "stop_reason": "max_turns",
+      "rewards": {
+        "success": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": true,
+        "max_images_in_context": 4,
+        "max_images_kept": 4,
+        "images_received": 18,
+        "frames_checked": 18,
+        "frames_valid_png": 18,
+        "frame_sizes": [
+          [
+            256,
+            256
+          ]
+        ],
+        "images_ok": true,
+        "episode_record": {
+          "present": true,
+          "verified": true,
+          "reason": "ok",
+          "total_steps": 71
+        }
+      },
+      "wall_time_s": 39.937,
+      "job_trial": "c-metaworld-reach-astra/2026-12-19__21-43-34/metaworld-reach__S2YVnC8"
+    },
+    {
+      "step": "D",
+      "task": "blender-bracket-build",
+      "agent": "chamber-build",
+      "model": "deepseek-v4.1-flash",
+      "api": "chat",
+      "turns": 10,
+      "api_calls": 10,
+      "prompt_tokens": 51319,
+      "completion_tokens": 11643,
+      "tool_calls": 11,
+      "tool_errors": 4,
+      "stop_reason": "max_turns",
+      "rewards": {
+        "watertight": 1.0,
+        "bbox_score": 1.0,
+        "thickness_score": 1.0,
+        "volume_score": 1.0,
+        "clearance_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": false
+      },
+      "wall_time_s": 84.911,
+      "job_trial": "d-bracket-build-deepseek/2026-12-19__21-47-45/blender-bracket-build__6XSqU3U"
+    },
+    {
+      "step": "D",
+      "task": "blender-bracket-build",
+      "agent": "chamber-build",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 5,
+      "api_calls": 5,
+      "prompt_tokens": 11655,
+      "completion_tokens": 2059,
+      "tool_calls": 5,
+      "tool_errors": 1,
+      "stop_reason": "finish",
+      "rewards": {
+        "watertight": 1.0,
+        "bbox_score": 1.0,
+        "thickness_score": 1.0,
+        "volume_score": 1.0,
+        "clearance_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": false
+      },
+      "wall_time_s": 35.744,
+      "job_trial": "d-bracket-astra/2026-12-19__21-45-48/blender-bracket-build__YbnHAFU"
+    },
+    {
+      "step": "D",
+      "task": "blender-scene-stack",
+      "agent": "chamber-build",
+      "model": "deepseek-v4.1-flash",
+      "api": "chat",
+      "turns": 10,
+      "api_calls": 10,
+      "prompt_tokens": 62731,
+      "completion_tokens": 12010,
+      "tool_calls": 10,
+      "tool_errors": 1,
+      "stop_reason": "max_turns",
+      "rewards": {
+        "object_count": 1.0,
+        "dims_score": 0.0,
+        "color_score": 1.0,
+        "placement_score": 1.0,
+        "contact_score": 1.0,
+        "penetration_score": 1.0,
+        "stability_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 0.0
+      },
+      "success": 0.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": false
+      },
+      "wall_time_s": 81.949,
+      "job_trial": "d-scene-stack-deepseek/2026-12-19__21-49-24/blender-scene-stack__5mM8ptw"
+    },
+    {
+      "step": "D",
+      "task": "blender-scene-stack",
+      "agent": "chamber-build",
+      "model": "gpt-6-astra",
+      "api": "responses",
+      "turns": 6,
+      "api_calls": 6,
+      "prompt_tokens": 17055,
+      "completion_tokens": 2417,
+      "tool_calls": 6,
+      "tool_errors": 1,
+      "stop_reason": "finish",
+      "rewards": {
+        "object_count": 1.0,
+        "dims_score": 1.0,
+        "color_score": 1.0,
+        "placement_score": 1.0,
+        "contact_score": 1.0,
+        "penetration_score": 1.0,
+        "stability_score": 1.0,
+        "consistency_score": 1.0,
+        "render_score": 1.0,
+        "success": 1.0
+      },
+      "success": 1.0,
+      "leakage_findings": [],
+      "exception": null,
+      "problems": [],
+      "checks": {
+        "record_secret_checked": false
+      },
+      "wall_time_s": 48.354,
+      "job_trial": "d-stack-astra/2026-12-19__21-46-46/blender-scene-stack__P3pmBfT"
+    }
+  ]
+}

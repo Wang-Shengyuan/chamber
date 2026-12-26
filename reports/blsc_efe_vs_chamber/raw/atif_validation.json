@@ -1,0 +1,154 @@
+{
+ "chamber_lmx/atif/trajectories/sess-00212eb7b12c.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "agentview",
+   "wrist"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_lmx/atif/trajectories/sess-2159442782ad.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "agentview",
+   "wrist"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_lmx/atif/trajectories/sess-968ccd08b6f4.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "agentview",
+   "wrist"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_lmx/atif/trajectories/sess-ceb2db191846.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "agentview",
+   "wrist"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_mw/atif/trajectories/sess-31f7c7ae29c8.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "front",
+   "topview"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_mw/atif/trajectories/sess-51395bffc179.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "front",
+   "topview"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_mw/atif/trajectories/sess-9a191183053c.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "front",
+   "topview"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ },
+ "chamber_mw/atif/trajectories/sess-bd83180a9f76.atif.json": {
+  "valid": true,
+  "error": null,
+  "schema_version": "ATIF-v1.6",
+  "steps": 12,
+  "image_refs": 12,
+  "image_refs_exist": true,
+  "cameras": [
+   "front",
+   "topview"
+  ],
+  "agent_steps_with_act_tool": 6,
+  "reasoning_steps": 0,
+  "final_extra": {
+   "reward": 0.0,
+   "success": false,
+   "sim_steps": 6
+  }
+ }
+}

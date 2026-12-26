@@ -1,0 +1,47 @@
+schema_version = "1.4"
+# The deliverables are collected from main and uploaded back to the same path in the
+# separate verifier, which loads scene.blend in its own headless Blender.
+artifacts = ["/app/output/"]
+
+[task]
+name = "chamber/blender-scene-stack"
+description = "3D physical coding: build a stable 3-tier colour-coded block tower on a tabletop in headless Blender (scene.blend + scene.stl) matching world/spec.yaml."
+
+[environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 900.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 600.0
+
+[metadata.chamber]
+format = "chamber/0.1"
+kind = "build"
+engine = "blender@4.2"
+engine_lock = "sha256:895255e993fca11ca7c177463bdfc6c9cc3859bd664e5323ed37381da430bf33"
+
+[metadata.chamber.resources]
+cpus = 4
+memory_mb = 8192
+
+[metadata.chamber.capture]
+rollout_mp4 = false
+keyframes = 0
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["object_count", "dims_score", "color_score", "placement_score", "contact_score", "penetration_score", "stability_score", "consistency_score", "render_score", "success"]
+
+[metadata.chamber.build]
+output_dir = "/app/output"
+deliverables = ["scene.blend", "scene.stl"]
+
+[metadata.chamber.build.scene]
+config = "world/spec.yaml"

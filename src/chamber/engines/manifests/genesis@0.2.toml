@@ -1,0 +1,32 @@
+# Engine manifest: Genesis 0.2, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities] and [host] do not.
+id = "genesis@0.2"
+kinds = ["world"]
+description = "Genesis 0.2 (Taichi / CUDA generative physics: rigid, MPM, SPH, PBD) with GPU-batched scenes."
+
+[locked]
+# The world is `python -m chamber.runtime.world_main` with the knobs below, spelled out so
+# `default_adapter` stays out of the locked command (every existing engine_lock is kept);
+# world_main reads it from this manifest when a task names no `entry`.
+world_command = ["python", "-m", "chamber.runtime.world_main", "--gl", "vulkan"]
+image = "ghcr.io/chamber-framework/engine-genesis:0.2"
+task_world = true
+default_adapter = "chamber.engines.genesis.native:GenesisNativeWorld"
+gl_backends = ["vulkan"]
+python = "3.12"
+
+[capabilities]
+paradigm = "interactive_world"
+parallelism = "vectorized"
+max_envs = 64
+warm_reset = true        # `reset_batch` re-seeds envs in place; the scene is built once.
+prewarm_jit = true       # `scene.build()` compiles the Taichi kernels once.
+headless_gl = "vulkan"
+transport = "http"
+typical_vram_gb = 6.0
+deterministic_seed = true
+
+[host]
+venv = "genesis"
+# Taichi kernel compilation on the first `scene.build()` takes minutes on a cold cache.
+ready_timeout_sec = 300.0

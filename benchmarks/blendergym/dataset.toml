@@ -1,0 +1,9 @@
+[dataset]
+name = "blendergym"
+version = "1.0"
+description = "BlenderGym-style 3D scene editing: edit an initial Blender scene until its render matches a target image."
+kind = "build"
+engines = ["blender@3.6"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

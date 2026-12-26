@@ -1,0 +1,9 @@
+[dataset]
+name = "motrixsim"
+version = "1.0"
+description = "MotrixSim 1.0 (Rust multibody, MJCF) Unitree Go2 quadruped locomotion on Chamber's native vectorized MotrixSim world."
+kind = "world"
+engines = ["motrixsim@1.0"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

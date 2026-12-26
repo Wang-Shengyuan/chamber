@@ -1,0 +1,50 @@
+# RoboCasa @ {{upstream_ref}}, composite kitchen task {{env_name}}
+# (robocasa/environments/kitchen/composite/{{upstream_file}}), kitchen layout {{layout_id}} /
+# style {{style_id}}, as a chamber/0.4 Tier-1 native scene: MuJoCo's built-in world runs it
+# (no pack, no Python). Units: metres, z up (counter top at z = 0.9); box sizes are half
+# extents, cylinders [radius, half height]. The robot base starts at the origin in front of
+# the open cabinet; the coffee machine is 1 m along the counter.
+#
+# Tier 1: the start button is a scene joint; `machine_on` fires when it is pressed and
+# `coffee_dispensed` when the machine is on with the released mug in the drip area.
+instruction: {{instruction}}
+control_freq: 20
+objects:
+  counter: {aabb: [[-0.6, 0.45, 0.0], [1.6, 1.05, 0.9]], fixed: true, rgba: [0.78, 0.76, 0.72, 1]}
+  cabinet_shelf: {aabb: [[-0.3, 0.55, 1.2], [0.3, 1.0, 1.22]], fixed: true, rgba: [0.55, 0.4, 0.28, 1]}
+  cabinet_top: {aabb: [[-0.32, 0.55, 1.6], [0.32, 1.0, 1.62]], fixed: true, rgba: [0.55, 0.4, 0.28, 1]}
+  cabinet_left: {aabb: [[-0.32, 0.55, 1.22], [-0.3, 1.0, 1.6]], fixed: true, rgba: [0.55, 0.4, 0.28, 1]}
+  cabinet_right: {aabb: [[0.3, 0.55, 1.22], [0.32, 1.0, 1.6]], fixed: true, rgba: [0.55, 0.4, 0.28, 1]}
+  mug: {shape: cylinder, size: [0.04, 0.05], pos: [0.0, 0.75, 1.27], rgba: [0.3, 0.45, 0.8, 1]}
+  coffee_machine: {aabb: [[0.9, 0.85, 0.9], [1.2, 1.0, 1.35]], fixed: true, rgba: [0.15, 0.15, 0.16, 1]}
+  dispenser_head: {aabb: [[0.9, 0.6, 1.22], [1.2, 0.85, 1.35]], fixed: true, rgba: [0.15, 0.15, 0.16, 1]}
+  drip_tray: {aabb: [[0.95, 0.62, 0.9], [1.15, 0.84, 0.91]], fixed: true, rgba: [0.4, 0.4, 0.42, 1]}
+regions:
+  drip_area: {aabb: [[0.97, 0.64, 0.9], [1.13, 0.82, 1.1]]}
+joints:
+  # Start button travel (m): pressed into the dispenser head (+y), springs back on release.
+  start_button: {range: [0.0, 0.02], handle: [1.15, 0.6, 1.28], drive: [0, 1, 0], gain: 1,
+                 reach: 0.03, spring: true}
+init_state:
+  ee: [0.0, 0.3, 1.1]
+  gripper: 0.0
+cameras:
+  robot0_agentview_left: {pos: [-0.3, -0.7, 1.8], lookat: [0.5, 0.75, 1.1], fovy: 50}
+  robot0_agentview_right: {pos: [1.5, -0.7, 1.8], lookat: [0.5, 0.75, 1.1], fovy: 50}
+  robot0_eye_in_hand: {follow: robot0_eef, fovy: 75}
+triggers:
+  - name: machine_on
+    when: {joint_gt: [start_button, 0.01]}
+    set_flag: {machine_on: true}
+  - name: coffee_dispensed
+    when: {all: [flag_true(machine_on), inside(mug, drip_area), {not: {grasped: mug}}]}
+    set_flag: {coffee_dispensed: true}
+stages:
+  - name: mug_grasped
+    when: {grasped: mug}
+  - name: mug_under_dispenser
+    when: {all: [inside(mug, drip_area), {not: {grasped: mug}}]}
+  - name: machine_on
+    when: {flag_true: machine_on}
+success:
+  all: [inside(mug, drip_area), upright(mug), flag_true(coffee_dispensed)]

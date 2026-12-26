@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="680" viewBox="0 0 1120 680">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="90.0" y="18" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="10.5" font-weight="700" fill="#64748b">领域</text>
+<text x="285.0" y="18" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="10.5" font-weight="700" fill="#64748b">代际分类</text>
+<text x="555.0" y="18" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="10.5" font-weight="700" fill="#64748b">底层仿真器 / 引擎（新旧标记）</text>
+<text x="931.0" y="18" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="10.5" font-weight="700" fill="#64748b">代表 Benchmark（发布年份 · Chamber 接入状态）</text>
+<line x1="16" y1="27" x2="1104" y2="27" stroke="#e2e8f0" stroke-width="1"/>
+<path d="M 698.0 64.5 C 728.0 64.5, 728.0 52.2, 758.0 52.2" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 64.5 C 728.0 64.5, 728.0 76.7, 758.0 76.7" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 122.9 C 728.0 122.9, 728.0 110.7, 758.0 110.7" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 122.9 C 728.0 122.9, 728.0 135.1, 758.0 135.1" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 177.5 C 728.0 177.5, 728.0 177.5, 758.0 177.5" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 228.4 C 728.0 228.4, 728.0 228.4, 758.0 228.4" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 352.0 148.3 C 382.0 148.3, 382.0 64.5, 412.0 64.5" fill="none" stroke="#7c3aed" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 148.3 C 382.0 148.3, 382.0 122.9, 412.0 122.9" fill="none" stroke="#7c3aed" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 148.3 C 382.0 148.3, 382.0 177.5, 412.0 177.5" fill="none" stroke="#7c3aed" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 148.3 C 382.0 148.3, 382.0 228.4, 412.0 228.4" fill="none" stroke="#7c3aed" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 698.0 317.0 C 728.0 317.0, 728.0 280.2, 758.0 280.2" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 317.0 C 728.0 317.0, 728.0 304.7, 758.0 304.7" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 317.0 C 728.0 317.0, 728.0 329.2, 758.0 329.2" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 317.0 C 728.0 317.0, 728.0 353.7, 758.0 353.7" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 412.1 C 728.0 412.1, 728.0 387.6, 758.0 387.6" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 412.1 C 728.0 412.1, 728.0 412.1, 758.0 412.1" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 412.1 C 728.0 412.1, 728.0 436.6, 758.0 436.6" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 495.0 C 728.0 495.0, 728.0 470.5, 758.0 470.5" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 495.0 C 728.0 495.0, 728.0 495.0, 758.0 495.0" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 495.0 C 728.0 495.0, 728.0 519.5, 758.0 519.5" fill="none" stroke="#5eead4" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 352.0 408.0 C 382.0 408.0, 382.0 317.0, 412.0 317.0" fill="none" stroke="#0f766e" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 408.0 C 382.0 408.0, 382.0 412.1, 412.0 412.1" fill="none" stroke="#0f766e" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 408.0 C 382.0 408.0, 382.0 495.0, 412.0 495.0" fill="none" stroke="#0f766e" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 698.0 575.1 C 728.0 575.1, 728.0 562.9, 758.0 562.9" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 575.1 C 728.0 575.1, 728.0 587.3, 758.0 587.3" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 633.5 C 728.0 633.5, 728.0 621.3, 758.0 621.3" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 698.0 633.5 C 728.0 633.5, 728.0 645.8, 758.0 645.8" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M 352.0 604.3 C 382.0 604.3, 382.0 575.1, 412.0 575.1" fill="none" stroke="#64748b" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 352.0 604.3 C 382.0 604.3, 382.0 633.5, 412.0 633.5" fill="none" stroke="#64748b" stroke-width="1.9" stroke-linecap="round"/>
+<path d="M 164.0 386.9 C 191.0 386.9, 191.0 148.3, 218.0 148.3" fill="none" stroke="#475569" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M 164.0 386.9 C 191.0 386.9, 191.0 408.0, 218.0 408.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M 164.0 386.9 C 191.0 386.9, 191.0 604.3, 218.0 604.3" fill="none" stroke="#475569" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="758" y="41.8" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="56.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">Genesis 多物理操作套件（软体/流体）</text>
+<rect x="1052.0" y="44.0" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="55.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025</text>
+<rect x="758" y="66.2" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="80.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">生成式具身世界任务</text>
+<rect x="1036.5" y="68.5" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="80.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025–26</text>
+<rect x="412" y="46.5" width="286" height="36.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="423" y="62.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">Genesis</text>
+<rect x="609.2" y="50.0" width="80.8" height="15.5" rx="7.75" fill="#7c3aed"/>
+<text x="649.6" y="60.7" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">新 · 2025</text>
+<text x="423" y="76.7" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">GPU 多物理 + Nyx 光追 · 纯 Python API</text>
+<rect x="758" y="100.2" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="114.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">HumanoidBench（全身人形）</text>
+<rect x="1052.0" y="102.5" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="114.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2024</text>
+<rect x="758" y="124.7" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="138.9" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">MuJoCo Playground (v1.0)</text>
+<rect x="1036.5" y="126.9" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="138.4" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025–26</text>
+<rect x="412" y="104.9" width="286" height="36.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="423" y="120.4" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">MuJoCo Warp / MJX</text>
+<rect x="583.4" y="108.4" width="106.6" height="15.5" rx="7.75" fill="#7c3aed"/>
+<text x="636.7" y="119.1" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">新 · 2025–26</text>
+<text x="423" y="135.1" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">DeepMind + NVIDIA GPU 并行核</text>
+<rect x="758" y="167.0" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="181.3" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">Isaac Lab 3.0 物理底座 / 线缆软体</text>
+<rect x="1052.0" y="169.3" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="180.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2026</text>
+<rect x="412" y="159.5" width="286" height="36.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="423" y="175.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">Newton</text>
+<rect x="583.4" y="163.0" width="106.6" height="15.5" rx="7.75" fill="#7c3aed"/>
+<text x="636.7" y="173.7" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">新 · 2025–26</text>
+<text x="423" y="189.7" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">NVIDIA + DeepMind + Disney 多求解器</text>
+<rect x="758" y="217.9" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="232.2" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">MotrixLab（四足 / 人形 / 闭链机构）</text>
+<rect x="1036.5" y="220.2" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="231.7" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025–26</text>
+<rect x="412" y="210.4" width="286" height="36.0" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="423" y="225.9" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">MotrixSim</text>
+<rect x="583.4" y="213.9" width="106.6" height="15.5" rx="7.75" fill="#7c3aed"/>
+<text x="636.7" y="224.6" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">新 · 2025–26</text>
+<text x="423" y="240.6" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">Rust 自研多体引擎 · 兼容 MJCF</text>
+<rect x="218" y="129.3" width="134" height="38" rx="8" fill="#7c3aed"/>
+<text x="285.0" y="147.3" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.3" font-weight="700" fill="#ffffff">2025–26 新型引擎</text>
+<text x="285.0" y="160.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.9" fill="#e2e8f0">GPU 原生 / 轻量高速</text>
+<rect x="758" y="269.7" width="346" height="21.0" rx="5" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+<text x="768" y="284.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#0f172a">Meta-World（50 项多任务）</text>
+<rect x="1014.0" y="272.0" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1036.0" y="283.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2019</text>
+<rect x="1064" y="272.0" width="33" height="16.4" rx="8.2" fill="#0f766e"/>
+<text x="1080.5" y="283.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.8" font-weight="700" fill="#ffffff">已接</text>
+<rect x="758" y="294.2" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="308.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">Robomimic / ALOHA</text>
+<rect x="1036.5" y="296.5" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="308.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2021–23</text>
+<rect x="758" y="318.7" width="346" height="21.0" rx="5" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+<text x="768" y="333.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#0f172a">LIBERO（VLA 必跑桌面榜）</text>
+<rect x="1014.0" y="321.0" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1036.0" y="332.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2023</text>
+<rect x="1064" y="321.0" width="33" height="16.4" rx="8.2" fill="#0f766e"/>
+<text x="1080.5" y="332.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.8" font-weight="700" fill="#ffffff">已接</text>
+<rect x="758" y="343.2" width="346" height="21.0" rx="5" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+<text x="768" y="357.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#0f172a">RoboCasa（长程厨房铰链）</text>
+<rect x="1014.0" y="345.5" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1036.0" y="357.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2024</text>
+<rect x="1064" y="345.5" width="33" height="16.4" rx="8.2" fill="#0f766e"/>
+<text x="1080.5" y="357.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.8" font-weight="700" fill="#ffffff">已接</text>
+<rect x="412" y="299.0" width="286" height="36.0" rx="7" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+<text x="423" y="314.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">MuJoCo (CPU/EGL)</text>
+<rect x="617.8" y="302.5" width="72.2" height="15.5" rx="7.75" fill="#0f766e"/>
+<text x="653.9" y="313.2" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">主力 · 已接</text>
+<text x="423" y="329.2" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">轻量刚体金标准 · 冷启 &lt;1s</text>
+<rect x="758" y="377.1" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="391.4" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">SimplerEnv (SAPIEN 2, Real2Sim)</text>
+<rect x="1052.0" y="379.4" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="390.9" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2024</text>
+<rect x="758" y="401.6" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="415.9" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">RoboTwin 1.0 / 2.0（双臂）</text>
+<rect x="1036.5" y="403.9" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="415.4" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2024–25</text>
+<rect x="758" y="426.1" width="346" height="21.0" rx="5" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+<text x="768" y="440.4" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#0f172a">ManiSkill3 (SAPIEN 3 千并行)</text>
+<rect x="1014.0" y="428.4" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1036.0" y="439.9" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025</text>
+<rect x="1064" y="428.4" width="33" height="16.4" rx="8.2" fill="#0f766e"/>
+<text x="1080.5" y="439.9" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.8" font-weight="700" fill="#ffffff">已接</text>
+<rect x="412" y="394.1" width="286" height="36.0" rx="7" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+<text x="423" y="409.6" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">SAPIEN 2 / 3</text>
+<rect x="617.8" y="397.6" width="72.2" height="15.5" rx="7.75" fill="#0f766e"/>
+<text x="653.9" y="408.3" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">主力 · 已接</text>
+<text x="423" y="424.3" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">GPU 光栅并行 · 铰链资产丰富</text>
+<rect x="758" y="460.0" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="474.3" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">BEHAVIOR-1K / OmniGibson</text>
+<rect x="1036.5" y="462.3" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="473.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2023–24</text>
+<rect x="758" y="484.5" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="498.8" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">Isaac Lab / LeggedGym / GR00T</text>
+<rect x="1036.5" y="486.8" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="498.3" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2024–25</text>
+<rect x="758" y="509.0" width="346" height="21.0" rx="5" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+<text x="768" y="523.3" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#0f172a">RoboDojo &amp; Mind2Act</text>
+<rect x="1014.0" y="511.3" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1036.0" y="522.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2025</text>
+<rect x="1064" y="511.3" width="33" height="16.4" rx="8.2" fill="#0f766e"/>
+<text x="1080.5" y="522.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.8" font-weight="700" fill="#ffffff">已接</text>
+<rect x="412" y="477.0" width="286" height="36.0" rx="7" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+<text x="423" y="492.5" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">Isaac Sim / Lab</text>
+<rect x="617.8" y="480.5" width="72.2" height="15.5" rx="7.75" fill="#0f766e"/>
+<text x="653.9" y="491.2" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">主力 · 已接</text>
+<text x="423" y="507.2" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">RTX 光追 + PhysX 5 · 工业级高画质</text>
+<rect x="218" y="389.0" width="134" height="38" rx="8" fill="#0f766e"/>
+<text x="285.0" y="407.0" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.3" font-weight="700" fill="#ffffff">当前主流引擎</text>
+<text x="285.0" y="420.5" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.9" fill="#e2e8f0">VLA 顶会主力</text>
+<rect x="758" y="552.4" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="566.7" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">ALFRED / ProcTHOR (AI2-THOR)</text>
+<rect x="1036.5" y="554.7" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="566.2" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2020–22</text>
+<rect x="758" y="576.8" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="591.1" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">Habitat 3.0 / HM3D / OVMM</text>
+<rect x="1052.0" y="579.1" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="590.6" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2023</text>
+<rect x="412" y="557.1" width="286" height="36.0" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+<text x="423" y="572.6" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">Habitat-Sim / AI2-THOR</text>
+<rect x="644.0" y="560.6" width="46.0" height="15.5" rx="7.75" fill="#64748b"/>
+<text x="667.0" y="571.3" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">老牌</text>
+<text x="423" y="587.3" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">3D 室内扫描 / Unity 导航</text>
+<rect x="758" y="610.8" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="625.1" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">RLBench / COLOSSEUM (Coppelia)</text>
+<rect x="1036.5" y="613.1" width="59.5" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1066.2" y="624.6" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2020–24</text>
+<rect x="758" y="635.3" width="346" height="21.0" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="768" y="649.6" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11" font-weight="500" fill="#0f172a">CALVIN（PyBullet 长程指令）</text>
+<rect x="1052.0" y="637.6" width="44.0" height="16.4" rx="8.2" fill="#f1f5f9"/>
+<text x="1074.0" y="649.1" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.3" font-weight="600" fill="#475569">2022</text>
+<rect x="412" y="615.5" width="286" height="36.0" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+<text x="423" y="631.0" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">PyBullet / CoppeliaSim</text>
+<rect x="644.0" y="619.0" width="46.0" height="15.5" rx="7.75" fill="#64748b"/>
+<text x="667.0" y="629.7" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.6" font-weight="700" fill="#ffffff">老牌</text>
+<text x="423" y="645.7" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.2" fill="#475569">早期 CPU 刚体仿真</text>
+<rect x="218" y="585.3" width="134" height="38" rx="8" fill="#64748b"/>
+<text x="285.0" y="603.3" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="11.3" font-weight="700" fill="#ffffff">传统 / 室内导航</text>
+<text x="285.0" y="616.8" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="8.9" fill="#e2e8f0">老牌生态</text>
+<rect x="16" y="359.9" width="148" height="54" rx="10" fill="#0f172a"/>
+<text x="90.0" y="383.9" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="13.2" font-weight="700" fill="#ffffff">具身物理仿真器</text>
+<text x="90.0" y="401.9" text-anchor="middle" font-family="Hiragino Sans GB, Heiti SC, Helvetica Neue, sans-serif" font-size="9.6" fill="#94a3b8">Embodied AI</text>
+</svg>

@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.tools/
+
+# Heavy local debug dumps of live runs (logs, raw metrics, step frames, staged tasks).
+# The curated summaries / renders in these dirs stay tracked; `git add -f` a new one.
+reports/live_engines_5090b/
+reports/real3d_e2e/
+reports/waved/d2_check/
+reports/rollout_bench/

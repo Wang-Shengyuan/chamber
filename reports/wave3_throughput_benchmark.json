@@ -1,0 +1,256 @@
+{
+  "wave": 3,
+  "host": "5090b",
+  "date_utc": "2026-12-22",
+  "gpu_model": "NVIDIA GeForce RTX 5090",
+  "hub_commit": "56db606",
+  "methodology": {
+    "execution": "One fresh subprocess per width via WorkerSpec.from_task, local sandbox, WarmWorldPool size 1, RL mode, one physical GPU lease. Reset, step and verify over Chamber's binary pipe, including RGB and state transfer. Width 1 uses scalar RPCs. Other widths use synchronous batches. One timed batch per width, no repetitions or confidence intervals.",
+    "workload": "All rows use seed 42 and all-zero normalized action vectors. Chamber max_steps shortened to the listed horizon. Bounded rollouts do not measure full benchmark episode success or learned-policy throughput.",
+    "steps_per_sec": "Aggregate applied control steps divided by wall seconds in the step loop (including RPC, rendering and any terminal grade snapshots).",
+    "episodes_per_sec": "Number of rows divided by first reset through final verification wall time. Excludes process boot and shutdown. No policy or training cost.",
+    "peak_mib": "Maximum total device memory.used reported by nvidia-smi -i <leased GPU> -lms 100 from worker startup through close, no baseline subtraction. samples is the reading count. Shorter peaks may be missed. Initial idle baseline was 1 MiB per GPU.",
+    "grading": "Compared each row's binary success and grade reward with width 1. All were failures with reward zero. This checks the negative path only. Neither successful trajectories nor identical physics across widths are established.",
+    "build": "The timed sweep used the Wave 3 implementation before final idle-row handling, pool and validation refinements. A separate final-wheel scheduler smoke checks partial batches and different row horizons."
+  },
+  "robowild": {
+    "gpu": 7,
+    "task": "robowild/robowild-dexmate-01-01",
+    "world_python": "/dev/shm/chamber/hub_robowild/venv/bin/python",
+    "steps_per_lane": 4,
+    "action_dim": 23,
+    "images": {
+      "head_cam": [400, 640, 3],
+      "wrist_cam_left": [400, 640, 3],
+      "wrist_cam_right": [400, 640, 3]
+    },
+    "mode": "reset_vector, wrapper.step with active_env_ids, evaluate(env_ids). Independent checkout disabled.",
+    "measurements": [
+      {
+        "reset_sec": 26.9179075349,
+        "step_sec": 11.516890201,
+        "verify_sec": 0.001342461,
+        "episode_sec": 38.436172914,
+        "steps_per_sec": 0.3473159794,
+        "episodes_per_sec": 0.0260171584,
+        "boot_sec": 10.8389085871,
+        "num_envs": 1,
+        "peak_mib": 7021,
+        "samples": 498,
+        "success": [false],
+        "reward": [0],
+        "graded_steps": [4]
+      },
+      {
+        "reset_sec": 27.7279539162,
+        "step_sec": 11.3302396371,
+        "verify_sec": 0.0002883258,
+        "episode_sec": 39.058524502,
+        "steps_per_sec": 0.7060750925,
+        "episodes_per_sec": 0.0512052113,
+        "boot_sec": 10.4607393951,
+        "num_envs": 2,
+        "peak_mib": 7702,
+        "samples": 502,
+        "success": [false, false],
+        "reward": [0, 0],
+        "graded_steps": [4, 4]
+      },
+      {
+        "reset_sec": 29.5633509399,
+        "step_sec": 11.567299804,
+        "verify_sec": 0.0003386938,
+        "episode_sec": 41.1310322159,
+        "steps_per_sec": 1.3832095883,
+        "episodes_per_sec": 0.097250173,
+        "boot_sec": 8.481550826,
+        "num_envs": 4,
+        "peak_mib": 8782,
+        "samples": 502,
+        "success": [false, false, false, false],
+        "reward": [0, 0, 0, 0],
+        "graded_steps": [4, 4, 4, 4]
+      },
+      {
+        "reset_sec": 33.060712809,
+        "step_sec": 12.2463696538,
+        "verify_sec": 0.0005092791,
+        "episode_sec": 45.307642974,
+        "steps_per_sec": 2.6130192787,
+        "episodes_per_sec": 0.1765706507,
+        "boot_sec": 8.5046182598,
+        "num_envs": 8,
+        "peak_mib": 10899,
+        "samples": 549,
+        "success": [false, false, false, false, false, false, false, false],
+        "reward": [0, 0, 0, 0, 0, 0, 0, 0],
+        "graded_steps": [4, 4, 4, 4, 4, 4, 4, 4]
+      }
+    ],
+    "lane_probe": {
+      "seeds": [42, 43],
+      "reset_lane": 1,
+      "reset_lane_returned_empty_observation": true,
+      "observation_read": "wrapper._convert_obs(env.unwrapped.observation_manager.compute(update_history=False)), before taking a control step. Three nonconstant 400 x 640 RGB views. Fresh pixel equivalence to a scalar reset was not established.",
+      "active_env_ids": [0],
+      "actions": "Three (2,1,23) native zero-action calls after reset_lane(1, 0, seed=43).",
+      "wrapper_step_counts_final": [3, 0],
+      "common_step_counter": [6, 7, 8, 9],
+      "lane_1_episode_length_buf": [0, 1, 2, 3],
+      "lane_1_max_abs_joint_delta_rad": [0.7853748202, 0.7853748202, 0.7853748202],
+      "lane_1_max_abs_body_position_delta_m": [0.0000677109, 0.0000562668, 0.0000553131],
+      "lane_0_evaluate_success": [false, false, false],
+      "lane_1_evaluation": "A separate probe calling evaluate([0,1]) after a masked step raised TaskEvaluationError (no current observation for the omitted lane). The counter mask did not freeze physics. Independent lane grading equivalence cannot be assumed."
+    }
+  },
+  "maniskill3": {
+    "gpu": 4,
+    "task": "maniskill3/maniskill3-pickcube",
+    "world_python": "/mnt/workspace/chamber/envs/maniskill3/bin/python",
+    "steps_per_lane": 16,
+    "action_dim": 8,
+    "images": {
+      "agentview": [512, 512, 3]
+    },
+    "mode": "Single environment uses task default CPU physics. Multiple environments use native GPU physics. All use GPU rendering. Width 2 boot included first-time PhysX GPU library setup.",
+    "grading": "Separate repeat at each width compared env.unwrapped.evaluate()['success'] with Chamber's per-row result after 16 steps. All 15 flags agreed. Dense episode returns differed, even for repeated seeds within one batch. Native torch initialization draws a batch seeded from the first seed. This is not an independent-replay guarantee.",
+    "measurements": [
+      {
+        "reset_sec": 0.3790846991,
+        "step_sec": 0.085820372,
+        "verify_sec": 0.000168853,
+        "episode_sec": 0.465100657,
+        "steps_per_sec": 186.4359199359,
+        "episodes_per_sec": 2.1500722156,
+        "boot_sec": 7.369944917,
+        "num_envs": 1,
+        "peak_mib": 817,
+        "samples": 83,
+        "success": [false],
+        "reward": [0],
+        "dense_returns": [0.8383101076],
+        "separate_upstream_evaluate": [false]
+      },
+      {
+        "reset_sec": 0.2322701719,
+        "step_sec": 0.2935919219,
+        "verify_sec": 0.000203728,
+        "episode_sec": 0.5260966478,
+        "steps_per_sec": 108.9948244868,
+        "episodes_per_sec": 3.8015828617,
+        "boot_sec": 38.7244566581,
+        "num_envs": 2,
+        "peak_mib": 1951,
+        "samples": 404,
+        "success": [false, false],
+        "reward": [0, 0],
+        "dense_returns": [0.7713243552, 0.9151019789],
+        "separate_upstream_evaluate": [false, false]
+      },
+      {
+        "reset_sec": 0.229799462,
+        "step_sec": 0.433743129,
+        "verify_sec": 0.0012843071,
+        "episode_sec": 0.664857483,
+        "steps_per_sec": 147.5527696422,
+        "episodes_per_sec": 6.0163269607,
+        "boot_sec": 7.3341021561,
+        "num_envs": 4,
+        "peak_mib": 2019,
+        "samples": 85,
+        "success": [false, false, false, false],
+        "reward": [0, 0, 0, 0],
+        "dense_returns": [0.7713243552, 0.9151019789, 0.9423648268, 1.0587167218],
+        "separate_upstream_evaluate": [false, false, false, false]
+      },
+      {
+        "reset_sec": 0.253851098,
+        "step_sec": 0.4668692378,
+        "verify_sec": 0.0003344042,
+        "episode_sec": 0.721085662,
+        "steps_per_sec": 274.1667037096,
+        "episodes_per_sec": 11.0943822923,
+        "boot_sec": 6.0630885151,
+        "num_envs": 8,
+        "peak_mib": 2029,
+        "samples": 82,
+        "success": [false, false, false, false, false, false, false, false],
+        "reward": [0, 0, 0, 0, 0, 0, 0, 0],
+        "dense_returns": [0.7713243552, 0.9151019789, 0.9423648529, 1.0587168708, 0.9186264537, 0.8454594687, 0.9036884457, 1.0200573131],
+        "separate_upstream_evaluate": [false, false, false, false, false, false, false, false]
+      }
+    ]
+  },
+  "speculative_reset": {
+    "gpu": 7,
+    "task": "robowild/robowild-dexmate-01-01",
+    "num_envs": 1,
+    "method": "One warm worker, one untimed seed-40 warm-up then sequential and overlapped pairs on the same process. Each episode has one zero control and verification. After returning episode 1, wait 15 s (asyncio.sleep simulating policy/training, no FSDP load); in the overlap trial prefetch seed 42 just before the wait. Second reset_sec measures exposed wait. One paired trial.",
+    "window_sec": 15,
+    "sequential": {
+      "total_sec": 54.6775451489,
+      "window_plus_reset_sec": 31.9779400348,
+      "episodes": [
+        {
+          "seed": 41,
+          "reset_sec": 17.020932229,
+          "step_sec": 2.831635277,
+          "verify_sec": 0.001028389,
+          "episode_sec": 19.8536270161,
+          "success": false,
+          "reward": 0
+        },
+        {
+          "seed": 42,
+          "reset_sec": 16.9767336329,
+          "step_sec": 2.844771669,
+          "verify_sec": 0.0007873711,
+          "episode_sec": 19.82232199,
+          "success": false,
+          "reward": 0
+        }
+      ]
+    },
+    "overlap": {
+      "total_sec": 39.5176757132,
+      "window_plus_reset_sec": 16.933108178,
+      "episodes": [
+        {
+          "seed": 41,
+          "reset_sec": 16.9973011729,
+          "step_sec": 2.8012950639,
+          "verify_sec": 0.0008973731,
+          "episode_sec": 19.7995219601,
+          "success": false,
+          "reward": 0
+        },
+        {
+          "seed": 42,
+          "reset_sec": 1.9318051999,
+          "step_sec": 2.7838171921,
+          "verify_sec": 0.0007836169,
+          "episode_sec": 4.7164341048,
+          "success": false,
+          "reward": 0
+        }
+      ]
+    },
+    "prefetched_resets": 1,
+    "reset_saved_sec": 15.000763,
+    "peak_mib": 7025,
+    "samples": 1330,
+    "pair_saved_sec": 15.1598694357,
+    "pair_speedup": 1.3836224971,
+    "exposed_reset_speedup": 8.7880152892
+  },
+  "final_verification": {
+    "wheel_sha256": "a72134f3a1214de19809c747099543ab7ff225a6ee7bc368e794be33fba65124",
+    "hub_tracked_files_and_symlinks_verified": 2223,
+    "installed_package_files_verified": 191,
+    "smoke": "For each task, one two-row AsyncRolloutPool process, prefetch [41,42], then run seeds 41,42,43 with turn limits 1,2,1. Each task recorded one boot, one reset hit, no restart, one teardown. All six trajectories completed without errors with step counts 1,2,1 per task. RoboWild per-row grade step counts also matched 1,2,1.",
+    "idle_gpu_indices": [0, 1, 2, 3, 4, 5, 6, 7],
+    "memory_used_mib_each": 1,
+    "utilization_percent_each": 0,
+    "compute_processes": 0
+  }
+}

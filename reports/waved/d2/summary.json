@@ -1,0 +1,194 @@
+{
+  "host": "dsw-566890-86769569ff-bxzbc",
+  "cuda_visible_devices": "5",
+  "sapien": "3.0.3",
+  "mani_skill": "3.0.1",
+  "tasks": {
+    "maniskill3/pick-cube": {
+      "official": {
+        "solve_returncode": 0,
+        "solve_wall_s": 0.71,
+        "startup_s": 4.04,
+        "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+        "signed": true,
+        "metrics": {
+          "engine": "maniskill3",
+          "physics_backend": "maniskill3",
+          "robot": "franka_panda",
+          "steps": 50,
+          "success": 1.0,
+          "progress": 1.0,
+          "stages": {
+            "grasped_cube": 28,
+            "lifted_cube": 35
+          },
+          "first_success_step": 45
+        },
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0,
+            "grasped_cube": 1.0,
+            "lifted_cube": 1.0
+          },
+          "graded_by": "scene"
+        }
+      },
+      "replay": {
+        "physics_backend": "maniskill3",
+        "real_panda_arms": 1,
+        "attach_grasp": false,
+        "build_s": 1.26,
+        "control_steps": 50,
+        "physics_substeps": 500,
+        "control_fps": 147.9,
+        "physics_hz": 1478.6,
+        "render_all_cameras_ms": 1.33,
+        "camera_hw": {
+          "base_camera": [
+            128,
+            128
+          ],
+          "render_camera": [
+            128,
+            128
+          ]
+        },
+        "solve_error": null,
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0,
+            "grasped_cube": 1.0,
+            "lifted_cube": 1.0
+          },
+          "graded_by": "scene"
+        }
+      }
+    },
+    "maniskill3/push-cube": {
+      "official": {
+        "solve_returncode": 0,
+        "solve_wall_s": 0.58,
+        "startup_s": 4.37,
+        "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+        "signed": true,
+        "metrics": {
+          "engine": "maniskill3",
+          "physics_backend": "maniskill3",
+          "robot": "franka_panda",
+          "steps": 27,
+          "success": 1.0,
+          "progress": 1.0,
+          "stages": {},
+          "first_success_step": 21
+        },
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0
+          },
+          "graded_by": "scene"
+        }
+      },
+      "replay": {
+        "physics_backend": "maniskill3",
+        "real_panda_arms": 1,
+        "attach_grasp": false,
+        "build_s": 0.03,
+        "control_steps": 27,
+        "physics_substeps": 270,
+        "control_fps": 149.3,
+        "physics_hz": 1493.5,
+        "render_all_cameras_ms": 1.3,
+        "camera_hw": {
+          "base_camera": [
+            128,
+            128
+          ],
+          "render_camera": [
+            128,
+            128
+          ]
+        },
+        "solve_error": null,
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0
+          },
+          "graded_by": "scene"
+        }
+      }
+    },
+    "robotwin/bimanual-handover": {
+      "official": {
+        "solve_returncode": 0,
+        "solve_wall_s": 1.01,
+        "startup_s": 4.17,
+        "adapter_line": "chamber: maniskill3 world adapter=chamber.engines.maniskill3.native:ManiSkill3NativeWorld gl=nvidia main_thread=False CUDA_VISIBLE_DEVICES=5",
+        "signed": true,
+        "metrics": {
+          "engine": "maniskill3",
+          "physics_backend": "maniskill3",
+          "robot": "aloha_dual",
+          "steps": 71,
+          "success": 1.0,
+          "progress": 1.0,
+          "stages": {
+            "left_grasp": 10,
+            "handover": 48,
+            "right_place": 67
+          },
+          "first_success_step": 67
+        },
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0,
+            "left_grasp": 1.0,
+            "handover": 1.0,
+            "right_place": 1.0
+          },
+          "graded_by": "scene"
+        }
+      },
+      "replay": {
+        "physics_backend": "maniskill3",
+        "real_panda_arms": 2,
+        "attach_grasp": false,
+        "build_s": 0.06,
+        "control_steps": 71,
+        "physics_substeps": 710,
+        "control_fps": 130.4,
+        "physics_hz": 1304.1,
+        "render_all_cameras_ms": 1.54,
+        "camera_hw": {
+          "head_camera": [
+            120,
+            160
+          ],
+          "left_wrist": [
+            64,
+            64
+          ],
+          "right_wrist": [
+            64,
+            64
+          ]
+        },
+        "solve_error": null,
+        "verify": {
+          "returncode": 0,
+          "reward": {
+            "success": 1.0,
+            "left_grasp": 1.0,
+            "handover": 1.0,
+            "right_place": 1.0
+          },
+          "graded_by": "scene"
+        }
+      }
+    }
+  }
+}

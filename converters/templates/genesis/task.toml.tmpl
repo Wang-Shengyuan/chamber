@@ -1,0 +1,25 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "world"
+engine = "genesis@0.2"
+robot = "planar_pusher"
+controller = "planar_push"
+max_steps = {{max_steps}}
+observe = { cameras = ["top"], image_hw = [128, 128] }
+
+[metadata.chamber.source]
+benchmark = "chamber-genesis"
+task = "{{source_task}}"
+converter = "genesis"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}

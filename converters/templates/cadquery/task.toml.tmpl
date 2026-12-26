@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "{{name}}"
+description = "{{description}}"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "cadquery@2.4"
+
+# A Chamber-original CadQuery task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-cadquery"
+task = "{{source_task}}"
+converter = "cadquery"
+
+[metadata.chamber.verify]
+reward_keys = {{reward_keys}}
+
+[metadata.chamber.build]
+inputs = ["input/{{spec_name}}"]
+deliverables = ["{{stem}}.py", "{{stem}}.stl"]

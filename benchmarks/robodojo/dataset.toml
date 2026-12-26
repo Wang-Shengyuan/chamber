@@ -1,0 +1,9 @@
+[dataset]
+name = "robodojo"
+version = "1.0"
+description = "RoboDojo dual-arm ARX X5 tabletop manipulation on Chamber's native Isaac Sim 5.1 world."
+kind = "world"
+engines = ["isaacsim@5.1"]
+default_agent = "policy"
+primary_metric = "success"
+tasks = ["*"]

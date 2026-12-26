@@ -1,0 +1,13 @@
+{
+  "source": "upstream BlenderGym bench_data/lighting11/goal.py (sha256 e9f8f901d1886e20233222feb2b2c99aa561097c14b3e01677f4fcc24b04b172)",
+  "lights": {
+    "top_area": {"energy": 400.0, "color": [1.0, 1.0, 1.0], "location": [0.0, 0.0, 8.0]},
+    "side_area_1": {"energy": 0.0, "color": [1.0, 1.0, 1.0], "location": [0.0, -5.0, 3.0]},
+    "side_area_2": {"energy": 0.0, "color": [1.0, 1.0, 1.0], "location": [0.0, 5.0, 3.0]},
+    "top_point": {"energy": 0.0, "color": [1.0, 1.0, 1.0], "location": [0.0, 0.0, 8.0]},
+    "side_point_1": {"energy": 0.0, "color": [1.0, 1.0, 1.0], "location": [0.0, -5.0, 3.0]},
+    "side_point_2": {"energy": 0.0, "color": [1.0, 1.0, 1.0], "location": [0.0, 5.0, 3.0]}
+  },
+  "energy_scale": 400.0,
+  "target_sha256": "086694d424f9a650f8dce3a79c8fc599f5e8749c1c92cab81592225109c3d967"
+}

@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "sculta/mcp-gear"
+description = "Sculta build task: model an 18-tooth spur gear through MCP (module 2 mm, 6 mm thick, 8 mm bore) as one watertight STL from the read-only part spec."
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "sculta@0.1"
+
+# A Chamber-original Sculta task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-sculta"
+task = "spur-gear/z18-m2"
+converter = "sculta"
+
+[metadata.chamber.verify]
+reward_keys = ["watertight", "single_body", "diameter_score", "thickness_score", "bore_score", "teeth_score", "success"]
+
+[metadata.chamber.build]
+inputs = ["input/gear_spec.json"]
+deliverables = ["gear.stl"]

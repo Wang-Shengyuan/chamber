@@ -1,0 +1,28 @@
+# Engine manifest: what Chamber knows about one engine release (`name@version[+flavor]`).
+# [locked] enters the RuntimeSpec (and so every task's `engine_lock`); [host] does not.
+id = "blender@3.6"
+kinds = ["build"]
+description = "Blender 3.6 LTS (headless, Cycles) for `kind = \"build\"` tasks whose upstream .blend files were authored in 3.6 (BlenderGym)."
+
+[locked]
+# No world process. Same `chamber.engines.blender` helpers as blender@4.2; bwrap binds the
+# `blender36` env (bin/blender -> Blender 3.6.x + a Python with numpy/trimesh and Chamber)
+# read-only into both the agent sandbox and the separate verifier.
+image = "ghcr.io/chamber-framework/engine-blender:3.6"
+world_command = []
+python = "3.12"
+
+# chamber/0.4 task defaults (`EngineResources`; a task overrides any key).
+[resources]
+cpus = 4
+memory_mb = 8192
+
+[host]
+venv = "blender36"
+
+# What the engine can do (`EngineCapabilities`; never locked).
+[capabilities]
+paradigm = "artifact_build"
+headless_gl = "none"
+transport = "cli"
+scaffold = "blender_build"

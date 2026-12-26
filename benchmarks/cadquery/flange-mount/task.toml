@@ -1,0 +1,29 @@
+schema_version = "1.4"
+
+[task]
+name = "cadquery/flange-mount"
+description = "CadQuery build task: model a six-bolt mounting flange (80 mm, 8 mm thick, 20 mm bore, 6 x 6.6 mm bolt holes on 60 mm) as a CadQuery program and its watertight STL, from the read-only part spec."
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.4"
+kind = "build"
+engine = "cadquery@2.4"
+
+# A Chamber-original CadQuery task (no upstream benchmark).
+[metadata.chamber.source]
+benchmark = "chamber-cadquery"
+task = "bolted-flange/d80-6xm6"
+converter = "cadquery"
+
+[metadata.chamber.verify]
+reward_keys = ["watertight", "single_body", "diameter_score", "thickness_score", "bore_score", "bolt_count_score", "bolt_circle_score", "bolt_hole_score", "code_score", "success"]
+
+[metadata.chamber.build]
+inputs = ["input/flange_spec.json"]
+deliverables = ["flange.py", "flange.stl"]

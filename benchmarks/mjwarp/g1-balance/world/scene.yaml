@@ -1,0 +1,45 @@
+# MuJoCo Warp unitree_g1/push-recovery: a Unitree G1 caught mid-fall after a shove, joint
+# position control, on Chamber's native (GPU-vectorized) MuJoCo Warp world (no pack). Radians.
+# The episode starts in the leaning posture below (29 joints, `unitree_g1` action order:
+# left leg, right leg, waist yaw / roll / pitch, left arm, right arm). Balance is graded in
+# joint space: every hip / ankle pitch and roll and the waist roll / pitch back within
+# 0.05 rad of the level standing pose.
+instruction: Recover a level upright stance after the shove and hold it.
+control_freq: 50
+init_state:
+  robot_joints: [-0.25, 0.12, 0, 0.3, 0.28, -0.1, -0.2, -0.08, 0, 0.25, 0.22, 0.12,
+                 0, 0.1, 0.15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+cameras:
+  front: {pos: [2.0, 0.0, 1.0], lookat: [0.0, 0.0, 0.8], fovy: 45}
+  side: {pos: [0.0, -2.0, 1.0], lookat: [0.0, 0.0, 0.8], fovy: 45}
+stages:
+  - name: ankles_level
+    when:
+      all: &ankles
+        - joint_gt(left_ankle_pitch_joint, -0.05)
+        - joint_lt(left_ankle_pitch_joint, 0.05)
+        - joint_gt(left_ankle_roll_joint, -0.05)
+        - joint_lt(left_ankle_roll_joint, 0.05)
+        - joint_gt(right_ankle_pitch_joint, -0.05)
+        - joint_lt(right_ankle_pitch_joint, 0.05)
+        - joint_gt(right_ankle_roll_joint, -0.05)
+        - joint_lt(right_ankle_roll_joint, 0.05)
+  - name: hips_level
+    when:
+      all: &hips
+        - joint_gt(left_hip_pitch_joint, -0.05)
+        - joint_lt(left_hip_pitch_joint, 0.05)
+        - joint_gt(left_hip_roll_joint, -0.05)
+        - joint_lt(left_hip_roll_joint, 0.05)
+        - joint_gt(right_hip_pitch_joint, -0.05)
+        - joint_lt(right_hip_pitch_joint, 0.05)
+        - joint_gt(right_hip_roll_joint, -0.05)
+        - joint_lt(right_hip_roll_joint, 0.05)
+success:
+  all:
+    - {all: *ankles}
+    - {all: *hips}
+    - joint_gt(waist_roll_joint, -0.05)
+    - joint_lt(waist_roll_joint, 0.05)
+    - joint_gt(waist_pitch_joint, -0.05)
+    - joint_lt(waist_pitch_joint, 0.05)

@@ -1,0 +1,9 @@
+[dataset]
+name = "chamber-blender"
+version = "1.0"
+description = "Chamber 3D physical coding on headless Blender 4.2: parametric parts and stable scenes graded from the agent's .blend and STL."
+kind = "build"
+engines = ["blender@4.2"]
+default_agent = "build"
+primary_metric = "success"
+tasks = ["*"]

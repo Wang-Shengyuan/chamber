@@ -1,0 +1,74 @@
+schema_version = "1.4"
+
+[task]
+name = "chamber/custom-box-push"
+description = "Task-local world (world/world.py, no pack): push the blue box onto the green goal with a red planar pusher, then finish."
+
+[environment]
+network_mode = "no-network"
+cpus = 2
+memory_mb = 4096
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 600.0
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 120.0
+
+[metadata.chamber]
+format = "chamber/0.3"
+kind = "world"
+engine = "dummy@0.1"
+engine_lock = "sha256:1e2919f040ea614580e3f4f7a44cca6e7c7814682685a90ee17c8780b3a90514"
+
+# A hand-written example of a task-local world: no upstream benchmark, no converter.
+[metadata.chamber.source]
+benchmark = "chamber-examples"
+task = "box-push"
+
+[metadata.chamber.embodiment]
+robot = "planar_pusher"
+
+[metadata.chamber.resources]
+gpus = 0
+cpus = 2
+memory_mb = 4096
+
+[metadata.chamber.capture]
+rollout_mp4 = false
+keyframes = 4
+
+[metadata.chamber.verify]
+entry = "verify/checks.py"
+reward_keys = ["success"]
+
+[metadata.chamber.world]
+# The world class lives in this task's read-only world/ dir; no pack, no Chamber core code.
+entry = "world/world.py:BoxPushWorld"
+clock = "step"
+max_steps = 200
+blind = true
+proprio_layout = "chamber.planar.state/1"
+
+[metadata.chamber.world.seeds]
+allowed = [0, 1, 2, 3]
+default = 1
+
+[metadata.chamber.world.scene]
+config = "world/scene.yaml"
+
+[metadata.chamber.world.observe]
+cameras = ["top"]
+image_hw = [100, 100]
+
+# Planar pusher deltas through `step` / `step_chunk` (a core Chamber convention).
+[metadata.chamber.world.controls.push]
+interface = "ee_delta_pose"
+convention = "chamber.planar.delta/1"
+
+# Policy agents may only send pusher deltas.
+[metadata.chamber.world.tracks.policy]
+controls = ["push"]

@@ -1,0 +1,28 @@
+# Engine manifest: Sculta 0.1, a built-in Chamber engine. [locked] enters every task's
+# `engine_lock`; [capabilities] and [host] do not.
+id = "sculta@0.1"
+kinds = ["build"]
+description = "Sculta (wrong-nebula/sculta): a pure-Rust headless polyhedral / B-rep modeller for agents (Sculta-Pipe scripts, STL / STEP / 3MF / GLB export, a stdio MCP server)."
+
+[locked]
+# No world process. The agent and the separate verifier both get the image's `sculta` and
+# `sculta-mcp` binaries on PATH; the verifier re-checks the exported mesh itself.
+image = "ghcr.io/chamber-framework/engine-sculta:0.1"
+world_command = []
+python = "3.12"
+
+[capabilities]
+paradigm = "artifact_build"
+warm_reset = true        # Each `eval` is a fresh, millisecond-scale run: nothing to reboot.
+headless_gl = "none"     # CPU-only previews; no GPU, no GL.
+transport = "mcp_native" # `sculta-mcp --root DIR`: the engine is itself an MCP server.
+typical_vram_gb = 0.0
+deterministic_seed = true
+
+# chamber/0.4 task defaults (`EngineResources`; a task overrides any key).
+[resources]
+cpus = 2
+memory_mb = 2048
+
+[host]
+venv = "sculta"

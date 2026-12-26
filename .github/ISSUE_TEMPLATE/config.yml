@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Chamber Hub (Benchmark Suites & Adapters)
+    url: https://github.com/tsinghua-fib-lab/chamber-hub/issues
+    about: Issues specific to a benchmark adapter or task dataset in chamber-hub.
