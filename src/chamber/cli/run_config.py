@@ -261,7 +261,7 @@ class RolloutJobConfig:
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
                 "harness_runtime", "codex_multi_agent", "reasoning_effort", "api_key_file",
-                "provider_concurrency", "resume", "max_history_images",
+                "provider_concurrency", "resume", "max_history_images", "registry",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip

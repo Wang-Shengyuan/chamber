@@ -84,6 +84,122 @@ def pool(request):
     return WarmWorldPool(spec, World, GpuPool([]))
 
 
+def test_batch_preserves_siblings_and_matches_individual_physical_options():
+    async def run():
+        specs = [WorkerSpec("task")]
+        async with MultiTaskWorldPool(specs, World, GpuPool([]), sizes=11) as pool:
+            await pool.warmup({"task": 11})
+            opts = {"init_state_idx": 3}
+            siblings = GrpoGroupRequest("task", 9, 8, reset_options=opts).expand()
+            empty = RolloutRequest("task", 2, metadata={"x": 2}, reset_options={})
+            targets = [*siblings, ("task", 1, {}), empty, ("task", 3)]
+            counts = await pool.prefetch_batch(targets, {"shared": True})
+            assert counts["scheduled"] == 11 and not counts["skipped"]
+            opts["init_state_idx"] = 5
+            for seed, options in [(1, {}), (2, {}), (3, {"shared": True})] + [
+                (9, {"init_state_idx": 3})
+            ] * 8:
+                request = RolloutRequest("task", seed, reset_options=options)
+                async with pool.lease_session(request) as session:
+                    assert session.initial_observation == {"seed": seed, **options}
+            assert pool.summary()["prefetch_hits"] == 11
+
+    asyncio.run(run())
+
+
+def test_batch_validation_precedes_replacement():
+    async def run():
+        async with MultiTaskWorldPool([WorkerSpec("task")], World, GpuPool([])) as pool:
+            assert await pool.prefetch("task", 1, queue=True)
+            assert not await pool.prefetch("task", 2, queue=True)
+            for bad in (
+                ("task", 2, []),
+                ("task", []),
+                ("task", True),
+                ("task", 3, {"adapter": "x"}),
+            ):
+                with pytest.raises(ValueError):
+                    await pool.prefetch_batch([("task", 5), bad], replace=True, batch_id="new")
+                assert pool.prefetch_queue.batch_id is None
+                assert pool.summary()["prefetch_queued"] == 1
+            await pool.warmup({"task": 1})
+            async with pool.lease_session(RolloutRequest("task", 1)):
+                pass
+            assert pool.summary()["prefetch_hits"] == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_single_queue_on_release_replacement_and_close(broken):
+    async def run():
+        async with WarmWorldPool(WorkerSpec("task"), World, GpuPool([])) as pool:
+            slot = await pool.acquire()
+            assert not await pool.prefetch("task", 1)
+            assert await pool.prefetch("task", 2, queue=True)
+            assert not await pool.prefetch("task", 3, queue=True)
+            await pool.release(slot, broken=broken)
+            async with pool.lease_session(RolloutRequest("task", 2)) as session:
+                assert session.initial_observation["seed"] == 2
+                assert pool.counters.prefetched_resets == 1
+            assert await pool.prefetch("task", 4)
+            assert await pool.prefetch("task", 5, queue=True)
+        assert not pool.prefetch_queue.items and not pool.counters.prefetch_pending
+        assert not await pool.prefetch("task", 6, queue=True)
+
+    asyncio.run(run())
+
+
+def test_single_queue_wakes_when_running_reset_fails():
+    class FailOnce(World):
+        async def reset(self, seed, options):
+            if seed == 1:
+                raise RuntimeError("reset failed")
+            self.started.set()
+            return await super().reset(seed, options)
+
+    async def run():
+        async with WarmWorldPool(WorkerSpec("task"), FailOnce, GpuPool([])) as pool:
+            slot = await pool.acquire()
+            await pool.release(slot)
+            assert await pool.prefetch("task", 1)
+            assert await pool.prefetch("task", 2, queue=True)
+            await asyncio.wait_for(slot.worker.started.wait(), 2)
+            assert slot.worker.resets == [(2, {})]
+
+    asyncio.run(run())
+
+
+def test_single_queue_gives_foreground_waiter_priority():
+    async def run():
+        async with WarmWorldPool(WorkerSpec("task"), World, GpuPool([])) as pool:
+            held = await pool.acquire()
+            waiter = asyncio.create_task(pool.acquire(RolloutRequest("task", 2)))
+            await asyncio.sleep(0)
+            assert await pool.prefetch("task", 3, queue=True)
+            await pool.release(held)
+            slot = await waiter
+            await slot.worker.reset(2, {})
+            assert slot.worker.resets == [(2, {})]
+            await pool.release(slot)
+            async with pool.lease_session(RolloutRequest("task", 3)):
+                assert slot.worker.resets == [(2, {}), (3, {})]
+
+    asyncio.run(run())
+
+
+def test_bad_reset_options_never_remove_a_slot(pool):
+    async def run():
+        async with pool:
+            assert await pool.prefetch("task", 1)
+            with pytest.raises(ValueError, match="local launch"):
+                await pool.acquire(RolloutRequest("task", 1, reset_options={"adapter": "bad"}))
+            async with pool.lease_session(RolloutRequest("task", 1)) as session:
+                assert session.initial_observation == {"seed": 1}
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 def test_sibling_hits_and_actions(pool, explicit):
     async def run():

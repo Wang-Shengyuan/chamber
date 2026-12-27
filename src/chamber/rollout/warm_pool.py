@@ -16,7 +16,7 @@ from chamber.rollout.packing import (
     default_cpu_workers,
     sub_pool,
 )
-from chamber.rollout.prefetch import Foreground, PrefetchQueue, ResetLimiter
+from chamber.rollout.prefetch import Foreground, PrefetchQueue, ResetKey, ResetLimiter
 from chamber.rollout.protocol import (
     RolloutError,
     RolloutMode,
@@ -337,8 +337,10 @@ class MultiTaskWorldPool:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
-    async def prefetch(self, task_id, seed, options=None):
-        return bool((await self.prefetch_batch([(task_id, seed)], options))["scheduled"])
+    async def prefetch(self, task_id, seed, options=None, *, queue: bool = False) -> bool:
+        """True if scheduled or accepted into the bounded queue, False if dropped."""
+        counts = await self.prefetch_batch([(task_id, seed)], options, queue=queue)
+        return not counts["skipped"]
 
     def abort_all(self) -> int:
         return sum(pool.abort_all() for pool in self.pools.values())
@@ -351,16 +353,23 @@ class MultiTaskWorldPool:
             self.prefetch_queue.drain(self._slots)
 
     async def prefetch_batch(
-        self, targets, options, *, queue=False, ttl_s=300, replace=False, batch_id=None
+        self, targets, options=None, *, queue=False, ttl_s=300, replace=False, batch_id=None
     ):
-        items = [(self.pool_for(task), seed) for task, seed in targets]
+        """Preserve replicas of requests or (task, seed[, reset_options]) targets.
+
+        Each explicit options mapping replaces the shared default, including {}.
+        Resolve and copy every target before replacing any pending work.
+        """
+        items = []
+        for target in targets:
+            task, key = ResetKey.target(target, options)
+            items.append((self.pool_for(task), key))
         async with self._admission:
             if self._closed:
                 raise RolloutError("pool is closed")
             slots = None if self._waiters or self.foreground.queued else self._slots
             counts = self.prefetch_queue.submit(
                 items,
-                options,
                 slots,
                 capacity=self.size,
                 queue=queue,
@@ -576,6 +585,7 @@ class MultiTaskWorldPool:
         return sum(job.result() for job in jobs)
 
     async def _checkout(self, pool: WarmWorldPool, episode=None, vector_request=None) -> WorkerSlot:
+        key = ResetKey.request(episode)
         deadline = (
             time.monotonic() + pool.lease_timeout_s if pool.lease_timeout_s is not None else None
         )
@@ -602,11 +612,11 @@ class MultiTaskWorldPool:
                         if candidates:
                             caps = candidates[0].worker.capabilities
                             if vector_request and caps.vectorized:
-                                episode = vector_request(caps.num_envs)
+                                key = ResetKey.request(vector_request(caps.num_envs))
                             self.prefetch_queue.expire()
-                            slot = WorkerSlot.select(candidates, episode)
+                            slot = WorkerSlot.select(candidates, key)
+                            self.prefetch_queue.checkout(pool, slot, key)
                             del self._idle[id(slot)]
-                            self.prefetch_queue.checkout(pool, slot, episode)
                             slot.checkout_boot_ms = 0.0
                             return slot
                         if self._booting < self.max_parallel_boots:
@@ -665,8 +675,8 @@ class MultiTaskWorldPool:
         slot = await self._boot(pool, worker_id, lease)
         caps = slot.worker.capabilities
         if vector_request and caps.vectorized:
-            episode = vector_request(caps.num_envs)
-        self.prefetch_queue.checkout(pool, slot, episode)
+            key = ResetKey.request(vector_request(caps.num_envs))
+        self.prefetch_queue.checkout(pool, slot, key)
         self.drain_intents()
         return slot
 

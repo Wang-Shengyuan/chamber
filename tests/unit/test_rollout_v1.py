@@ -35,6 +35,21 @@ def test_codex_multi_agent_wire(enabled):
     assert remote.RolloutServer._episode_config(data.config).codex_multi_agent is enabled
 
 
+def test_remote_rejects_launch_overrides_even_without_strict_mode(monkeypatch):
+    async def run():
+        async with serving(monkeypatch, None) as (server, url):
+            assert not server.strict
+            for override in ({"adapter": "pkg.mod:World"}, {"adapter_kwargs": {"x": 1}}):
+                for extra in (override, {"config": override}, {"reset_options": override}):
+                    status, body = await remote.post_json(
+                        url + "/v1/rollout", PAYLOAD | extra, {}, 2
+                    )
+                    assert status == 400 and not body["admitted"]
+            assert not server.pool.requests
+
+    asyncio.run(run())
+
+
 def test_framework_free():
     subprocess.run(
         [

@@ -62,7 +62,7 @@ configuration. `normalize_v04` expands a concise table before strict validation:
 
 Native adapter worlds (any format; `chamber.rollout.adapters`): an upstream benchmark's own
 environment, with no `world/scene.yaml` and no engine manifest. `world.adapter` names it:
-`"gymnasium"` (`gymnasium.make(world.env_id, **world.env_kwargs)`), `"pkg.mod:factory"`
+`"gymnasium"` (`gymnasium.make(world.env_id, **world.env_kwargs)`)
 or `"<path>.py:factory"` (relative to the task dir, e.g. one `"../adapter.py:make_world"`
 at a dataset's root shared by all its tasks), called with `world.adapter_kwargs`. Such a
 world omits `world.scene` (and `engine`, which then stays None; `world.deps.docker_image`
@@ -669,7 +669,7 @@ class WorldSpec(_Strict):
     """`[metadata.chamber.world]`: an interactive simulated world (v0.1-v0.3 fields).
 
     `adapter` is a v0.1 / v0.2 `module:Class`, or a native adapter world's adapter
-    (`gymnasium`, `pkg.mod:factory`, `<path>.py:factory`; see the module docstring) with
+    (`gymnasium`, `<path>.py:factory`; see the module docstring) with
     `env_id` / `env_kwargs` (Gymnasium) or `adapter_kwargs` (a factory). `scene` may be
     omitted only by a native adapter world; at least one of `scene`, `adapter` and
     `entry` is required."""
@@ -714,10 +714,7 @@ class WorldSpec(_Strict):
         if (self.env_id or self.env_kwargs) and not gym:
             raise ValueError('world.env_id / env_kwargs need world.adapter = "gymnasium"')
         if self.adapter_kwargs and (self.adapter is None or gym):
-            raise ValueError(
-                "world.adapter_kwargs need a factory adapter (`pkg.mod:factory` or "
-                "`<path>.py:factory`)"
-            )
+            raise ValueError("world.adapter_kwargs need a factory adapter (`<path>.py:factory`)")
         return self
 
     @property

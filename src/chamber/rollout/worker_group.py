@@ -149,22 +149,22 @@ class WorkerSlot:
     def retired(self):
         return self.group is not None and self.group.retired
 
-    def matches(self, request):
+    def matches(self, key: ResetKey | None):
         if not isinstance(self.worker, PreparedWorker) or self.worker.pending is None:
             return False
         item = self.worker.intent
-        return item is not None and not item.revoked and item.key == ResetKey.request(request)
+        return item is not None and not item.revoked and item.key == key
 
     def checkout_result(self, worker=None, *, joined=False):
         worker = worker or self.worker
         return CheckoutResult(worker, 0.0 if joined else self.checkout_boot_ms, worker.worker_id)
 
     @staticmethod
-    def select(candidates, request):
+    def select(candidates, key: ResetKey | None):
         """Prefer an exact match, then a free slot without speculative work."""
         free = None
         for slot in candidates:
-            if slot.matches(request):
+            if slot.matches(key):
                 return slot
             if free is None and not (
                 isinstance(slot.worker, PreparedWorker) and slot.worker.pending is not None

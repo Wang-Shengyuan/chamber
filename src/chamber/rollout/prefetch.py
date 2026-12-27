@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import math
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -25,16 +26,35 @@ class ResetKey:
 
     @classmethod
     def of(cls, seed: int | Sequence[int], options: Mapping[str, Any] | None):
-        return cls(
-            (seed,) if isinstance(seed, int) else tuple(seed),
-            copy.deepcopy(physical_options(options)),
+        seeds = (
+            tuple(seed)
+            if isinstance(seed, Sequence) and not isinstance(seed, (str, bytes, bytearray))
+            else (seed,)
         )
+        if not seeds or any(type(s) is not int for s in seeds):
+            raise ValueError("expected an integer seed or nonempty sequence of integer seeds")
+        return cls(seeds, copy.deepcopy(physical_options(options)))
 
     @classmethod
-    def request(cls, request):
+    def request(cls, request, options=None):
         if isinstance(request, RolloutRequest):
-            return cls.of(request.reset_seeds or request.seed, request.physical_options)
+            seeds = request.seed if request.reset_seeds is None else request.reset_seeds
+            opts = request.physical_options
+            if request.reset_options is None and not opts:
+                opts = options
+            return cls.of(seeds, opts)
         return None
+
+    @classmethod
+    def target(cls, target, options):
+        if isinstance(target, RolloutRequest):
+            return target.task_dir, cls.request(target, options)
+        if not isinstance(target, (tuple, list)) or len(target) not in (2, 3):
+            raise ValueError("expected a request or (task, seed[, reset_options])")
+        task, seed = target[:2]
+        if len(target) == 3 and target[2] is not None:
+            options = target[2]
+        return task, cls.of(seed, options)
 
 
 @dataclass(eq=False)
@@ -91,9 +111,8 @@ class PrefetchQueue:
         for item in list(self.items):
             self.finish(item, "superseded")
 
-    def checkout(self, pool: WarmWorldPool, slot: WorkerSlot | None, request):
+    def checkout(self, pool: WarmWorldPool, slot: WorkerSlot | None, key: ResetKey | None):
         self.expire()
-        key = ResetKey.request(request)
         if key is None:
             return
         attached = slot.worker.intent if slot and isinstance(slot.worker, PreparedWorker) else None
@@ -115,8 +134,7 @@ class PrefetchQueue:
 
     def submit(
         self,
-        targets,
-        options,
+        targets: Sequence[tuple[WarmWorldPool, ResetKey]],
         slots,
         *,
         capacity: int,
@@ -125,6 +143,8 @@ class PrefetchQueue:
         replace=False,
         batch_id=None,
     ):
+        if not isinstance(ttl_s, (int, float)) or not math.isfinite(ttl_s) or ttl_s <= 0:
+            raise ValueError("ttl_s must be finite and positive")
         self.expire()
         pools = {p for p, _ in targets}
         if batch_id is not None and batch_id != self.batch_id:
@@ -143,10 +163,10 @@ class PrefetchQueue:
         scheduled = queued = 0
         expires = time.monotonic() + ttl_s
         waiting = sum(i.owner is None for i in self.items)
-        for pool, seed in targets:
-            if pool.cold or not pool.spec.warm_reset:
+        for pool, key in targets:
+            if not pool.can_prefetch(key):
                 continue
-            item = Intent(pool, ResetKey.of(seed, options), expires, batch_id)
+            item = Intent(pool, key, expires, batch_id)
             if slots and pool.prepare(slots(pool), item):
                 scheduled += 1
             elif queue and waiting + queued < capacity:

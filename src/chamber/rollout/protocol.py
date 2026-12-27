@@ -67,6 +67,11 @@ def _new_id(prefix: str) -> str:
 
 def physical_options(options: Mapping[str, Any] | None) -> dict[str, Any]:
     """Keep sibling order on the policy side of the reset boundary."""
+    if options is not None:
+        if not isinstance(options, Mapping):
+            raise ValueError("reset options must be a mapping")
+        if "adapter" in options or "adapter_kwargs" in options:
+            raise ValueError("adapter overrides are local launch options only")
     return {k: v for k, v in (options or {}).items() if k != "group_index"}
 
 

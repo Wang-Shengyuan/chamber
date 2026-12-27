@@ -1,11 +1,48 @@
 """Write-ahead rollout plan and append-only journal, owned by the scheduler event loop."""
 
 import json
+import subprocess
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from chamber import __version__
+from chamber.registry import MARKER_FILE, HubClient, HubError
 from chamber.scoring import episode_key, read_records
 from chamber.spec.dataset import load_dataset, read_source
+
+
+def _dataset_commit(root, dataset, registry):
+    """Prefer the materialized Hub revision. Never fetch a registry for provenance."""
+    if dataset:
+        for parent in (root, *root.parents):
+            marker = parent / MARKER_FILE
+            if marker.is_file():
+                with suppress(OSError, ValueError):
+                    entry = json.loads(marker.read_text())
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("name") == dataset.name
+                        and entry.get("version") == dataset.version
+                    ):
+                        return entry.get("commit") or entry.get("git_commit_id")
+                break
+        with suppress(HubError):
+            hub = HubClient.from_env(registry, offline=True)
+            if hub:
+                entry = hub.entry(dataset.ref)
+                path = hub.local_path(entry)
+                if entry.git_commit_id and path and path.resolve() == root:
+                    return entry.git_commit_id
+    with suppress(OSError, subprocess.SubprocessError):
+        return subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).strip()
+    return None
 
 
 class Checkpoint:
@@ -15,6 +52,8 @@ class Checkpoint:
         manifest = out / "manifest.json"
         self.tasks = {}
         datasets = {}
+        commits = {}
+        task_commits = {}
         for request in requests:
             path = Path(request.task_dir).resolve()
             if path in self.tasks:
@@ -23,7 +62,11 @@ class Checkpoint:
             config = source.root / "dataset.toml"
             if config not in datasets:
                 datasets[config] = load_dataset(config) if config.is_file() else None
+                commits[config] = _dataset_commit(
+                    source.root, datasets[config], opts.get("registry")
+                )
             ds = datasets[config]
+            task_commits[str(path)] = commits[config]
             meta = source.data.get("metadata", {}).get("chamber", {})
             self.tasks[path] = {
                 "task_id": source.data.get("task", {}).get("name") or path.name,
@@ -44,11 +87,16 @@ class Checkpoint:
             "harness": opts.get("policy", "random"),
         }
         items = [self.item(req) for req in requests]
+        if len(commits) > 1:
+            for item in items:
+                item["dataset_commit"] = task_commits[item["task_path"]]
         harnesses = {item.get("harness", self.context["harness"]) for item in items}
         if len(harnesses) == 1:
             self.context["harness"] = harnesses.pop()
         plan = {
             **self.context,
+            "chamber_version": __version__,
+            "dataset_commit": next(iter(commits.values())) if len(commits) == 1 else None,
             "harness_runtime": opts.get("harness_runtime"),
             "reasoning_effort": opts.get("reasoning_effort"),
             "episodes": items,

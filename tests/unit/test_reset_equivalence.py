@@ -158,7 +158,7 @@ def test_changed_warm_pid_fails_probe():
     asyncio.run(run())
 
 
-def test_runtime_cli_with_real_worker_processes(tmp_path):
+def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
     task = make_slider_suite(tmp_path) / "slide-a"
     actions = tmp_path / "actions.json"
     actions.write_text("[[1], [1]]")
@@ -168,3 +168,14 @@ def test_runtime_cli_with_real_worker_processes(tmp_path):
     report = json.loads(result.stdout)
     assert report["passed"] and report["warm_pid"] > 0
     assert CliRunner().invoke(app, [*args, "--reset-options", "[]"]).exit_code == 1
+    assert CliRunner().invoke(app, [*args, "--adapter-kwargs", "[]"]).exit_code == 1
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    (tmp_path / "custom").mkdir()
+    (tmp_path / "custom/world.py").write_text(
+        (task.parent / "adapter.py").read_text()
+        + "\ndef test_factory(target, speed):\n    return Slider(target, speed)\n"
+    )
+    override = ["--adapter", "custom.world:test_factory", "--adapter-kwargs", '{"speed":0.2}']
+    result = CliRunner().invoke(app, [*args, *override])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert json.loads(result.stdout)["passed"]

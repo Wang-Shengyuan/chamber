@@ -70,6 +70,8 @@ class WorkerSpec:
         allow_shared_proc: bool = False,
         world_python: str | os.PathLike[str] | None = None,
         world_python_map: Mapping[str, str] | None = None,
+        adapter: str | None = None,
+        adapter_kwargs: Mapping[str, Any] | None = None,
         reset_timeout_s: float | None = None,
         **overrides: Any,
     ) -> "WorkerSpec":
@@ -89,6 +91,11 @@ class WorkerSpec:
         Capacity comes from task or dataset defaults. Explicit reset timeouts win over
         `$CHAMBER_RESET_TIMEOUT_S`, then dataset `[runtime]` defaults. Native and EFE tasks
         default to 300 seconds for reset, other tasks use the worker's call timeout.
+
+        Trusted local callers can select a native `adapter` (task-relative file or
+        installed `pkg.mod:factory`) and override `adapter_kwargs` at launch. Ranges
+        may only narrow. For RL trajectories beyond the official horizon, pass
+        `WorkerSpec.from_task(task_dir, max_steps=2500)` directly.
         """
         from chamber.rollout.wire import resolve_reset_timeout
 
@@ -98,9 +105,13 @@ class WorkerSpec:
             if key in runtime:
                 overrides.setdefault(key, runtime[key])
         overrides.setdefault("required_env", tuple(runtime.get("required_env", ())))
-        adapter = isinstance(task, (ExternalEFE, AdapterWorld))
-        if adapter or "reset_timeout_s" in runtime:
-            default = runtime.get("reset_timeout_s", 300.0 if adapter else 120.0)
+        if (adapter is not None or adapter_kwargs is not None) and not isinstance(
+            task, AdapterWorld
+        ):
+            raise ValueError("adapter overrides require a native adapter task")
+        external = isinstance(task, (ExternalEFE, AdapterWorld))
+        if external or "reset_timeout_s" in runtime:
+            default = runtime.get("reset_timeout_s", 300.0 if external else 120.0)
             overrides["reset_timeout_s"] = resolve_reset_timeout(reset_timeout_s, default)
         if isinstance(task, ExternalEFE):
             # An upstream EFE task: its own image runs `chamber.rollout.workers.efe`.
@@ -123,6 +134,8 @@ class WorkerSpec:
         if isinstance(task, AdapterWorld):
             return cls._native(
                 task,
+                adapter=adapter,
+                adapter_kwargs=adapter_kwargs,
                 name=name,
                 sandbox=sandbox,
                 num_envs=num_envs,
@@ -186,6 +199,8 @@ class WorkerSpec:
         cls,
         task: AdapterWorld,
         *,
+        adapter: str | None,
+        adapter_kwargs: Mapping[str, Any] | None,
         name: str | None,
         sandbox: str,
         num_envs: int,
@@ -198,7 +213,9 @@ class WorkerSpec:
     ) -> "WorkerSpec":
         """A native adapter task's recipe (`chamber.rollout.adapters.task`)."""
         from chamber.rollout.adapters.task import (
+            BOUND_KEYS,
             NATIVE_ENGINE,
+            merge_adapter_kwargs,
             native_worker_launch,
             world_python,
         )
@@ -207,8 +224,16 @@ class WorkerSpec:
         cost = vram_per_env_gb or task.runtime.get("vram_per_env_gb", 0.0)
         res = task.meta.resources
         gpus = max(1, res.gpus) if res.vram_gb > 0 else res.gpus
+        kwargs = merge_adapter_kwargs(task.meta.world.adapter_kwargs, adapter_kwargs)
+        bounds = {key: kwargs[key] for key in BOUND_KEYS if key in kwargs}
+        options = merge_adapter_kwargs(bounds, overrides.get("options"))
+        # A narrower probe range must also constrain the actual constructor.
+        for key in bounds:
+            kwargs[key] = options[key] = list(options[key])
         launch = native_worker_launch(
             task,
+            adapter=adapter,
+            adapter_kwargs=kwargs,
             sandbox=sandbox,
             python=python,
             unshare_net=unshare_net,
@@ -239,8 +264,7 @@ class WorkerSpec:
             "warm_reset": True,
         }
         fields.update(overrides)
-        if bounds := task.meta.world.adapter_kwargs.get("allowed_init_range"):
-            fields["options"] = {"allowed_init_range": bounds, **fields.get("options", {})}
+        fields["options"] = options
         return cls(**fields)
 
     def cpu_only(self) -> "WorkerSpec":

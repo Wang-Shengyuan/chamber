@@ -8,7 +8,8 @@ cold per-episode workers (`--mode eval`). Chamber never names the benchmark:
 
 * `adapter = "gymnasium"`: zero glue. `gymnasium.make(env_id, **env_kwargs)`
   (`chamber.rollout.adapters.gymnasium.GymnasiumAdapter`), imported in the worker only.
-* `adapter = "pkg.mod:factory"` / `"<path>.py:factory"`: one thin adapter per benchmark.
+* `adapter = "<path>.py:factory"`: one thin adapter per benchmark. Only trusted
+  local launch overrides may select an installed `pkg.mod:factory`.
   A file path is relative to the task dir and must stay inside the dataset root (the
   nearest ancestor with a `dataset.toml`), so a suite ships ONE `adapter.py` at its root
   and every task says `adapter = "../adapter.py:make_world"` with its own
@@ -90,7 +91,7 @@ def dataset_root(task_dir: str | os.PathLike[str], *, levels: int | None = None)
 def split_ref(spec: str) -> tuple[str, str]:
     """`"<module or path>:<attr>"` -> `(target, attr)`; raises `AdapterError`."""
     target, sep, attr = spec.rpartition(":")
-    if not sep or not target or not attr or not attr.replace("_", "a").isalnum():
+    if not sep or not target or not attr.isidentifier():
         raise AdapterError(
             f"adapter {spec!r} must be `gymnasium`, `pkg.mod:factory` or `<path>.py:factory`"
         )
@@ -98,13 +99,19 @@ def split_ref(spec: str) -> tuple[str, str]:
 
 
 def adapter_file(
-    spec: str, task_dir: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
+    spec: str,
+    task_dir: str | os.PathLike[str],
+    root: str | os.PathLike[str] | None = None,
+    *,
+    allow_module: bool = False,
 ) -> Path | None:
     """The file of a `<path>.py:factory` reference (checked inside `root`), else None."""
     if spec == GYMNASIUM:
         return None
     target, _ = split_ref(spec)
     if not target.endswith(".py"):
+        if not allow_module or not all(part.isidentifier() for part in target.split(".")):
+            raise AdapterError(f"adapter {spec!r}: module imports require a trusted local override")
         return None
     if os.path.isabs(target):
         raise AdapterError(f"adapter {spec!r}: the file path must be relative to the task dir")
@@ -150,6 +157,7 @@ def load_adapter(
     env_id: str | None = None,
     env_kwargs: Mapping[str, Any] | None = None,
     root: str | os.PathLike[str] | None = None,
+    allow_module: bool = False,
 ) -> Any:
     """Instantiate the adapter `spec` names (see the module docstring)."""
     if spec == GYMNASIUM:
@@ -161,7 +169,7 @@ def load_adapter(
             env_id, env_kwargs=env_kwargs, num_envs=num_envs, vector_kwargs=vector_kwargs
         )
     target, attr = split_ref(spec)
-    path = adapter_file(spec, task_dir, root)
+    path = adapter_file(spec, task_dir, root, allow_module=allow_module)
     module = _load_file(path) if path is not None else importlib.import_module(target)
     try:
         factory = getattr(module, attr)

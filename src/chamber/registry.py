@@ -62,7 +62,7 @@ class HubError(LookupError):
     """A registry is unreadable, or a dataset is unknown or cannot be materialized."""
 
 
-def build_registry(hub_root: Path) -> list[dict[str, Any]]:
+def build_registry(hub_root: Path, *, commit: str | None = None) -> list[dict[str, Any]]:
     """Build Harbor entries with canonical task paths and an optional public Git origin."""
     root = Path(hub_root).resolve()
     # Keep publication independent of the contributor's fork, SSH remote or checkout SHA.
@@ -70,12 +70,21 @@ def build_registry(hub_root: Path) -> list[dict[str, Any]]:
     origin = {}
     if config.is_file():
         try:
-            url = tomllib.loads(config.read_text()).get("git_url")
+            settings = tomllib.loads(config.read_text())
+            url = settings.get("git_url")
+            if commit is None:
+                commit = settings.get("commit")
         except (OSError, ValueError) as exc:
             raise HubError(f"{config}: {exc}") from exc
         if not isinstance(url, str) or not url.strip():
             raise HubError(f"{config}: expected a non-empty git_url")
         origin = {"git_url": url}
+    if commit is not None:
+        if not isinstance(commit, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{7,40}|[0-9a-fA-F]{64}", commit
+        ):
+            raise HubError("commit must be a Git commit SHA")
+        origin["git_commit_id"] = commit.lower()
     entries = []
     seen = set()
     for path in sorted(root.rglob(DATASET_FILE)):
@@ -105,8 +114,10 @@ def build_registry(hub_root: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def write_registry(hub_root: Path, output: Path | None = None, *, check: bool = False) -> str:
-    entries = build_registry(hub_root)
+def write_registry(
+    hub_root: Path, output: Path | None = None, *, check: bool = False, commit: str | None = None
+) -> str:
+    entries = build_registry(hub_root, commit=commit)
     target = output or hub_root / REGISTRY_FILE
     rendered = json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
     if check:

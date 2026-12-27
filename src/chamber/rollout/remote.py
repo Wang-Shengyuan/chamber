@@ -517,6 +517,8 @@ class RolloutServer:
             raise ValueError("agent sessions require serve-rollout --scalar")
 
     def _validate(self, payload):
+        if {"adapter", "adapter_kwargs", "reset_options"} & payload.keys():
+            raise ValueError("local worker options are not accepted over HTTP")
         if self.strict and "task_dir" in payload and ({"dataset", "task_id"} & payload.keys()):
             raise ValueError("conflicting selectors")
         if self.strict and payload.keys() - RolloutInput.model_fields.keys():

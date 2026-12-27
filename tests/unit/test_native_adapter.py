@@ -29,11 +29,12 @@ from chamber.rollout.adapters.task import (
     native_worker_launch,
 )
 from chamber.rollout.adapters.worker import AdapterHandler, png_rgb, to_frame
+from chamber.rollout.episode import world_broken
 from chamber.rollout.protocol import RolloutRequest
 from chamber.rollout.session_bridge import WarmWorldBridge, install_client
 from chamber.rollout.task_env import load_task_launch
 from chamber.rollout.warm_pool import WarmWorldPool, WorkerSpec, subprocess_worker_factory
-from chamber.rollout.wire import SubprocessWorldWorker
+from chamber.rollout.wire import InvalidActionError, SubprocessWorldWorker, WorkerCallError
 from chamber.spec.schema import ChamberMeta, WorldSpec
 
 runner = CliRunner()
@@ -462,6 +463,105 @@ class World:
     asyncio.run(run())
     if fast_exit:
         assert log.read_text().endswith("closed logged")
+
+
+@pytest.mark.parametrize("tool", [False, True])
+@pytest.mark.parametrize(
+    "count,error", [(0, InvalidActionError), (2, InvalidActionError), (0, ValueError)]
+)
+def test_command_failures_only_retry_explicit_preflight_errors(tool, count, error):
+    class World:
+        def tool_capabilities(self):
+            return ["move"]
+
+        def commands(self, action):
+            yield from range(count)
+            raise error("rejected")
+
+        def step(self, action):
+            return {}, 0, False, False, {}
+
+        def execute_command(self, name, args, limit):
+            for tick in self.commands(args):
+                yield self.step(tick)
+
+    handler = AdapterHandler(World(), max_steps=10)
+    handler.agent_session = tool
+    action = {"_chamber_tool": "move", "arguments": {}} if tool else {}
+    with pytest.raises(WorkerCallError, match="rejected") as failed:
+        handler.step(action)
+    retry = count == 0 and error is InvalidActionError
+    assert failed.value.applied_steps == handler.steps == count
+    assert failed.value.error_kind == ("invalid_action" if retry else "env_unstable")
+    assert failed.value.retryable == retry
+    assert world_broken(failed.value) != retry
+
+
+def test_zero_tick_receipts_are_per_action_and_keep_success():
+    class World:
+        fresh = False
+
+        def commands(self, count):
+            return range(count)
+
+        def step(self, action):
+            info = {"success": True, "receipt": {"tick": 1}}
+            return {"info": info}, 0, False, False, info
+
+        def render_snapshot(self):
+            return {"info": {"receipt": {"tick": 0}}} if self.fresh else {}
+
+    worker = AdapterHandler(World(), max_steps=10)
+    assert worker.step(1)["info"]["receipt"] == {"tick": 1}
+    assert worker.step(0)["info"] == {"success": True}
+    result = worker.step_chunk([1, 0])
+    assert result["info"] == {"success": True} and result["applied_steps"] == 1
+    worker.adapter.fresh = True
+    result = worker.step(0)
+    assert result["applied_steps"] == 0
+    assert result["info"] == {"success": True, "receipt": {"tick": 0}}
+
+
+@pytest.mark.parametrize("key", ["allowed_init_range", "allowed_seed_range"])
+def test_trusted_overrides_preserve_task_bounds(tmp_path, key):
+    task = write_native_task(
+        tmp_path,
+        "bounded",
+        f'adapter = "adapter.py:World"\nadapter_kwargs = {{ {key} = [2, 7], name = "base" }}',
+    )
+    spec = WorkerSpec.from_task(
+        task,
+        adapter="local.world:TestWorld",
+        adapter_kwargs={key: [3, 4], "depth": False},
+        max_steps=2500,
+    )
+    config = json.loads(spec.command[spec.command.index("--config") + 1])
+    assert config["adapter"] == "local.world:TestWorld" and config["max_steps"] == 2500
+    assert config["adapter_kwargs"] == {key: [3, 4], "depth": False, "name": "base"}
+    assert spec.options[key] == [3, 4]
+    assert WorkerSpec.from_task(task).options[key] == [2, 7]
+    narrow = WorkerSpec.from_task(task, options={key: (4, 4)})
+    config = json.loads(narrow.command[narrow.command.index("--config") + 1])
+    assert narrow.options[key] == config["adapter_kwargs"][key] == [4, 4]
+    for bad in (None, [1, 5], [4, 8], [4, 3], [True, 5], [2], "2,4"):
+        with pytest.raises(ValueError, match=key):
+            WorkerSpec.from_task(task, adapter_kwargs={key: bad})
+    with pytest.raises(ValueError, match=key):
+        WorkerSpec.from_task(task, adapter_kwargs={key: [3, 4]}, options={key: [2, 7]})
+    for ref in ("../escape.py:World", "/tmp/escape.py:World", "../escape:World"):
+        with pytest.raises(AdapterError):
+            WorkerSpec.from_task(task, adapter=ref)
+    dotted = write_native_task(tmp_path, "untrusted", 'adapter = "local.world:TestWorld"')
+    with pytest.raises(AdapterError, match="trusted"):
+        WorkerSpec.from_task(dotted)
+
+
+@pytest.mark.parametrize("key", ["adapter", "adapter_kwargs"])
+def test_adapter_overrides_cannot_enter_reset_options(key):
+    with pytest.raises(ValueError, match="local launch"):
+        AdapterHandler(object(), max_steps=1).reset(0, {key: {}})
+    with pytest.raises(ValueError, match="local launch"):
+        _ = RolloutRequest("task", 0, reset_options={key: {}}).physical_options
 
 
 @pytest.mark.parametrize("limit,terminal", [(3, False), (5, True)])

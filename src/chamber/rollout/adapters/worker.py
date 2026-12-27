@@ -584,6 +584,8 @@ class AdapterHandler:
         return self._begin(seed, raw)
 
     def _session_options(self, opts):
+        if "adapter" in opts or "adapter_kwargs" in opts:
+            raise ValueError("adapter overrides are local launch options only")
         self.controller = None
         if name := opts.pop("_chamber_controller", None):
             from importlib import import_module
@@ -640,9 +642,9 @@ class AdapterHandler:
             if not applied:
                 raise InvalidActionError("command produced no motion")
             obs = self._obs(raw, refresh="images" not in raw)
-        except InvalidActionError:
-            raise
         except Exception as exc:
+            if not applied and isinstance(exc, InvalidActionError):
+                raise
             raise WorkerCallError(
                 str(exc), error_kind="env_unstable", applied_steps=applied
             ) from exc
@@ -668,13 +670,16 @@ class AdapterHandler:
         reward, applied, raw = 0.0, 0, None
         refresh = False
         chunk = [] if self.terminal else chunk[: max(0, self.max_steps - self.steps)]
+        use_commands = bool(chunk) and (self.controller is not None or callable(self.commands))
         if spans is not None:
             started = time.monotonic()
         try:
-            if chunk and (self.controller or callable(self.commands)):
+            if use_commands:
                 # A closed-loop controller needs current proprioception after every
                 # native step. Keep that feedback on the worker and render once.
                 for action in chunk:
+                    self.last_info.pop("receipt", None)
+                    before = applied
                     ticks = (
                         self.controller.commands(self.adapter, action)
                         if self.controller
@@ -696,7 +701,14 @@ class AdapterHandler:
                             break
                     if self.terminal:
                         break
-                if self.render_flag:
+                if applied == before:
+                    # Keep the last sensors but never replay a previous tick's info.
+                    if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], Mapping):
+                        raw = raw[0]
+                    if isinstance(raw, Mapping):
+                        raw = {k: v for k, v in raw.items() if k != "info"}
+                    refresh = callable(getattr(self.adapter, "render_snapshot", None))
+                if self.render_flag or refresh:
                     self.pace()
                     refresh = True
             elif chunk and callable(self.native_chunk):
@@ -742,6 +754,8 @@ class AdapterHandler:
                 elapsed = (time.monotonic() - observed) * 1000
                 spans["adapter_observe_ms"] = elapsed - spans["adapter_render_ms"]
         except Exception as exc:
+            if use_commands and not applied and isinstance(exc, InvalidActionError):
+                raise
             raise WorkerCallError(
                 f"{type(exc).__name__}: {exc}", error_kind="env_unstable", applied_steps=applied
             ) from exc
@@ -996,6 +1010,7 @@ def build_handler(config: Mapping[str, Any]) -> AdapterHandler:
         env_id=config.get("env_id"),
         env_kwargs=config.get("env_kwargs") or {},
         root=config.get("root"),
+        allow_module=config.get("allow_module", False),
     )
     from chamber.rollout.pacing import RenderPacer
 

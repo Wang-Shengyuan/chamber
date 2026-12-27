@@ -14,12 +14,15 @@ from threading import Thread
 import pytest
 from typer.testing import CliRunner
 
+from chamber import __version__
 from chamber import registry as hub
+from chamber.cli.checkpoint import Checkpoint
 from chamber.cli.main import app
 from chamber.datasets import DatasetError, DatasetRegistry, load_dataset, resolve_dataset
 from chamber.registry import HubClient, HubError, HubRegistry
 from chamber.rollout.adapters import adapter_file
 from chamber.rollout.adapters.task import native_world_config
+from chamber.rollout.protocol import RolloutRequest
 from tests.unit.test_native_adapter import SUITE_ADAPTER, make_slider_suite, write_native_task
 
 runner = CliRunner()
@@ -70,6 +73,59 @@ def hub_git_repo(tmp_path: Path) -> tuple[Path, str, str]:
 
 
 # --------------------------------------------------------------------------- registry.json
+
+
+def test_release_catalog_pinning_and_manifest_resume(tmp_path):
+    root = tmp_path / "hub"
+    suite = make_slider_suite(root)
+    args = ["datasets", "registry", str(root)]
+    url = 'git_url = "https://example.org/demo.git"\n'
+    (root / "registry.toml").write_text(url)
+    first, second = "a" * 40, "b" * 40
+    assert runner.invoke(app, args + ["--commit", first]).exit_code == 0
+    assert runner.invoke(app, args + ["--commit", first, "--check"]).exit_code == 0
+    assert runner.invoke(app, args + ["--commit", second, "--check"]).exit_code != 0
+    assert runner.invoke(app, args + ["--commit", "main"]).exit_code != 0
+    assert HubClient(root).entry(suite.name).git_commit_id == first
+    opts = {"out": tmp_path, "registry": root}
+    requests = [RolloutRequest(suite / "slide-a", 1)]
+    Checkpoint(opts, requests)
+    plan = json.loads((tmp_path / "manifest.json").read_text())
+    assert plan["chamber_version"] == __version__ and plan["dataset_commit"] == first
+    Checkpoint(dict(opts, resume=True), requests)
+    (root / "registry.toml").write_text(url + f'commit = "{second}"\n')
+    assert runner.invoke(app, args).exit_code == 0
+    assert runner.invoke(app, args + ["--check"]).exit_code == 0
+    with pytest.raises(ValueError, match="original manifest"):
+        Checkpoint(dict(opts, resume=True), requests)
+
+
+@needs_git
+def test_local_and_materialized_dataset_provenance(tmp_path):
+    bare, first, second = hub_git_repo(tmp_path)
+    root = tmp_path / "hub-src"
+    path = "benchmarks/slider-suite"
+    reg = write_registry(
+        tmp_path / "catalog",
+        [
+            dict(
+                name="slider-suite",
+                version="1.0",
+                path=path,
+                git_url=bare.as_uri(),
+                git_commit_id=first,
+            )
+        ],
+    )
+    cached = HubClient(reg).resolve("slider-suite")
+    assert not (cached.parents[1] / ".git").exists()
+    for suite, expected in [
+        (root / path, second),
+        (cached, first),
+        (make_slider_suite(tmp_path), None),
+    ]:
+        Checkpoint({"out": tmp_path}, [RolloutRequest(suite / "slide-a", 1)])
+        assert json.loads((tmp_path / "manifest.json").read_text())["dataset_commit"] == expected
 
 
 @pytest.mark.parametrize("harbor_list", [True, False])

@@ -32,7 +32,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from chamber.rollout.adapters import adapter_file
+from chamber.rollout.adapters import GYMNASIUM, adapter_file
 from chamber.spec.dataset import DATASET_FILE, dataset_runtime
 from chamber.spec.resolve import AdapterWorld, TaskInput, resolve_task
 
@@ -75,14 +75,52 @@ def _cameras(meta: Any) -> list[str]:
     return list(observe.cameras) if explicit else [DEFAULT_CAMERA]
 
 
-def native_world_config(task_dir: TaskInput) -> dict[str, Any]:
+BOUND_KEYS = ("allowed_init_range", "allowed_seed_range")
+
+
+def merge_adapter_kwargs(
+    defaults: Mapping[str, Any], overrides: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Merge local launch settings without relaxing a dataset's inclusive bounds."""
+    if overrides is not None and not isinstance(overrides, Mapping):
+        raise ValueError("adapter_kwargs must be a mapping")
+    result = {}
+    for source in (defaults, overrides or {}):
+        for key in BOUND_KEYS:
+            if key not in source:
+                continue
+            parent = result.get(key)
+            bounds = source[key]
+            if (
+                not isinstance(bounds, (tuple, list))
+                or len(bounds) != 2
+                or any(type(i) is not int for i in bounds)
+                or bounds[0] > bounds[1]
+                or (parent and (bounds[0] < parent[0] or bounds[1] > parent[1]))
+            ):
+                raise ValueError(f"{key} must be an inclusive range within the existing bounds")
+        result.update(source)
+    return result
+
+
+def native_world_config(
+    task_dir: TaskInput,
+    *,
+    adapter: str | None = None,
+    adapter_kwargs: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """The worker's `--config` (host paths)."""
     task = _native(task_dir)
     source, root, meta = task.path, task.source.root, task.meta
     w = meta.world
-    adapter_file(w.adapter, source, root)  # Fails early when it escapes the dataset root.
+    ref = w.adapter if adapter is None else adapter
+    path = adapter_file(ref, source, root, allow_module=adapter is not None)
+    kwargs = merge_adapter_kwargs(w.adapter_kwargs, adapter_kwargs)
+    if ref == GYMNASIUM and (kwargs or not w.env_id):
+        raise ValueError("gymnasium requires env_id and does not accept adapter_kwargs")
     return {
-        "adapter": w.adapter,
+        "adapter": ref,
+        "allow_module": path is None and ref != GYMNASIUM,
         "max_envs": task.runtime.get("max_envs", 1),
         "warm_reset": task.runtime.get("warm_reset", True),
         "vram_per_env_gb": task.runtime.get("vram_per_env_gb", 0.0),
@@ -92,7 +130,7 @@ def native_world_config(task_dir: TaskInput) -> dict[str, Any]:
         "cpu_threads": task.runtime.get("cpu_threads"),
         "task_dir": str(source),
         "root": str(root),
-        "adapter_kwargs": dict(w.adapter_kwargs),
+        "adapter_kwargs": kwargs,
         "env_id": w.env_id,
         "env_kwargs": dict(w.env_kwargs),
         "max_steps": int(w.max_steps),
@@ -165,6 +203,8 @@ def _docker_available() -> bool:
 def native_worker_launch(
     task_dir: TaskInput,
     *,
+    adapter: str | None = None,
+    adapter_kwargs: Mapping[str, Any] | None = None,
     sandbox: str = "auto",
     python: str | os.PathLike[str] | None = None,
     unshare_net: bool = False,
@@ -187,7 +227,7 @@ def native_worker_launch(
             f"sandbox must be one of {NATIVE_SANDBOXES} for native adapter tasks, got {sandbox!r}"
         )
     task = _native(task_dir)
-    config = native_world_config(task)
+    config = native_world_config(task, adapter=adapter, adapter_kwargs=adapter_kwargs)
     if not 1 <= num_envs <= config["max_envs"]:
         raise ValueError(f"num_envs must be in [1, {config['max_envs']}], got {num_envs}")
     config["num_envs"] = num_envs

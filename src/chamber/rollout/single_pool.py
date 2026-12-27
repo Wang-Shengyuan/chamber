@@ -44,7 +44,7 @@ from chamber.rollout.packing import (
     require_workers,
     sub_pool,
 )
-from chamber.rollout.prefetch import Intent, PrefetchQueue, PreparedWorker, ResetLimiter
+from chamber.rollout.prefetch import Intent, PrefetchQueue, PreparedWorker, ResetKey, ResetLimiter
 from chamber.rollout.protocol import (
     ROLLOUT_MODES,
     RolloutError,
@@ -218,7 +218,8 @@ class WarmWorldPool:
         self.live = live
         self._teardowns: set[asyncio.Task] = set()
         self._owns_queue = prefetch_queue is None
-        self.prefetch_queue = prefetch_queue or PrefetchQueue()
+        self.prefetch_queue = prefetch_queue or PrefetchQueue(self._drain_intents)
+        self._waiting = 0
         self.counters = PoolCounters()
         self.reset_limiter = limiter or ResetLimiter(max_parallel_resets)
         self.boot_gate = boot_gate or BootGate(max_parallel_boots_per_gpu)
@@ -389,7 +390,9 @@ class WarmWorldPool:
         if before is None:
             cal.fall_back(f"vram_reader gave no reading of GPU {gpu}: static plan")
             return slot
-        bounds = self.spec.options.get("allowed_init_range")
+        bounds = self.spec.options.get("allowed_init_range") or self.spec.options.get(
+            "allowed_seed_range"
+        )
         seed = self.spec.options.get("init_state_idx", bounds[0] if bounds else 0)
         try:
             if getattr(slot.worker.capabilities, "vectorized", False):
@@ -535,10 +538,13 @@ class WarmWorldPool:
                 raise RolloutError(
                     f"{len(errors)}/{self.size} workers failed to boot: {errors[0]!r}"
                 ) from errors[0]
+            self._drain_intents()
         return self
 
     async def close(self) -> None:
         self._closed = True
+        if self._owns_queue:
+            self.prefetch_queue.clear()
         await wait_cleanup(asyncio.create_task(self._shutdown()))
 
     async def _shutdown(self) -> None:
@@ -569,16 +575,28 @@ class WarmWorldPool:
             self._wrap(slot)
         return slot
 
+    @staticmethod
+    def _supports(slot, key):
+        caps = slot.worker.capabilities
+        return (
+            not slot.retired
+            and caps.warm_reset
+            and caps.replayable
+            and len(key.seeds) <= (caps.num_envs if caps.vectorized else 1)
+        )
+
+    def can_prefetch(self, key: ResetKey) -> bool:
+        if self.cold or self._closed or self._dead or not self.spec.warm_reset:
+            return False
+        if not self._live:
+            return len(key.seeds) <= self.spec.num_envs
+        return any(self._supports(s, key) for s in self._live.values())
+
     def prepare(self, slots, item: Intent) -> bool:
-        if self.cold or self.mode != "rl" or self._closed or not self.spec.warm_reset:
+        if self._closed:
             return False
         for slot in slots:
-            caps = slot.worker.capabilities
-            if slot.retired or not caps.warm_reset or not caps.replayable:
-                continue
-            if not 0 < len(item.key.seeds) <= (caps.num_envs if caps.vectorized else 1):
-                continue
-            if self._wrap(slot).prepare(item):
+            if self._supports(slot, item.key) and self._wrap(slot).prepare(item):
                 return True
         return False
 
@@ -590,8 +608,22 @@ class WarmWorldPool:
             if (s := self._idle.get_nowait()) is not None and not s.retired
         ]
 
-    async def prefetch(self, task_id, seed, options=None):
-        """Schedule a reset on an idle slot. Pass a seed sequence for a batch."""
+    def _idle_slots(self, _pool):
+        slots = self._available()
+        for slot in slots:
+            self._idle.put_nowait(slot)
+        return slots
+
+    def _drain_intents(self):
+        if (
+            self._owns_queue
+            and not (self._waiting or self._closed or self._dead)
+            and self.prefetch_queue.items
+        ):
+            self.prefetch_queue.drain(self._idle_slots)
+
+    async def prefetch(self, task_id, seed, options=None, *, queue: bool = False) -> bool:
+        """True if scheduled or queued, False if dropped. A seed sequence selects a batch."""
         if self._closed or self.cold or self._dead:
             return False
         if (
@@ -600,16 +632,18 @@ class WarmWorldPool:
             and task_key(task_id) != task_key(self.spec.task_dir)
         ):
             return False
+        key = ResetKey.of(seed, options)
         await self.start()
+        if self._closed or self._dead:
+            return False
         self._prefetch_used = True
-        slots = self._available()
-        for slot in slots:
-            self._idle.put_nowait(slot)
-        return bool(
-            self.prefetch_queue.submit(
-                [(self, seed)], options, lambda _: slots, capacity=self.size
-            )["scheduled"]
+        counts = self.prefetch_queue.submit(
+            [(self, key)],
+            None if self._waiting else self._idle_slots,
+            capacity=self.size,
+            queue=queue,
         )
+        return not counts["skipped"]
 
     def lease_session(
         self, request: RolloutRequest
@@ -646,23 +680,28 @@ class WarmWorldPool:
             except BaseException:
                 self._eval_slots.release()
                 raise
-        slot = await self._idle.get()
-        while slot is not None and slot.retired:
+        key = ResetKey.request(request)
+        self._waiting += 1
+        try:
             slot = await self._idle.get()
-        if slot is None:
-            self._idle.put_nowait(None)  # Cascade wake-up to any other waiters.
-            raise self._dead or RolloutError("pool is closed")
-        if self._prefetch_used and request is not None and not self._closed and not self._dead:
-            others = self._available()
-            candidates = [slot, *others]
-            if vector_request and slot.worker.capabilities.vectorized:
-                request = vector_request(slot.worker.capabilities.num_envs)
-            self.prefetch_queue.expire()
-            slot = WorkerSlot.select(candidates, request)
-            self.prefetch_queue.checkout(self, slot, request)
-            for other in candidates:
-                if other is not slot:
-                    self._idle.put_nowait(other)
+            while slot is not None and slot.retired:
+                slot = await self._idle.get()
+            if slot is None:
+                self._idle.put_nowait(None)  # Cascade wake-up to any other waiters.
+                raise self._dead or RolloutError("pool is closed")
+            if self._prefetch_used and request is not None and not self._closed and not self._dead:
+                candidates = [slot, *self._available()]
+                if vector_request and slot.worker.capabilities.vectorized:
+                    key = ResetKey.request(vector_request(slot.worker.capabilities.num_envs))
+                self.prefetch_queue.expire()
+                slot = WorkerSlot.select(candidates, key)
+                self.prefetch_queue.checkout(self, slot, key)
+                for other in candidates:
+                    if other is not slot:
+                        self._idle.put_nowait(other)
+        finally:
+            self._waiting -= 1
+            self._drain_intents()
         if slot.episodes > 0:
             self.counters.reuses += 1
         return self.checkout_slot(slot)
@@ -683,6 +722,7 @@ class WarmWorldPool:
                 await self._replace()
             return
         self._idle.put_nowait(slot)
+        self._drain_intents()
 
     async def _replace(self) -> None:
         """Boot a replacement for a torn-down worker; a failed boot shrinks the pool.
@@ -705,11 +745,14 @@ class WarmWorldPool:
                     f"remains: {type(exc).__name__}: {exc}"
                 )
                 self._idle.put_nowait(None)  # Wake any direct acquire() waiters.
+                if self._owns_queue:
+                    self.prefetch_queue.clear()
                 raise self._dead from exc
             return
         self._replacing -= 1
         for sibling in slot.siblings:
             self._idle.put_nowait(sibling)
+        self._drain_intents()
 
     @contextlib.asynccontextmanager
     async def checkout(self) -> AsyncIterator[WorkerSlot]:

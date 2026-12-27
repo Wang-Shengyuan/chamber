@@ -1860,12 +1860,13 @@ def registry_build(
     hub_root: Annotated[Path, typer.Argument()] = Path("."),
     output: Path | None = None,
     check: bool = False,
+    commit: Annotated[str | None, typer.Option(help="Pin entries to a release commit SHA.")] = None,
 ) -> None:
     """Expand dataset manifests and optional registry.toml into registry.json, or check drift."""
     from chamber.registry import HubError, write_registry
 
     try:
-        typer.echo(write_registry(hub_root, output, check=check))
+        typer.echo(write_registry(hub_root, output, check=check, commit=commit))
     except (HubError, OSError) as exc:
         _fail(str(exc))
 
@@ -2215,6 +2216,12 @@ def verify_warm_reset(
         str, typer.Option(help="Physical reset options as a JSON object.")
     ] = "{}",
     other_init_state_idx: int | None = None,
+    adapter: Annotated[
+        str | None, typer.Option(help="Trusted local adapter file or pkg.mod:factory.")
+    ] = None,
+    adapter_kwargs: Annotated[
+        str, typer.Option(help="Trusted adapter constructor overrides as a JSON object.")
+    ] = "{}",
     world_python: Path | None = None,
     sandbox: str = "auto",
 ) -> None:
@@ -2228,7 +2235,16 @@ def verify_warm_reset(
         options = json.loads(reset_options)
         if not isinstance(sequence, list) or not isinstance(options, dict):
             raise ValueError("expected an action array and a reset options object")
-        spec = WorkerSpec.from_task(task, world_python=world_python, sandbox=sandbox)
+        kwargs = json.loads(adapter_kwargs)
+        if not isinstance(kwargs, dict):
+            raise ValueError("--adapter-kwargs must be a JSON object")
+        spec = WorkerSpec.from_task(
+            task,
+            world_python=world_python,
+            sandbox=sandbox,
+            adapter=adapter,
+            adapter_kwargs=kwargs or None,
+        )
         factory = subprocess_worker_factory()
         devices = _gpu_pool(None, 1, None)
         cold = WarmWorldPool(spec, factory, devices, mode="eval")
