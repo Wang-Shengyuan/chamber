@@ -785,7 +785,11 @@ class AdapterHandler:
                 if k != "reward" and _numbers(v) is not None
             }
             breakdown["success"] = flag
-            return {"reward": reward, "success": success, "breakdown": breakdown}
+            result = {"reward": reward, "success": success, "breakdown": breakdown}
+            if graded.get("native_scores") is not None:
+                # The wire codec preserves nested scores. Diagnostic jsonable() truncates them.
+                result["native_scores"] = dict(graded["native_scores"])
+            return result
         breakdown = {"return": float(self.episode_return)}
         if self.success is None:
             return {"reward": 0.0, "success": False, "breakdown": breakdown}

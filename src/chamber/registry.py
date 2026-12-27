@@ -225,10 +225,14 @@ class HubRegistry:
         return max(matches, key=lambda e: _version_key(e.version))
 
 
+def _registry_cache_path(url: str, cache_dir: Path) -> Path:
+    return cache_dir / "registries" / f"{hashlib.sha256(url.encode()).hexdigest()[:16]}.json"
+
+
 def _fetch_json(url: str, cache_dir: Path) -> Any:
     """GET `url` as JSON; the last good copy (`<cache>/registries/<hash>.json`) is the
     fallback when the URL is unreachable."""
-    cached = cache_dir / "registries" / f"{hashlib.sha256(url.encode()).hexdigest()[:16]}.json"
+    cached = _registry_cache_path(url, cache_dir)
     try:
         with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as resp:  # noqa: S310
             body = resp.read()
@@ -333,12 +337,23 @@ class HubClient:
         cls,
         registry: str | os.PathLike[str] | None = None,
         environ: Mapping[str, str] | None = None,
+        *,
+        offline: bool = False,
     ) -> "HubClient | None":
         """CLI > environment > public Hub. An explicit empty string disables the Hub."""
         env = os.environ if environ is None else environ
         source = registry if registry is not None else env.get(REGISTRY_ENV, DEFAULT_REGISTRY)
         if not source:
             return None
+        if offline and _is_url(os.fspath(source)):
+            path = _registry_cache_path(os.fspath(source), default_cache_dir(env))
+            if not path.is_file():
+                return None
+            try:
+                cached = HubRegistry.parse(json.loads(path.read_text()), source=os.fspath(source))
+            except (OSError, ValueError) as exc:
+                raise HubError(f"cannot read cached registry {path}: {exc}") from exc
+            return cls(cached, cache_dir=default_cache_dir(env))
         return cls(source, cache_dir=env.get(CACHE_DIR_ENV) or None)
 
     def entry(self, ref: str) -> RegistryDatasetEntry:

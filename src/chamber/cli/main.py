@@ -909,10 +909,13 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "codex_multi_agent",
             "sandbox",
             "all_episodes",
+            "resume",
         )
         for key in common:
             if _explicit(ctx, key):
                 overrides[key] = params[key]
+        if _explicit(ctx, "out"):
+            overrides["out"] = str(params["out"])
         if mode == "rl" and "policy" in overrides:
             overrides.update(agent=None, harness=None)
         if _explicit(ctx, "gpu_ids"):
@@ -1144,7 +1147,9 @@ def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJob
             sandbox = "bwrap" if bwrap_usable(unshare_net=True) else "local"
     name = cfg.job_name or time.strftime("%Y-%m-%d__%H-%M-%S")
     out = cfg.out
-    if out is None or _explicit(ctx, "jobs_dir") or _explicit(ctx, "job_name"):
+    if out is None or (
+        not _explicit(ctx, "out") and (_explicit(ctx, "jobs_dir") or _explicit(ctx, "job_name"))
+    ):
         out = str(Path(cfg.jobs_dir) / name)
     # The Harbor defaults of one trial and one attempt are not explicit rollout limits.
     episodes = cfg.episodes
@@ -1167,6 +1172,36 @@ def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJob
     except RunConfigError as exc:
         raise typer.BadParameter(str(exc)) from exc
     return cfg
+
+
+@app.command("score")
+def score_cmd(
+    run_dirs: Annotated[list[Path], typer.Argument(exists=True, file_okay=False)],
+    dataset: Annotated[
+        str | None, typer.Option("--dataset", help="Trusted dataset ref or path.")
+    ] = None,
+    out: Annotated[Path | None, typer.Option("--out")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Recompute official metrics from one or more runs (last record wins)."""
+    from chamber.scoring import score_runs
+    from chamber.spec.dataset import DatasetError
+
+    try:
+        report = score_runs(run_dirs, dataset)
+        result = json.dumps(report, indent=2, allow_nan=False)
+        if out:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(result + "\n")
+        if as_json:
+            typer.echo(result)
+        else:
+            typer.echo(json.dumps(report["official_score"], indent=2))
+            typer.echo(json.dumps(report["coverage"]))
+            for warning in report["warnings"]:
+                typer.echo(warning, err=True)
+    except (ValueError, OSError, DatasetError) as exc:
+        _fail(str(exc))
 
 
 @app.command("run")
@@ -1265,6 +1300,10 @@ def run_cmd(
         int, typer.Option("--n-concurrent", "-n", help="Concurrent trials.")
     ] = 1,
     n_attempts: Annotated[int, typer.Option("--n-attempts", "-k", help="Trials per task.")] = 1,
+    out: Annotated[Path | None, typer.Option("--out", help="Rollout directory.")] = None,
+    resume: Annotated[
+        bool, typer.Option("--resume", help="Retry failed and missing episodes.")
+    ] = False,
     all_episodes: Annotated[
         bool, typer.Option("--all-episodes", help="Run every seed in each finite episode space.")
     ] = False,
@@ -1518,7 +1557,15 @@ def run_cmd(
     }
     extra_args: list[str] = []
     cfg = None
-    if config or print_config or mode is not None or shard is not None or all_episodes:
+    if (
+        config
+        or print_config
+        or mode is not None
+        or shard is not None
+        or all_episodes
+        or resume
+        or out
+    ):
         cfg = resolve_run_config(ctx, config)
         if print_config:
             _print_run_config(ctx, cfg)
@@ -1577,6 +1624,8 @@ def run_cmd(
         return
     if cfg and cfg.all_episodes:
         _fail("--all-episodes requires native adapter eval or --mode rl")
+    if cfg and cfg.resume:
+        _fail("--resume requires native adapter eval or --mode rl")
     if agent is None:
         agent = default_agent(dataset, registry)
         extra_args = [*extra_args, "--agent", agent]

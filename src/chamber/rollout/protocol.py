@@ -213,6 +213,7 @@ class RolloutTrajectory:
     end_reason: EndReason | None = None
     applied_steps: int = 0
     error_kind: ErrorKind | None = None
+    native_scores: dict[str, Any] = field(default_factory=dict)
 
     @property
     def done(self) -> bool:
@@ -277,6 +278,8 @@ class RolloutTrajectory:
         }
         if "raw_score" in self.reward_breakdown:
             metrics["raw_score"] = self.reward_breakdown["raw_score"]
+        if self.native_scores:
+            metrics["native_scores"] = self.native_scores
         return metrics
 
     @property
@@ -424,6 +427,7 @@ class VerifyResult:
     reward: float
     success: bool
     breakdown: dict[str, float] = field(default_factory=dict)
+    native_scores: dict[str, Any] = field(default_factory=dict)
 
 
 @runtime_checkable

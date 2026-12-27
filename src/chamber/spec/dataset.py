@@ -62,6 +62,7 @@ class DatasetConfig(BaseModel):
     engines: tuple[str, ...] = ()
     default_agent: str | None = None
     primary_metric: str = "success"
+    metric_script: str | None = None
     tasks: tuple[str, ...] = ("*",)
     assets: tuple[AssetRef, ...] = ()  # Top-level `[[assets]]` of the dataset.toml.
     path: Path = Field(exclude=True)
@@ -85,6 +86,15 @@ class DatasetConfig(BaseModel):
         if bad:
             raise ValueError(f"engines must be engine ids (name@version); got {bad}")
         return values
+
+    @field_validator("metric_script")
+    @classmethod
+    def _script(cls, value: str | None) -> str | None:
+        if value is not None:
+            path = Path(value)
+            if not path.parts or path.is_absolute() or ".." in path.parts:
+                raise ValueError("metric_script must be a relative path inside the dataset")
+        return value
 
     @field_validator("tasks")
     @classmethod

@@ -124,7 +124,9 @@ async def run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, 
 
 
 async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, Any]:
+    from chamber.cli.checkpoint import Checkpoint
     from chamber.rollout.task_env import load_task_launch
+    from chamber.scoring import score_runs
 
     # Validate the entire selection before starting any worker or building images.
     if opts.get("all_episodes"):
@@ -133,8 +135,13 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     out: Path = opts["out"]
     out.mkdir(parents=True, exist_ok=True)
     launches = {task: load_task_launch(task) for task in task_dirs}
+    opts = {"seed": 0, "episodes": None, "groups": None, **opts}
+    planned = _episode_requests([str(t) for t in task_dirs], opts)
+    checkpoint = opts["checkpoint"] = Checkpoint(opts, planned)
+    pending = {Path(req.task_dir) for req in planned if checkpoint.pending(req)}
+    task_dirs = [t for t in task_dirs if t in pending]
     for task, launch in launches.items():
-        if launch.external == "efe":  # Its own `environment/` image, built once per content.
+        if task in pending and launch.external == "efe":
             from chamber.rollout.external_efe import ensure_efe_image
 
             ensure_efe_image(task)
@@ -143,7 +150,11 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     harness_worlds = bool(worlds) and opts.get("policy") in EPISODE_HARNESSES
     if builds and opts.get("policy") in EPISODE_HARNESSES and opts["policy"] != HARNESS_POLICY:
         raise ValueError("build tasks need the mini-swe-agent harness")
-    install = _harness_install(opts) if opts.get("policy") == HARNESS_POLICY or builds else None
+    install = (
+        _harness_install(opts)
+        if (worlds and opts.get("policy") == HARNESS_POLICY) or builds
+        else None
+    )
     try:
         if harness_worlds:
             payload: dict[str, Any] = {"stats": None, "out": str(out)}
@@ -159,6 +170,14 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     finally:
         if install is not None:
             install.close()
+    summary = score_runs([out], checkpoint.dataset)
+    for name, data in (("summary", summary), ("metric", summary["official_score"])):
+        (out / f"{name}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    if not pending and (out / "stats.json").is_file():
+        payload = json.loads((out / "stats.json").read_text())
+    payload["official_score"] = summary["official_score"]
+    payload["coverage"] = summary["coverage"]
+    payload["warnings"] = summary["warnings"]
     (out / "stats.json").write_text(json.dumps(payload, indent=2, default=str) + "\n")
     return payload
 
@@ -301,7 +320,9 @@ def _tag_summary(episodes: Iterable[tuple[str | Path, bool, float]]) -> dict[str
 
 def _harness_summary(results: list[dict[str, Any]], wall: float) -> dict[str, Any]:
     """Rewards, failures and per-episode timings of harness episodes."""
-    done = [r["episode"] for r in results if r["episode"] is not None]
+    from chamber.scoring import rates
+
+    done = [r["episode"] for r in results if r["episode"] is not None and not r["error"]]
     return {
         "episodes": len(results),
         "failed": [
@@ -309,8 +330,7 @@ def _harness_summary(results: list[dict[str, Any]], wall: float) -> dict[str, An
             for r in results
             if r["error"]
         ],
-        "success_rate": sum(e.success for e in done) / len(done) if done else 0.0,
-        "reward_mean": sum(e.reward for e in done) / len(done) if done else 0.0,
+        **rates(len(results), len(done), sum(e.success for e in done), sum(e.reward for e in done)),
         **_tag_summary(
             (r["request"].task_dir, r["episode"].success, r["episode"].reward)
             for r in results
@@ -358,7 +378,15 @@ def _episode_requests(task_dirs: list[str], opts: dict[str, Any]) -> list[Any]:
             requests += group.expand()
         n = _episode_count(task, opts)
         requests += [RolloutRequest(task_dir=task, seed=seed + i) for i in range(n)]
+    if checkpoint := opts.get("checkpoint"):
+        return [r for r in requests if checkpoint.pending(r)]
     return requests
+
+
+def _record_result(opts, request, episode, error, started):
+    if checkpoint := opts.get("checkpoint"):
+        checkpoint.record(request, episode, error, time.monotonic() - started)
+    return {"request": request, "episode": episode, "error": error}
 
 
 async def run_build_rollout(
@@ -382,8 +410,9 @@ async def run_build_rollout(
     install = install if install is not None else _harness_install(opts)
 
     async def one(request: Any) -> dict[str, Any]:
-        async with limit, _episode_route(base_url) as (route, api_key):
-            try:
+        started = time.monotonic()
+        try:
+            async with limit, _episode_route(base_url) as (route, api_key):
                 episode = await run_build_episode(
                     by_task[str(request.task_dir)],
                     request,
@@ -393,10 +422,9 @@ async def run_build_rollout(
                     cfg=cfg,
                     harness_install=install,
                 )
-            except Exception as exc:  # noqa: BLE001 - one failed episode ends no run
-                error = f"{type(exc).__name__}: {exc}"
-                return {"request": request, "episode": None, "error": error}
-        return {"request": request, "episode": episode, "error": None}
+        except Exception as exc:  # noqa: BLE001 - one failed episode ends no run
+            return _record_result(opts, request, None, f"{type(exc).__name__}: {exc}", started)
+        return _record_result(opts, request, episode, None, started)
 
     t0 = time.monotonic()
     try:
@@ -526,9 +554,11 @@ async def run_world_harness_rollout(
     requests = execution_order(requests, worlds)
 
     async def one(request: Any) -> dict[str, Any]:
-        slot = await worlds.acquire(request)
+        started = time.monotonic()
+        slot = None
         broken, episode, error = True, None, None
         try:
+            slot = await worlds.acquire(request)
             async with _episode_route(base_url) as (route, api_key):
                 endpoint = {"base_url": route, "api_key": api_key, "model": model}
                 if direct:
@@ -542,9 +572,15 @@ async def run_world_harness_rollout(
             error = f"{type(exc).__name__}: {exc}"
         except Exception as exc:  # noqa: BLE001 - a harness failure leaves the world intact
             broken, error = False, f"{type(exc).__name__}: {exc}"
+        except BaseException:
+            if slot is not None:
+                await worlds.release(slot, broken=True)
+            raise
+        try:
+            return _record_result(opts, request, episode, error, started)
         finally:
-            await worlds.release(slot, broken=broken)
-        return {"request": request, "episode": episode, "error": error}
+            if slot is not None:
+                await worlds.release(slot, broken=broken)
 
     t0 = time.monotonic()
     try:
@@ -603,9 +639,11 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
         opts["policy"], url=opts["policy_url"], model=opts["policy_model"],
         chunk=opts["chunk"], seed=opts["seed"],
     )  # fmt: skip
+    checkpoint = opts.get("checkpoint")
     rollout = AsyncRolloutPool(
         worlds,
         policy,
+        on_episode=checkpoint.trajectory if checkpoint else None,
         mode=opts["mode"],
         topology=opts["topology"],
         max_turns=max(turns.values()),
@@ -629,6 +667,8 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
         for s in specs
         for i in range(_episode_count(s.task_dir, opts))
     ]
+    if checkpoint:
+        episodes = [r for r in episodes if checkpoint.pending(r)]
     monitor = VramMonitor(sorted(gpu_pool.devices) or None, interval_s=0.25)
     batch = None
     async with rollout:
@@ -636,7 +676,12 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
             t0 = time.monotonic()
             trajectories = await rollout.run(episodes) if episodes else []
             if groups:
-                done = [g async for g in rollout.stream_groups(groups)]
+                done = [
+                    g
+                    async for g in rollout.stream_groups(
+                        groups, include=checkpoint.pending if checkpoint else None
+                    )
+                ]
                 batch = GrpoStepRunner.build_batch(done)
                 trajectories += batch.trajectories
             wall = time.monotonic() - t0
@@ -656,6 +701,17 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
         extra={"tasks": [str(t) for t in task_dirs], "rollout": summary},
     )
     payload: dict[str, Any] = {"stats": stats.to_dict(), "out": str(out)}
+    from chamber.scoring import rates
+
+    done = [t for t in trajectories if t.error is None]
+    payload["stats"].update(
+        rates(
+            len(trajectories),
+            len(done),
+            sum(t.success for t in done),
+            sum(t.episode_reward for t in done),
+        )
+    )
     payload["stats"].update(
         _tag_summary(
             (t.request.task_dir, t.success, t.episode_reward)
@@ -785,6 +841,9 @@ def rollout_cmd(
     shard: Annotated[str | None, typer.Option(help="Zero-based task shard, e.g. 0/8.")] = None,
     plan_only: Annotated[bool, typer.Option("--plan-only", help="Only print the plan.")] = False,
     run: Annotated[bool, typer.Option("--run", help="Run the rollout, not just plan it.")] = False,
+    resume: Annotated[
+        bool, typer.Option("--resume", help="Retry failed and missing episodes.")
+    ] = False,
     episodes: Annotated[int | None, typer.Option(min=1, help="Episodes per task.")] = None,
     all_episodes: Annotated[
         bool, typer.Option("--all-episodes", help="Run every seed in each finite episode space.")
@@ -860,14 +919,14 @@ def rollout_cmd(
             max_turns=max_turns, policy=policy, policy_url=policy_url,
             harness_runtime=harness_runtime,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
-            seed=seed, episodes=episodes, all_episodes=all_episodes,
+            seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             groups=groups, group_size=group_size,
             export_verl=export_verl, export_atif=export_atif,
             price_per_gpu_hour=price_per_gpu_hour, stop_on_success=stop_on_success,
             out=str(out) if out else None,
         ).validate()  # fmt: skip
         tasks = shard_tasks(tasks, shard)
-        if plan_only or not tasks or not (run or episodes or all_episodes or groups):
+        if plan_only or not tasks or not (run or resume or episodes or all_episodes or groups):
             typer.echo(json.dumps(rollout_plan(tasks, config=config), indent=2))
             return
     except (ValueError, RuntimeError, OSError) as exc:

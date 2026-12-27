@@ -106,6 +106,7 @@ class RolloutJobConfig:
     out: str | None = None
     episodes: int | None = None
     all_episodes: bool = False
+    resume: bool = False
     groups: int | None = None
     group_size: int = 4
     topology: str = "collocated"
@@ -206,6 +207,8 @@ class RolloutJobConfig:
             raise RunConfigError(f"--workers must be 'auto' or a count, got {self.workers!r}")
         if not isinstance(self.all_episodes, bool):
             raise RunConfigError("all_episodes must be a boolean")
+        if not isinstance(self.resume, bool):
+            raise RunConfigError("resume must be a boolean")
         if self.all_episodes and (self.episodes is not None or self.groups is not None):
             raise RunConfigError("--all-episodes cannot be combined with --episodes/-k or --groups")
         for name in ("episodes", "groups", "max_turns"):
@@ -240,7 +243,7 @@ class RolloutJobConfig:
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
-                "harness_runtime", "codex_multi_agent",
+                "harness_runtime", "codex_multi_agent", "resume",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip

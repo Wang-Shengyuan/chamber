@@ -215,7 +215,7 @@ def _jsonable_step(result: Any) -> dict[str, Any]:
 
 def _jsonable_verify(result: Any) -> dict[str, Any]:
     if isinstance(result, VerifyResult):
-        return {"reward": result.reward, "success": result.success, "breakdown": result.breakdown}
+        return vars(result).copy()
     return dict(result)
 
 
@@ -360,7 +360,10 @@ class _ScalarWireOps:
     @staticmethod
     def _verify(reply: Mapping[str, Any]) -> VerifyResult:
         return VerifyResult(
-            float(reply["reward"]), bool(reply["success"]), dict(reply.get("breakdown", {}))
+            float(reply["reward"]),
+            bool(reply["success"]),
+            dict(reply.get("breakdown", {})),
+            dict(reply.get("native_scores") or {}),
         )
 
     async def reset(self, seed: int, options: Mapping[str, Any] | None = None) -> dict[str, Any]:

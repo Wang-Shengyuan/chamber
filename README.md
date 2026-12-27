@@ -79,6 +79,27 @@ requested benchmark and shared files under `~/.cache/chamber/` (override with
 A dataset version selects a manifest. New downloads follow the Hub's default
 branch unless the registry pins `git_commit_id`.
 
+### Resuming and scoring runs
+
+For native evaluation and warm-pool jobs, `--out DIR` selects the run
+directory. Chamber writes the plan to `manifest.json` before launch and
+appends each result to `episodes.jsonl`. Repeat the same command with
+`--resume` (or set `resume: true` in the job file) to retry missing and
+failed trials. The latest result for each task and requested seed wins.
+GRPO siblings retain their own sample indices.
+
+`summary.json` counts failed and missing trials as zero and reports
+coverage, duplicate counts and the completed-only success rate.
+`metric.json` contains the summary's `official_score`. To merge shards
+offline, use `chamber score DIR1 DIR2 --dataset PATH --out merged.json --json`.
+Later directories take precedence. Use a local dataset directory, manifest
+or installed name with an optional version. Only use trusted datasets.
+Declaring `metric_script = "metric.py"` in `[dataset]` runs that file
+with the host Python interpreter and `-i INPUT.jsonl -o OUTPUT.json`.
+The input contains one normalized record per trial. The script must write
+a JSON object. Without a script, Chamber uses success rate, mean reward
+and per-tag results.
+
 ### Upgrading Chamber & cached benchmarks
 
 Upgrading only pulls the new Python package or updated benchmark adapter—your

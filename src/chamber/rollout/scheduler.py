@@ -410,8 +410,8 @@ class RolloutBenchmarkStats:
             estimated_cost_per_1k_episodes=round(1000.0 / eph * price_per_gpu_hour, 4)
             if eph > 0
             else 0.0,
-            success_rate=round(sum(t.success for t in ok) / len(ok), 4) if ok else 0.0,
-            mean_episode_reward=round(sum(t.episode_reward for t in ok) / len(ok), 4)
+            success_rate=round(sum(t.success for t in ok) / len(trajectories), 4) if ok else 0.0,
+            mean_episode_reward=round(sum(t.episode_reward for t in ok) / len(trajectories), 4)
             if ok
             else 0.0,
             extra=dict(extra or {}),
@@ -535,6 +535,7 @@ class AsyncRolloutPool:
         max_consecutive_call_errors: int = 2,
         mode: RolloutMode | None = None,
         duration_hint: Callable[[RolloutRequest], float] | None = None,
+        on_episode: Callable[[RolloutTrajectory], None] | None = None,
     ) -> None:
         if topology not in TOPOLOGY_MODES:
             raise ValueError(f"topology must be one of {TOPOLOGY_MODES}, got {topology!r}")
@@ -542,6 +543,7 @@ class AsyncRolloutPool:
             raise ValueError(f"max_staleness must be >= 0 or None, got {max_staleness}")
         self.worlds = worlds
         self.duration_hint = duration_hint
+        self.on_episode = on_episode
         # A frozen eval policy can use a reusable simulator pool.
         self._mode = mode or worlds.mode
         self.policy = policy
@@ -746,6 +748,7 @@ class AsyncRolloutPool:
         traj.finish()
         verdict = await slot.worker.verify()
         tm.verify_sec = time.monotonic() - t
+        traj.native_scores = getattr(verdict, "native_scores", {})
         traj.episode_reward, traj.success, traj.reward_breakdown = (
             verdict.reward,
             verdict.success,
@@ -812,6 +815,7 @@ class AsyncRolloutPool:
             tm.verify_sec = dt_verify / len(reqs)
             tm.boot_sec = worker.boot_sec / len(reqs) if fresh else 0.0
             tm.total_sec = time.monotonic() - start + tm.boot_sec
+            traj.native_scores = getattr(verdict, "native_scores", {})
             traj.episode_reward, traj.success, traj.reward_breakdown = (
                 verdict.reward,
                 verdict.success,
@@ -851,6 +855,7 @@ class AsyncRolloutPool:
         async def lane() -> None:
             while todo:
                 first, queued_at = todo.popleft()
+                started = time.monotonic()
                 batch = [RolloutTrajectory(request=first)]
                 self._in_episode += 1
                 slot: WorkerSlot | None = None
@@ -908,6 +913,7 @@ class AsyncRolloutPool:
                             RolloutTrajectory(
                                 request=traj.request,
                                 reset_info=traj.reset_info,
+                                timing=RolloutTiming(total_sec=time.monotonic() - started),
                                 error_kind=kind,
                                 truncated=True,
                                 end_reason="env_unstable" if kind == "env_unstable" else "error",
@@ -935,6 +941,8 @@ class AsyncRolloutPool:
             for _ in range(total):
                 traj = await _next(done, live)
                 self._settle(traj)
+                if self.on_episode is not None:
+                    self.on_episode(traj)
                 yield traj
             finished = True
         finally:
@@ -963,19 +971,23 @@ class AsyncRolloutPool:
         return [t for t in out if t is not None]
 
     async def stream_groups(
-        self, groups: Iterable[GrpoGroupRequest]
+        self,
+        groups: Iterable[GrpoGroupRequest],
+        *,
+        include: Callable[[RolloutRequest], bool] | None = None,
     ) -> AsyncIterator[list[RolloutTrajectory]]:
         """Yield each GRPO group as soon as all of its siblings have finished.
 
         Dropped (stale) siblings still complete their group but are left out of it; a
         group whose every sibling was dropped is not yielded."""
-        groups = list(groups)
-        sizes = {g.group_id: g.group_size for g in groups}
-        acc: dict[str, list[RolloutTrajectory]] = {g.group_id: [] for g in groups}
-        async for traj in self._stream_all(r for g in groups for r in g.expand()):
+        requests = {
+            g.group_id: [r for r in g.expand() if include is None or include(r)] for g in groups
+        }
+        acc: dict[str, list[RolloutTrajectory]] = {gid: [] for gid in requests}
+        async for traj in self._stream_all(r for group in requests.values() for r in group):
             gid = traj.request.group_id or ""
             acc[gid].append(traj)
-            if len(acc[gid]) == sizes[gid]:
+            if len(acc[gid]) == len(requests[gid]):
                 kept = [t for t in acc.pop(gid) if not (t.stale and self.drop_stale)]
                 if kept:
                     yield sorted(kept, key=lambda t: t.request.metadata.get("group_index", 0))

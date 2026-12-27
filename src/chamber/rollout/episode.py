@@ -219,6 +219,7 @@ class EpisodeResult:
     effective_config_summary: dict[str, Any] | None = None
     bytes: dict[str, int] | None = None
     completion_tokens: int | None = None
+    native_scores: dict[str, Any] = field(default_factory=dict)
 
     def metrics(self) -> dict[str, Any]:
         """Common fields for trainer annotations, episode stats and ATIF."""
@@ -241,6 +242,7 @@ class EpisodeResult:
             "sim_steps": self.sim_steps,
             "stop_reason": self.stop_reason,
             **({"raw_score": self.breakdown["raw_score"]} if "raw_score" in self.breakdown else {}),
+            **({"native_scores": self.native_scores} if self.native_scores else {}),
         }
 
 
@@ -248,6 +250,7 @@ def apply_verdict(episode: EpisodeResult, verdict: Any, cfg: EpisodeConfig) -> N
     """The worker's verdict as the episode's reward (dense key, format shaping)."""
     episode.success = bool(verdict.success)
     episode.breakdown = dict(verdict.breakdown)
+    episode.native_scores = dict(getattr(verdict, "native_scores", {}))
     key = cfg.dense_reward_key
     episode.reward = float(
         verdict.breakdown[key] if key and key in verdict.breakdown else verdict.reward
