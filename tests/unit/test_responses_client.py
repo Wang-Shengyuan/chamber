@@ -614,7 +614,8 @@ def test_billed_transient_http_errors_never_retry(status):
 
 
 @pytest.mark.parametrize("status", [429, 502, 503])
-def test_billed_sse_transient_http_errors_never_retry(status):
+@pytest.mark.parametrize("style", ["single", "multiline", "bom"])
+def test_billed_sse_transient_http_errors_never_retry(status, style):
     requests = []
 
     async def handler(request):
@@ -623,8 +624,17 @@ def test_billed_sse_transient_http_errors_never_retry(status):
             "type": "response.failed",
             "response": {"usage": {"input_tokens": 18000, "output_tokens": 10}},
         }
-        payload = f"event: response.failed\ndata: {json.dumps(event)}\n\n"
-        return web.Response(text=payload, status=status, content_type="text/event-stream")
+        if style == "single":
+            payload = f"event: response.failed\ndata: {json.dumps(event)}\n\n"
+        elif style == "multiline":
+            body = json.dumps(event, indent=2)
+            lines = "\n".join(f"data: {line}" for line in body.splitlines())
+            payload = f"event: response.failed\n{lines}\n\n"
+        else:
+            payload = f"\ufeffevent: response.failed\ndata: {json.dumps(event)}\n\n"
+        return web.Response(
+            body=payload.encode("utf-8"), status=status, content_type="text/event-stream"
+        )
 
     async def run():
         async with server(handler) as url:

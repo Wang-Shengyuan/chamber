@@ -120,15 +120,22 @@ async def _stream(response, progress: RequestProgress):
 
 def _capture_error_usage(payload: bytes, progress: RequestProgress) -> None:
     """Extract validated usage from JSON or SSE error responses without leaking bodies."""
+    text = payload.decode("utf-8-sig", errors="ignore")
     with suppress(ValueError, RecursionError):
-        progress.capture_usage(json.loads(payload))
+        progress.capture_usage(json.loads(text))
         return
-    for line in payload.decode("utf-8", errors="ignore").splitlines():
-        if line.startswith("data:"):
-            chunk = line[5:].strip()
-            if chunk and chunk != "[DONE]":
-                with suppress(ValueError, RecursionError):
-                    progress.capture_usage(json.loads(chunk))
+    data: list[str] = []
+    for line in [*text.splitlines(), ""]:
+        if line == "":
+            if data:
+                chunk = "\n".join(data).strip()
+                data.clear()
+                if chunk and chunk != "[DONE]":
+                    with suppress(ValueError, RecursionError):
+                        progress.capture_usage(json.loads(chunk))
+        elif line.startswith("data:"):
+            value = line[5:]
+            data.append(value[1:] if value.startswith(" ") else value)
 
 
 def _model_matches(requested: str, returned: str) -> bool:
