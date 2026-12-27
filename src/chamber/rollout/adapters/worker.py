@@ -509,6 +509,9 @@ class AdapterHandler:
                 **self.specs(),
                 "info": {**self.last_info, "requested_seed": self.seed},
             }
+            capabilities = getattr(self.adapter, "tool_capabilities", None)
+            if self.agent_session and self.lane is None and callable(capabilities):
+                obs["tool_capabilities"] = capabilities()
         return obs
 
     def _split(self, raw: Any) -> tuple[dict[str, Any], list[float], dict[str, Any]]:
@@ -608,7 +611,51 @@ class AdapterHandler:
     def profile_step(self, actions, spans):
         return self.step_chunk(actions, spans=spans)
 
+    def _tool(self, command):
+        """Consume feedback ticks or one native aggregate, bounded by the world horizon."""
+        name = command["_chamber_tool"]
+        args = command.get("arguments")
+        if (
+            not self.agent_session
+            or self.lane is not None
+            or self.terminal
+            or not isinstance(args, dict)
+            or not isinstance(name, str)
+            or name not in getattr(self.adapter, "tool_capabilities", lambda: ())()
+        ):
+            raise InvalidActionError("unsupported tool command")
+        applied, reward = 0, 0.0
+        try:
+            self.pace()
+            for result in self.adapter.execute_command(name, args, self.max_steps - self.steps):
+                count = int(result[-1].get("applied_steps", 1))
+                if not 1 <= count <= self.max_steps - self.steps:
+                    raise ValueError("invalid tool step count")
+                applied += count
+                self.steps += count
+                raw, r = self._apply(result)
+                reward += r
+                if self.terminal:
+                    break
+            if not applied:
+                raise InvalidActionError("command produced no motion")
+            obs = self._obs(raw, refresh="images" not in raw)
+        except InvalidActionError:
+            raise
+        except Exception as exc:
+            raise WorkerCallError(
+                str(exc), error_kind="env_unstable", applied_steps=applied
+            ) from exc
+        return self._result(obs, reward, applied)
+
     def step_chunk(self, actions: Sequence[Any], *, spans=None) -> dict[str, Any]:
+        if (
+            isinstance(actions, (list, tuple))
+            and len(actions) == 1
+            and isinstance(actions[0], Mapping)
+            and "_chamber_tool" in actions[0]
+        ):
+            return self._tool(actions[0])
         try:
             chunk = list(actions.tolist() if hasattr(actions, "tolist") else actions)
             if len(chunk) == 1 and _is_chunk(chunk[0]):

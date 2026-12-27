@@ -1259,7 +1259,7 @@ def run_cmd(
             "--mode",
             help="eval (Harbor trials; default) | rl (warm-pool rollouts writing ATIF-v1.6 "
             "trajectories; -a/-m/-k then name the policy, its model and episodes per task; "
-            "-a direct, mini-swe-agent, open-rua or agent2act selects the episode runner).",
+            "runners include direct, mini-swe-agent, open-rua, agent2act and vlm-tools).",
         ),
     ] = None,
     calibrate_vram: Annotated[

@@ -106,7 +106,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     `harness_command_timeout_s` that of one shell command).
     """
 
-    max_turns: int = 10
+    max_turns: int | None = None
     chunk: int = 1
     max_history_images: int = 4
     system_prompt: str | None = None
@@ -120,7 +120,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     target_vram_utilization: float = 0.85
     calibrate_vram: bool = False
     temperature: float = 1.0
-    max_tokens: int = 256
+    max_tokens: int | None = None
     allow_shared_proc: bool = False
     dense_reward_key: str | None = None
     format_penalty: float = 0.0
@@ -138,6 +138,10 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     profile_steps: bool = False
 
     def __post_init__(self) -> None:
+        if self.max_turns is None:
+            self.max_turns = 128 if self.harness == "vlm-tools" else 10
+        if self.max_tokens is None:
+            self.max_tokens = 16384 if self.harness == "vlm-tools" else 256
         if self.max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {self.max_turns}")
         if self.chunk < 1:

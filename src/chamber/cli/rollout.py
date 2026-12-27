@@ -187,8 +187,8 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
     from chamber.rollout.episode import EpisodeConfig
 
     sampling = {
-        k: type(getattr(EpisodeConfig, k))(opts[k])
-        for k in ("temperature", "max_tokens")
+        k: cast(opts[k])
+        for k, cast in (("temperature", float), ("max_tokens", int))
         if opts.get(k) is not None
     }
     return EpisodeConfig(
@@ -196,7 +196,8 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         harness_runtime=opts.get("harness_runtime"),
         codex_multi_agent=opts.get("codex_multi_agent", False),
         guard_host_processes=opts.get("guard_host_processes", True),
-        max_turns=opts["max_turns"] or EpisodeConfig.max_turns,
+        max_turns=opts["max_turns"],
+        max_history_images=opts.get("max_history_images", 4),
         harness_version=opts.get("harness_version") or EpisodeConfig.harness_version,
         harness_bin=opts.get("harness_bin"),
         episode_timeout_s=float(opts.get("episode_timeout_s") or 900.0),

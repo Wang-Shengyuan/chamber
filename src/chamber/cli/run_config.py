@@ -145,6 +145,7 @@ class RolloutJobConfig:
     # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
     temperature: float | None = None
     max_tokens: int | None = None
+    max_history_images: int = 4
     export_atif: bool = True
     export_verl: bool = False
     export_lerobot: bool = False
@@ -224,6 +225,8 @@ class RolloutJobConfig:
             raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
         if self.max_tokens is not None and int(self.max_tokens) < 1:
             raise RunConfigError(f"max_tokens must be >= 1, got {self.max_tokens}")
+        if self.max_history_images < 0:
+            raise RunConfigError("max_history_images must be >= 0")
         return self
 
     # ------------------------------------------------------------------ views
@@ -243,7 +246,7 @@ class RolloutJobConfig:
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
-                "harness_runtime", "codex_multi_agent", "resume",
+                "harness_runtime", "codex_multi_agent", "resume", "max_history_images",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip

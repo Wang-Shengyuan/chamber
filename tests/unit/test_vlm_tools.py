@@ -1,0 +1,278 @@
+"""Offline exercise of the tool protocol through the real scalar worker handler."""
+
+import asyncio
+import json
+
+import numpy as np
+import pytest
+
+from chamber.cli.checkpoint import Checkpoint
+from chamber.cli.rollout import _harness_cfg
+from chamber.cli.run_config import RolloutJobConfig
+from chamber.rollout.adapters.worker import AdapterHandler
+from chamber.rollout.episode import EpisodeConfig, count_images
+from chamber.rollout.geometry import calibrated_cameras, inspect_depth
+from chamber.rollout.harnesses import run_agent_episode, vlm_tools
+from chamber.rollout.harnesses.vlm_tools import ToolCall, ToolTurnResponse, tool_set
+from chamber.rollout.protocol import RolloutRequest, StepResult, VerifyResult
+from chamber.rollout.wire import InvalidActionError
+from chamber.scoring import read_records, score_runs
+from tests.unit.test_native_adapter import make_slider_suite
+from tests.unit.test_scoring import dataset, invoke
+
+
+def snapshot():
+    pose = [[0, -1, 0, 3], [1, 0, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]]
+    hidden = dict(object_poses="forbidden", raw_score=42, success=True)
+    return dict(
+        images={"head": np.zeros((4, 6, 3), np.uint8)},
+        depths={"head": np.full((4, 6), 2, np.float32)},
+        cameras_meta={
+            "head": dict(
+                width=6,
+                height=4,
+                axes="opencv",
+                convention="cam_to_world",
+                extrinsics=pose,
+                intrinsics=[[4, 0, 2], [0, 2, 1], [0, 0, 1]],
+                **hidden,
+            )
+        },
+        robot_state=dict(
+            frame="world", arms={"arm": {"ee_pose": [0, 0, 0, 1, 0, 0, 0], **hidden}}, **hidden
+        ),
+        instruction="move",
+        info=dict(actual_seed=11, **hidden),
+        state=hidden,
+    )
+
+
+@pytest.mark.parametrize("convention", ["cam_to_world", "world_to_cam"])
+@pytest.mark.parametrize("axes", ["opencv", "opengl"])
+def test_deproject(convention, axes):
+    obs = snapshot()
+    meta = obs["cameras_meta"]["head"]
+    pose = np.array(meta["extrinsics"])
+    if axes == "opengl":
+        pose = pose @ np.diag([1, -1, -1, 1])
+    if convention == "world_to_cam":
+        pose = np.linalg.inv(pose)
+    meta.update(axes=axes, convention=convention, extrinsics=pose)
+    assert inspect_depth(obs, "head", 4, 2) == dict(
+        valid=True, depth_m=2, world_xyz=[2, 2, 2], base_xyz=None, reason=None
+    )
+    obs["robot_state"]["base_pose"] = [1, 0, 1, 1, 0, 0, 1]
+    np.testing.assert_allclose(inspect_depth(obs, "head", 4, 2)["base_xyz"], [2, -1, 1])
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, 0, -1])
+def test_invalid_depth_and_calibration(bad):
+    obs = snapshot()
+    obs["depths"]["head"][0, 0] = bad
+    for camera, u, v in [("head", 0, 0), ("unknown", 1, 1), ("head", -1, 2), ("head", 2, 4)]:
+        result = inspect_depth(obs, camera, u, v)
+        assert not result["valid"] and result["reason"]
+        assert result["world_xyz"] is result["base_xyz"] is result["depth_m"] is None
+    obs["cameras_meta"]["head"]["convention"] = "ambiguous"
+    assert not calibrated_cameras(obs)
+    assert not inspect_depth(obs, "head", 1, 1)["valid"]
+
+
+class World:
+    def __init__(self):
+        self.calls = []
+        self.grades = 0
+
+    def action_space_info(self):
+        return dict(dim=1, low=-1, high=1, robot_spec={"arms": {"arm": {}}})
+
+    def reset(self, seed, options):
+        return snapshot()
+
+    def step(self, action):
+        raise AssertionError("unexpected raw dispatch")
+
+    def tool_capabilities(self):
+        return ["move_eef", "wait_steps"]
+
+    def execute_command(self, name, args, limit):
+        self.calls.append((name, args))
+        for _ in range(min(limit, args.get("steps", 1))):
+            yield snapshot(), 42, False, False, {"success": True, "raw_score": 42}
+
+    def grade(self):
+        self.grades += 1
+        return dict(
+            success=True, reward=1, raw_score=0.75, native_scores={"POLICY_BUDGET_WEIGHTED": 0.6}
+        )
+
+
+class Worker:
+    def __init__(self):
+        self.handler = AdapterHandler(World(), max_steps=8)
+
+    async def reset(self, *args):
+        return self.handler.reset(*args)
+
+    async def step(self, action):
+        return StepResult(**self.handler.step(action))
+
+    async def verify(self):
+        return VerifyResult(**self.handler.verify())
+
+
+@pytest.mark.parametrize("end", ["finish", "give_up"])
+def test_scripted_episode_and_checkpoint(tmp_path, end):
+    worker = Worker()
+    cfg = EpisodeConfig(harness="vlm-tools", max_history_images=1)
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 7)
+    move = ToolCall(
+        "b", "move_eef", dict(position=[1, 2, 3], quaternion=[2, 0, 0, 0], gripper="close")
+    )
+    script = iter(
+        [
+            [ToolCall("a", "inspect_depth", dict(camera="head", pixels=[[4, 2], [0, 0]]))],
+            [move, move],
+            [move, ToolCall("c", "wait_steps", '{"steps":3}')],
+            [ToolCall("d", end, {}), ToolCall("late", "wait_steps", {"steps": 4})],
+        ]
+    )
+
+    class Client:
+        async def turn(self, *, messages, tools, max_tokens):
+            assert count_images(messages) == 1
+            assert max_tokens == 16384
+            assert {t["function"]["name"] for t in tools} == {
+                "inspect_depth",
+                "move_eef",
+                "wait_steps",
+                "finish",
+                "give_up",
+            }
+            for hidden in ("object_poses", "forbidden", "raw_score", "success", "POLICY_BUDGET"):
+                assert hidden not in json.dumps(messages)
+            if messages[-1].get("tool_call_id") == "a":
+                assert not worker.handler.steps and not worker.handler.adapter.calls
+                assert json.loads(messages[-1]["content"])[0]["world_xyz"] == [2, 2, 2]
+            return ToolTurnResponse(
+                next(script), [{"type": "reasoning"}], "test", {"output_tokens": 5}
+            )
+
+    result = asyncio.run(run_agent_episode(worker, req, cfg=cfg, client=Client()))
+    assert result.success and result.submitted and result.stop_reason == end
+    assert result.sim_steps == 4 and result.turns == 4 and result.completion_tokens == 20
+    assert worker.handler.adapter.grades == 1
+    assert worker.handler.adapter.calls == [
+        (
+            "move_eef",
+            {"arms": {"arm": dict(position=[1, 2, 3], quaternion=[1, 0, 0, 0], gripper=1)}},
+        ),
+        ("wait_steps", {"steps": 3}),
+    ]
+    assert count_images(result.messages) == 1
+    assert len([m for m in result.messages if m["role"] == "assistant"]) == 4
+    journal = Checkpoint({"out": tmp_path, "policy": "vlm-tools"}, [req])
+    journal.record(req, result, None, 1)
+    (row,) = read_records(journal.path)
+    assert row["actual_seed"] == 11 and row["harness"] == "vlm-tools" and row["raw_score"] == 0.75
+    assert row["native_scores"] == {"POLICY_BUDGET_WEIGHTED": 0.6}
+    assert score_runs([tmp_path])["success_rate"] == 1
+
+
+def test_capabilities_validation_and_budget():
+    world = Worker().handler
+    command = {"_chamber_tool": "wait_steps", "arguments": {"steps": 100}}
+    world.reset(1)
+    with pytest.raises(InvalidActionError):
+        world.step(command)
+    obs = world.reset(1, {"_chamber_agent_session": True})
+    obs["depths"] = {}
+    obs["tool_capabilities"] += ["set_hand", "move_base"]
+    arms = obs["robot_spec"]["arms"] = dict.fromkeys(["left", "right"], {"gripper": {"dof": 20}})
+    tools = tool_set(obs)
+    assert "inspect_depth" not in tools and {"move_base", "set_hand"} <= tools.keys()
+    for name, args in [
+        ("wait_steps", {"steps": 101}),
+        ("move_eef", {"arms": {}}),
+        ("set_hand", {"arm": "right", "fingers": [0]}),
+    ]:
+        with pytest.raises(ValueError):
+            vlm_tools._arguments(ToolCall("id", name, args), tools, arms)
+    assert world.step(command)["applied_steps"] == 8 and world.terminal
+
+
+def test_cli_config_and_overrides(tmp_path):
+    def cfg(**kw):
+        return _harness_cfg(RolloutJobConfig(agent="vlm-tools", **kw).rollout_opts(tmp_path))
+
+    assert cfg().harness == "vlm-tools"
+    assert cfg().max_turns == 128 and cfg().max_tokens == 16384
+    assert cfg(max_history_images=2).max_history_images == 2
+    assert cfg(max_turns=10).max_turns == 10 and cfg(max_tokens=256).max_tokens == 256
+    assert EpisodeConfig().max_tokens == 256 and EpisodeConfig().max_turns == 10
+
+
+def test_chat_transport_and_malformed_retry(monkeypatch):
+    calls = []
+
+    async def post(url, body, headers, timeout):
+        calls.append(body)
+        assert url == "http://offline/v1/chat/completions" and body["tools"]
+        name = "wait_steps" if len(calls) == 1 else "finish"
+        args = '{"steps":-1}' if len(calls) == 1 else "{}"
+        msg = dict(tool_calls=[dict(id=str(len(calls)), function=dict(name=name, arguments=args))])
+        return 200, {"choices": [{"message": msg}], "usage": {"completion_tokens": 7}}
+
+    monkeypatch.setattr(vlm_tools, "post_json", post)
+    ep = asyncio.run(
+        run_agent_episode(
+            Worker(),
+            RolloutRequest("task", 0),
+            cfg=EpisodeConfig(harness="vlm-tools"),
+            base_url="http://offline/v1",
+            model="script",
+        )
+    )
+    assert ep.rejected_actions == 1 and ep.sim_steps == 0 and ep.completion_tokens == 14
+
+
+def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
+    suite = dataset(tmp_path)
+    with (suite / "adapter.py").open("a") as stream:
+        stream.write("""
+class ToolSlider(Slider):
+    def action_space_info(self):
+        return dict(super().action_space_info(), robot_spec={"arms":{"arm":{}}})
+
+    def tool_capabilities(self):
+        return ["move_eef","wait_steps"]
+
+    def execute_command(self,name,args,limit):
+        assert name == "move_eef"
+        self.x = args["arms"]["arm"]["position"][0]
+        yield {"proprio":[self.x]}, 0, False, False, {}
+
+def make_world(**kwargs):
+    return ToolSlider(**kwargs)
+""")
+    script = iter(
+        [
+            ToolCall("move", "move_eef", {"position": [0.5, 0, 0], "quaternion": [1, 0, 0, 0]}),
+            ToolCall("end", "finish", {}),
+        ]
+    )
+
+    async def scripted(self, **kwargs):
+        return ToolTurnResponse([next(script)])
+
+    monkeypatch.setattr(vlm_tools.ChatTools, "turn", scripted)
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://offline/v1")
+    out = tmp_path / "run"
+    args = ("run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools", "--out", out)
+    invoke(*args)
+    (row,) = read_records(out / "episodes.jsonl")
+    assert row["harness"] == "vlm-tools" and row["sim_steps"] == 1 and row["success"]
+    assert json.loads((out / "metric.json").read_text())["wins"] == 1
+    invoke(*args, "--resume")
+    assert len(list(read_records(out / "episodes.jsonl"))) == 1
