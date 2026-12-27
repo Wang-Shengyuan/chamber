@@ -141,6 +141,9 @@ class RolloutJobConfig:
     harness: str | None = None
     harness_runtime: str | None = None
     codex_multi_agent: bool = False
+    reasoning_effort: str | None = None
+    api_key_file: str | None = field(default=None, repr=False)
+    provider_concurrency: int | None = None
     episode_timeout_s: float = 900.0
     # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
     temperature: float | None = None
@@ -198,6 +201,17 @@ class RolloutJobConfig:
         workers = str(self.workers)
         if self.harness is not None and self.harness not in HARNESSES:
             raise RunConfigError(f"harness must be one of {HARNESSES}")
+        if self.reasoning_effort is not None:
+            from chamber.rollout.episode import REASONING_EFFORTS, RESPONSES_RUNTIMES
+
+            if self.reasoning_effort not in REASONING_EFFORTS:
+                raise RunConfigError(f"--reasoning-effort must be one of {REASONING_EFFORTS}")
+            if self.harness_runtime not in RESPONSES_RUNTIMES:
+                raise RunConfigError("--reasoning-effort requires responses or responses-sync")
+        if self.provider_concurrency is not None and (
+            type(self.provider_concurrency) is not int or self.provider_concurrency < 1
+        ):
+            raise RunConfigError("--provider-concurrency must be >= 1")
         if self.shard is not None:
             parse_shard(self.shard)
         if not isinstance(self.world_python_map, dict) or not all(
@@ -246,7 +260,8 @@ class RolloutJobConfig:
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
-                "harness_runtime", "codex_multi_agent", "resume", "max_history_images",
+                "harness_runtime", "codex_multi_agent", "reasoning_effort", "api_key_file",
+                "provider_concurrency", "resume", "max_history_images",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip

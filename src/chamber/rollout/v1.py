@@ -29,6 +29,7 @@ OPTIONS = (
     "harness_runtime",
     "harness_options",
     "codex_multi_agent",
+    "reasoning_effort",
     "profile_steps",
     "episode_timeout_s",
     "harness_command_timeout_s",

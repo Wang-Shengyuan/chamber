@@ -191,10 +191,16 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         for k, cast in (("temperature", float), ("max_tokens", int))
         if opts.get(k) is not None
     }
+    if opts.get("policy") == "vlm-tools" and opts.get("harness_runtime") in (
+        "responses",
+        "responses-sync",
+    ):
+        sampling["request_timeout_s"] = float(opts.get("episode_timeout_s") or 900.0)
     return EpisodeConfig(
         harness=opts["policy"] if opts.get("policy") in EPISODE_HARNESSES else HARNESS_POLICY,
         harness_runtime=opts.get("harness_runtime"),
         codex_multi_agent=opts.get("codex_multi_agent", False),
+        reasoning_effort=opts.get("reasoning_effort"),
         guard_host_processes=opts.get("guard_host_processes", True),
         max_turns=opts["max_turns"],
         max_history_images=opts.get("max_history_images", 4),
@@ -541,6 +547,18 @@ async def run_world_harness_rollout(
     model = opts.get("policy_model") or "default"
     specs = _world_specs(task_dirs, opts)
     direct = cfg.harness == "direct-vlm"
+    tool_endpoint = None
+    if cfg.harness == "vlm-tools":
+        from chamber.rollout.harnesses.responses_client import resolve_api_key
+
+        # This loop runs entirely on the host. Never forward credentials to a worker.
+        limit = opts.get("provider_concurrency")
+        tool_endpoint = dict(
+            base_url=base_url,
+            api_key=resolve_api_key(opts.get("api_key_file")),
+            model=model,
+            semaphore=asyncio.Semaphore(limit) if limit else None,
+        )
     requests = _episode_requests([s.task_dir for s in specs], opts)
     if direct:
         requests = [
@@ -560,14 +578,17 @@ async def run_world_harness_rollout(
         broken, episode, error = True, None, None
         try:
             slot = await worlds.acquire(request)
-            async with _episode_route(base_url) as (route, api_key):
-                endpoint = {"base_url": route, "api_key": api_key, "model": model}
-                if direct:
-                    episode = await run_episode(slot.worker, request, config=cfg, **endpoint)
-                else:
-                    episode = await run_agent_episode(
-                        slot.worker, request, cfg=cfg, harness_install=install, **endpoint
-                    )
+            if tool_endpoint is not None:
+                episode = await run_agent_episode(slot.worker, request, cfg=cfg, **tool_endpoint)
+            else:
+                async with _episode_route(base_url) as (route, api_key):
+                    endpoint = {"base_url": route, "api_key": api_key, "model": model}
+                    if direct:
+                        episode = await run_episode(slot.worker, request, config=cfg, **endpoint)
+                    else:
+                        episode = await run_agent_episode(
+                            slot.worker, request, cfg=cfg, harness_install=install, **endpoint
+                        )
             broken = False
         except WorkerCrashedError as exc:  # The world died: the pool replaces the worker.
             error = f"{type(exc).__name__}: {exc}"
@@ -882,6 +903,9 @@ def rollout_cmd(
     ] = False,
     policy: Annotated[str, typer.Option("--policy", "-a", help=" | ".join(POLICIES))] = "random",
     harness_runtime: Annotated[str | None, typer.Option("--harness-runtime")] = None,
+    reasoning_effort: Annotated[str | None, typer.Option("--reasoning-effort")] = None,
+    api_key_file: Annotated[str | None, typer.Option("--api-key-file")] = None,
+    provider_concurrency: Annotated[int | None, typer.Option(min=1)] = None,
     policy_url: Annotated[str | None, typer.Option(help="Policy server URL.")] = None,
     policy_model: Annotated[str | None, typer.Option(help="Policy model id / path.")] = None,
     chunk: Annotated[int, typer.Option(min=1, help="Random policy action-chunk length.")] = 1,
@@ -918,7 +942,8 @@ def rollout_cmd(
             calibrate_vram=calibrate_vram,
             policy_reserved_gb=policy_reserved_gb, max_staleness=max_staleness,
             max_turns=max_turns, policy=policy, policy_url=policy_url,
-            harness_runtime=harness_runtime,
+            harness_runtime=harness_runtime, reasoning_effort=reasoning_effort,
+            api_key_file=api_key_file, provider_concurrency=provider_concurrency,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             groups=groups, group_size=group_size,

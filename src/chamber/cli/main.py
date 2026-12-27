@@ -907,6 +907,9 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "gpu_vram_gb",
             "harness_runtime",
             "codex_multi_agent",
+            "reasoning_effort",
+            "api_key_file",
+            "provider_concurrency",
             "sandbox",
             "all_episodes",
             "resume",
@@ -1344,11 +1347,24 @@ def run_cmd(
         ),
     ] = False,
     harness_runtime: Annotated[
-        str | None, typer.Option("--harness-runtime", help="Agent runtime or direct-vlm plugin.")
+        str | None,
+        typer.Option(
+            "--harness-runtime",
+            help="Agent runtime, direct-vlm plugin, or vlm-tools: chat, responses, responses-sync.",
+        ),
     ] = None,
     codex_multi_agent: Annotated[
         bool, typer.Option("--codex-multi-agent", help="Allow Codex subagents in Open-RUA.")
     ] = False,
+    reasoning_effort: Annotated[
+        str | None, typer.Option("--reasoning-effort", help="low | medium | high | xhigh | max")
+    ] = None,
+    api_key_file: Annotated[
+        str | None, typer.Option("--api-key-file", help="Host API key file for vlm-tools.")
+    ] = None,
+    provider_concurrency: Annotated[
+        int | None, typer.Option("--provider-concurrency", min=1, help="Responses concurrency.")
+    ] = None,
     sandbox: Annotated[
         str | None, typer.Option("--sandbox", help="Native worker isolation.")
     ] = None,

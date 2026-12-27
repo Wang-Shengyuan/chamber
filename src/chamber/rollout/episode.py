@@ -34,6 +34,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "JSON list of numbers."
 )
 
+REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+RESPONSES_RUNTIMES = ("responses", "responses-sync")
+
 OnMalformed = Literal["retry", "noop"]
 
 
@@ -135,12 +138,24 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     harness_runtime: str | None = None
     harness_options: dict[str, Any] | None = None
     codex_multi_agent: bool = False
+    reasoning_effort: str | None = None
     profile_steps: bool = False
 
     def __post_init__(self) -> None:
         if self.max_turns is None:
             self.max_turns = 128 if self.harness == "vlm-tools" else 10
-        if self.max_tokens is None:
+        responses = self.harness == "vlm-tools" and self.harness_runtime in RESPONSES_RUNTIMES
+        if self.harness == "vlm-tools" and self.harness_runtime not in (
+            None,
+            "chat",
+            *RESPONSES_RUNTIMES,
+        ):
+            raise ValueError("Unsupported vlm-tools runtime")
+        if self.reasoning_effort is not None and (
+            not responses or self.reasoning_effort not in REASONING_EFFORTS
+        ):
+            raise ValueError("Invalid reasoning effort or runtime")
+        if self.max_tokens is None and not responses:
             self.max_tokens = 16384 if self.harness == "vlm-tools" else 256
         if self.max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {self.max_turns}")

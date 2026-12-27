@@ -47,7 +47,12 @@ class Checkpoint:
         harnesses = {item.get("harness", self.context["harness"]) for item in items}
         if len(harnesses) == 1:
             self.context["harness"] = harnesses.pop()
-        plan = {**self.context, "episodes": items}
+        plan = {
+            **self.context,
+            "harness_runtime": opts.get("harness_runtime"),
+            "reasoning_effort": opts.get("reasoning_effort"),
+            "episodes": items,
+        }
         self.done = set()
         if opts.get("resume"):
             if manifest.exists() and json.loads(manifest.read_text()) != plan:

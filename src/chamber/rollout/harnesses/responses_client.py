@@ -1,0 +1,256 @@
+"""Per-episode client for stateless OpenAI Responses endpoints."""
+
+import asyncio
+import json
+import os
+import re
+import time
+import uuid
+from contextlib import nullcontext, suppress
+from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+
+from chamber.rollout.harnesses.vlm_tools import ToolCall, ToolTurnResponse
+from chamber.rollout.protocol import PolicyError
+
+
+def resolve_api_key(path: str | None = None) -> str | None:
+    if path is not None:
+        try:
+            key = Path(path).expanduser().read_text(encoding="utf-8").strip()
+        except (OSError, ValueError, RuntimeError):
+            raise ValueError("Cannot read --api-key-file") from None
+        if not key:
+            raise ValueError("Empty --api-key-file")
+    else:
+        key = (os.getenv("CHAMBER_POLICY_API_KEY") or "").strip() or (
+            os.getenv("OPENAI_API_KEY") or ""
+        ).strip()
+    if key and (not key.isascii() or not key.isprintable() or " " in key):
+        raise ValueError("Invalid API key format")
+    return key or None
+
+
+class IncompleteResponse(PolicyError):
+    def __init__(self, response):
+        self.truncated = (response.get("incomplete_details") or {}).get("reason") == (
+            "max_output_tokens"
+        )
+        super().__init__("Responses output truncated" if self.truncated else "Incomplete response")
+
+
+def _inputs(messages, outputs):
+    instructions = []
+    items = []
+    prior = iter(outputs)
+    for message in messages:
+        role = message["role"]
+        content = message.get("content") or ""
+        if role == "system":
+            instructions.append(content)
+        elif role == "user":
+            parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
+            items.append(
+                {
+                    "role": role,
+                    "content": [
+                        {"type": "input_image", "image_url": p["image_url"]["url"]}
+                        if p["type"] == "image_url"
+                        else {"type": "input_text", "text": p["text"]}
+                        for p in parts
+                    ],
+                }
+            )
+        elif role == "assistant":
+            # Keep interleaved reasoning (including encrypted content) and calls intact.
+            # Only the user frames in the current bounded history are ever re-encoded.
+            items.extend(next(prior))
+        elif role == "tool":
+            items.append(
+                dict(type="function_call_output", call_id=message["tool_call_id"], output=content)
+            )
+        else:
+            raise PolicyError("Unsupported message role")
+    return "\n\n".join(instructions), items
+
+
+async def _stream(response):
+    data = []
+    done = {}
+    async for line in response.aiter_lines():
+        if line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        if line or not data:
+            continue
+        payload = "\n".join(data)
+        data.clear()
+        if payload == "[DONE]":
+            break
+        event = json.loads(payload)
+        kind = event["type"]
+        if kind in ("response.failed", "error"):
+            raise PolicyError("Responses stream failed")
+        if kind == "response.incomplete":
+            raise IncompleteResponse(event["response"])
+        if kind == "response.output_item.done":
+            index = event.get("output_index", len(done))
+            if type(index) is not int or index < 0 or index in done:
+                raise PolicyError("Invalid output index")
+            done[index] = event["item"]
+        if kind == "response.completed":
+            result = event["response"]
+            if done:
+                output = result.get("output")
+                if output:
+                    if any(i >= len(output) or output[i] != item for i, item in done.items()):
+                        raise PolicyError("Inconsistent Responses output")
+                else:
+                    result["output"] = [done[i] for i in range(len(done))]
+            return result
+    raise PolicyError("Responses stream ended before completion")
+
+
+def _verify(response, model, names, seen):
+    if response.get("status") == "incomplete":
+        raise IncompleteResponse(response)
+    if response.get("status") != "completed":
+        raise PolicyError("Responses request did not complete")
+    if not re.fullmatch(
+        re.escape(model) + r"(?:-(?:\d{4}-\d{2}-\d{2}|\d{8}|latest|preview))?",
+        response["model"],
+    ):
+        raise PolicyError("Responses model mismatch")
+    turn = ToolTurnResponse(usage=response.get("usage") or {}, raw=response)
+    for item in response["output"]:
+        if item.get("status", "completed") != "completed":
+            raise PolicyError("Incomplete Responses output item")
+        if item["type"] == "reasoning":
+            turn.reasoning_items.append(item)
+        elif item["type"] == "message":
+            for part in item["content"]:
+                if part["type"] == "output_text":
+                    turn.text += part["text"]
+        elif item["type"] == "function_call":
+            name, key = item["name"], item["call_id"]
+            if name not in names or not isinstance(key, str) or not key.strip() or key in seen:
+                raise PolicyError("Undeclared tool or invalid call ID")
+            args = item["arguments"]
+            if not isinstance(args, str) or not isinstance(json.loads(args), dict):
+                raise PolicyError("Invalid function arguments")
+            seen.add(key)
+            turn.tool_calls.append(ToolCall(key, name, args))
+        else:
+            raise PolicyError("Unexpected Responses output item")
+    if not turn.tool_calls and not turn.text.strip():
+        raise PolicyError("Empty Responses output")
+    return turn
+
+
+def _retry_delay(header, attempt):
+    try:
+        delay = float(header)
+    except (ValueError, TypeError):
+        try:
+            delay = parsedate_to_datetime(header).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            delay = 2**attempt
+    return min(30.0, max(0.0, delay))
+
+
+@dataclass
+class ResponsesTools:
+    base_url: str
+    api_key: str | None = field(repr=False)
+    model: str
+    timeout: float = 900
+    reasoning_effort: str | None = None
+    stream: bool = True
+    prompt_cache_key: str | None = None
+    idle_timeout: float = 360
+    semaphore: asyncio.Semaphore | None = None
+    max_retries: int = 3
+    release_session: bool | None = None
+    _outputs: list[list[dict]] = field(default_factory=list, init=False, repr=False)
+    _client: httpx.AsyncClient = field(init=False, repr=False)
+
+    def __post_init__(self):
+        key = self.prompt_cache_key or uuid.uuid4().hex
+        self.prompt_cache_key = re.sub(r"[^A-Za-z0-9_-]", "_", key)[:128]
+        host = (urlparse(self.base_url).hostname or "").lower()
+        loopback = host in ("127.0.0.1", "localhost", "::1")
+        if self.release_session is None:
+            self.release_session = self.base_url.rstrip("/").endswith("/pool/v1")
+        self._client = httpx.AsyncClient(
+            trust_env=not loopback,
+            follow_redirects=False,
+            timeout=httpx.Timeout(self.idle_timeout),
+        )
+
+    async def close(self):
+        try:
+            if self.release_session and self.prompt_cache_key:
+                headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+                with suppress(Exception):
+                    await self._client.post(
+                        f"{self.base_url.rstrip('/')}/sessions/{self.prompt_cache_key}/release",
+                        json={},
+                        headers=headers,
+                        timeout=10.0,
+                    )
+        finally:
+            await self._client.aclose()
+
+    async def turn(self, *, messages, tools, max_tokens=None):
+        try:
+            instructions, items = _inputs(messages, self._outputs)
+            definitions = [{"type": "function", **t["function"]} for t in tools]
+            body = dict(
+                model=self.model,
+                instructions=instructions,
+                input=items,
+                tools=definitions,
+                prompt_cache_key=self.prompt_cache_key,
+                store=False,
+                stream=self.stream,
+            )
+            if self.reasoning_effort is not None:
+                body["reasoning"] = {"effort": self.reasoning_effort}
+            if max_tokens is not None and max_tokens > 0:
+                body["max_output_tokens"] = max_tokens
+            async with asyncio.timeout(self.timeout):
+                response = await self._request(body)
+            if self.api_key and self.api_key in json.dumps(response, ensure_ascii=False):
+                raise PolicyError("Credentials detected in provider output")
+            seen = {i["call_id"] for i in items if i.get("type") == "function_call"}
+            turn = _verify(response, self.model, {t["name"] for t in definitions}, seen)
+            self._outputs.append(response["output"])
+            return turn
+        except PolicyError:
+            raise
+        except (TimeoutError, httpx.TimeoutException):
+            raise PolicyError("Responses request timed out") from None
+        except Exception:
+            # Provider bodies and transport exceptions can contain request credentials.
+            raise PolicyError("Responses request failed or malformed response") from None
+
+    async def _request(self, body):
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        for attempt in range(self.max_retries + 1):
+            async with (
+                self.semaphore or nullcontext(),
+                self._client.stream(
+                    "POST", self.base_url.rstrip("/") + "/responses", json=body, headers=headers
+                ) as response,
+            ):
+                if response.status_code == 200:
+                    if self.stream:
+                        return await _stream(response)
+                    return json.loads(await response.aread())
+                if response.status_code != 429 or attempt == self.max_retries:
+                    raise PolicyError(f"Responses request failed (HTTP {response.status_code})")
+                delay = _retry_delay(response.headers.get("Retry-After"), attempt)
+            await asyncio.sleep(delay)

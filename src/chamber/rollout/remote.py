@@ -125,6 +125,8 @@ class RemoteClient:
         # Older v1 nodes reject unknown options. Only send explicit opt-ins.
         if options["codex_multi_agent"] is False:
             del options["codex_multi_agent"]
+        if options["reasoning_effort"] is None:
+            del options["reasoning_effort"]
         if options["profile_steps"] is False:
             del options["profile_steps"]
         if options["harness_options"] is None:
@@ -532,7 +534,8 @@ class RolloutServer:
     def _episode_config(config):
         cfg = EpisodeConfig(**config.model_dump())
         if (
-            min(cfg.request_timeout_s, cfg.harness_command_timeout_s, cfg.max_tokens) <= 0
+            min(cfg.request_timeout_s, cfg.harness_command_timeout_s) <= 0
+            or (cfg.max_tokens is not None and cfg.max_tokens <= 0)
             or cfg.temperature < 0
             or (
                 cfg.harness == "open-rua"

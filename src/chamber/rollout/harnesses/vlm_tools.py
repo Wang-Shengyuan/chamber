@@ -50,7 +50,7 @@ class ToolModelClient(Protocol):
     """One instance per episode. Stateful transports can retain their own continuation IDs."""
 
     async def turn(
-        self, *, messages: list[dict], tools: list[dict], max_tokens: int
+        self, *, messages: list[dict], tools: list[dict], max_tokens: int | None
     ) -> ToolTurnResponse: ...
 
 
@@ -81,6 +81,8 @@ class ChatTools:
             )
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
+            if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
+                raise PolicyError("Credentials detected in provider output")
             choice = raw["choices"][0]
             message = choice["message"]
             reasoning = message.get("reasoning_content") or message.get("reasoning")
@@ -339,24 +341,43 @@ async def run_vlm_tools_episode(
     model="",
     cache_salt=None,
     start_limiter=None,
+    semaphore=None,
 ):
     episode = EpisodeResult(started_at=_now())
     start = time.monotonic()
-    obs = await worker.reset(request.seed, agent_options(request.physical_options))
-    episode.reset_sec = time.monotonic() - start
-    episode.reset_done_at = _now()
-    episode.reset_info = dict(obs.get("info") or {})
     if client is None:
-        client = ChatTools(
-            base_url, api_key, model, cfg.temperature, cfg.request_timeout_s, cache_salt
-        )
-    try:
-        async with asyncio.timeout(cfg.episode_timeout_s):
-            episode.stop_reason = await _loop(
-                worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
+        if cfg.harness_runtime in (None, "chat"):
+            client = ChatTools(
+                base_url, api_key, model, cfg.temperature, cfg.request_timeout_s, cache_salt
             )
-    except TimeoutError:
-        episode.stop_reason = "agent_timeout"
+        else:
+            from chamber.rollout.harnesses.responses_client import ResponsesTools
+
+            client = ResponsesTools(
+                base_url,
+                api_key,
+                model,
+                timeout=cfg.request_timeout_s,
+                stream=cfg.harness_runtime == "responses",
+                reasoning_effort=cfg.reasoning_effort,
+                prompt_cache_key=request.session_id,
+                semaphore=semaphore,
+            )
+    try:
+        obs = await worker.reset(request.seed, agent_options(request.physical_options))
+        episode.reset_sec = time.monotonic() - start
+        episode.reset_done_at = _now()
+        episode.reset_info = dict(obs.get("info") or {})
+        try:
+            async with asyncio.timeout(cfg.episode_timeout_s):
+                episode.stop_reason = await _loop(
+                    worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
+                )
+        except TimeoutError:
+            episode.stop_reason = "agent_timeout"
+    finally:
+        if close := getattr(client, "close", None):
+            await close()
     episode.agent_done_at = _now()
     start = time.monotonic()
     verdict = await worker.verify()
