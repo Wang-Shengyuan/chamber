@@ -26,7 +26,7 @@ import typer
 
 from chamber import __version__
 from chamber.cli.cloud import blsc_client, cloud_app
-from chamber.cli.common import FilterErrorTypeOpt
+from chamber.cli.common import FilterErrorTypeOpt, RequestTimeoutOpt
 from chamber.cli.common import fail as _fail
 from chamber.cli.run_config import (
     EVAL_KEYS,
@@ -922,6 +922,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "reasoning_effort",
             "api_key_file",
             "provider_concurrency",
+            "request_timeout_s",
             "max_output_tokens",
             "sandbox",
             "all_episodes",
@@ -1384,6 +1385,7 @@ def run_cmd(
     provider_concurrency: Annotated[
         int | None, typer.Option("--provider-concurrency", min=1, help="Responses concurrency.")
     ] = None,
+    request_timeout_s: RequestTimeoutOpt = None,
     max_output_tokens: Annotated[
         int | None, typer.Option(min=1, help="Maximum output tokens per vlm-tools request.")
     ] = None,

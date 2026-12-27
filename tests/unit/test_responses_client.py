@@ -5,7 +5,7 @@ import json
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from aiohttp import web
@@ -15,9 +15,10 @@ from chamber.rollout.episode import EpisodeConfig
 from chamber.rollout.harnesses.responses_client import (
     ResponsesTools,
     _retry_delay,
+    _verify,
     resolve_api_key,
 )
-from chamber.rollout.harnesses.vlm_tools import run_vlm_tools_episode
+from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, run_vlm_tools_episode
 from chamber.rollout.protocol import PolicyError, RolloutRequest
 from chamber.scoring import read_records, score_runs
 from tests.unit.test_scoring import dataset, invoke
@@ -56,6 +57,46 @@ async def sse(request, items, terminal="response.completed", **fields):
         await res.write(payload[:8])
         await res.write(payload[8:])
     return res
+
+
+@pytest.mark.parametrize("seconds", [5, 1800, 2500])
+def test_http_timeouts(seconds):
+    client = ResponsesTools("http://localhost/v1", None, MODEL, timeout=seconds)
+    try:
+        timeout = client._client.timeout
+        assert timeout.read == timeout.write == seconds
+        assert timeout.connect == min(30, seconds)
+    finally:
+        asyncio.run(client.close())
+
+
+@pytest.mark.parametrize(
+    "requested,returned",
+    [
+        ("k3.2-flash", "kimi-k3.2-flash"),
+        ("kimi-k3.2-flash", "k3.2-flash"),
+        ("gpt-6.3-astra", "gpt-6.3-astra-2026-01-01"),
+        ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
+    ],
+)
+def test_canonical_model_names(requested, returned):
+    response = dict(model=returned, status="completed", output=[CALL])
+    assert _verify(response, requested, {"wait_steps"}, set()).tool_calls
+
+
+@pytest.mark.parametrize(
+    "requested,returned",
+    [
+        ("k3.2-flash", "gpt-4o"),
+        ("k3.2-flash", "kimi-k3.2-flash-lite"),
+        ("gpt-6.3-astra-2026-01-01", "gpt-6.3-astra-2026-01-02"),
+        ("one/model", "two/model"),
+    ],
+)
+def test_mismatched_model_names(requested, returned):
+    response = dict(model=returned, status="completed", output=[CALL])
+    with pytest.raises(PolicyError, match="model mismatch"):
+        _verify(response, requested, {"wait_steps"}, set())
 
 
 def test_round_trip_and_window(tmp_path):
@@ -128,7 +169,11 @@ def test_round_trip_and_window(tmp_path):
     ],
 )
 def test_reject_entire_turn(terminal, extra, fields):
+    requests = 0
+
     async def handler(request):
+        nonlocal requests
+        requests += 1
         return await sse(request, [CALL, *extra], terminal, **fields)
 
     async def run():
@@ -146,6 +191,54 @@ def test_reject_entire_turn(terminal, extra, fields):
             assert not worker.handler.adapter.calls and client._client.is_closed
 
     asyncio.run(run())
+    assert requests == 1
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_transient_http_errors_retry_before_streaming(status):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        if len(requests) <= 3:
+            return web.Response(status=status)
+        return await sse(request, [CALL])
+
+    async def run():
+        async with server(handler) as url:
+            client = ResponsesTools(url, None, MODEL)
+            try:
+                with patch("asyncio.sleep") as sleep:
+                    turn = await client.turn(messages=[], tools=TOOLS)
+                assert sleep.await_args_list == [call(1), call(2), call(4)]
+                assert len(turn.tool_calls) == 1
+            finally:
+                await client.close()
+
+    asyncio.run(run())
+    assert requests == [requests[0]] * 4
+
+
+@pytest.mark.parametrize("status,attempts", [(400, 1), (401, 1), (503, 4), (504, 4)])
+def test_http_retry_limit(status, attempts):
+    requests = 0
+
+    async def handler(request):
+        nonlocal requests
+        requests += 1
+        return web.Response(status=status, headers={"Retry-After": "0"})
+
+    async def run():
+        async with server(handler) as url:
+            client = ResponsesTools(url, None, MODEL)
+            try:
+                with pytest.raises(ProviderTimeoutError if status == 504 else PolicyError):
+                    await client.turn(messages=[], tools=TOOLS)
+            finally:
+                await client.close()
+
+    asyncio.run(run())
+    assert requests == attempts
 
 
 def test_sync_limits_and_rate_limit():
@@ -281,7 +374,9 @@ def make_world(**kwargs):
             (first,) = read_records(out / "episodes.jsonl")
             assert calls == 4 and first["status"] == "error" and "429" in first["error"]
             assert first["error_type"] == "PolicyError"
-            await asyncio.to_thread(invoke, *args, "--resume", "-f", "PolicyError")
+            await asyncio.to_thread(
+                invoke, *args, "--resume", "-f", "PolicyError", "--request-timeout", "1800"
+            )
 
     asyncio.run(run())
     assert calls == 5 and list(read_records(out / "episodes.jsonl"))[-1]["status"] == "ok"

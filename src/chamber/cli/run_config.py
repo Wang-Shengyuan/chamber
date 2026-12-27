@@ -35,6 +35,7 @@ VRAM packing plan as JSON without booting any simulator.
 
 import dataclasses
 import json
+import math
 import secrets
 import time
 from collections.abc import Iterable, Mapping
@@ -160,6 +161,7 @@ class RolloutJobConfig:
     reasoning_effort: str | None = None
     api_key_file: str | None = field(default=None, repr=False)
     provider_concurrency: int | None = None
+    request_timeout_s: float | None = None
     episode_timeout_s: float = 900.0
     # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
     temperature: float | None = None
@@ -269,6 +271,12 @@ class RolloutJobConfig:
                 raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1")
         if float(self.episode_timeout_s) <= 0:
             raise RunConfigError("episode_timeout_s must be > 0")
+        if self.request_timeout_s is not None and (
+            type(self.request_timeout_s) not in (int, float)
+            or not math.isfinite(self.request_timeout_s)
+            or self.request_timeout_s <= 0
+        ):
+            raise RunConfigError("--request-timeout (request_timeout_s) must be finite and > 0")
         if self.temperature is not None and float(self.temperature) < 0:
             raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
         if self.max_tokens is not None and int(self.max_tokens) < 1:
@@ -298,8 +306,9 @@ class RolloutJobConfig:
                 "physics", "sandbox", "seed", "episodes", "all_episodes", "groups", "group_size",
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
-                "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
-                "harness_runtime", "codex_multi_agent", "reasoning_effort", "api_key_file",
+                "episode_timeout_s", "request_timeout_s", "calibrate_vram",
+                "temperature", "max_tokens", "harness_runtime", "codex_multi_agent",
+                "reasoning_effort", "api_key_file",
                 "provider_concurrency", "resume", "filter_error_types", "max_history_images",
                 "registry",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",

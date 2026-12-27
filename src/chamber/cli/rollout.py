@@ -44,7 +44,7 @@ from typing import Annotated, Any
 
 import typer
 
-from chamber.cli.common import FilterErrorTypeOpt
+from chamber.cli.common import FilterErrorTypeOpt, RequestTimeoutOpt
 from chamber.cli.run_config import (
     EPISODE_HARNESSES,
     HARNESS_POLICY,
@@ -199,19 +199,21 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
 
 
 def _harness_cfg(opts: dict[str, Any]) -> Any:
-    """The mini-swe-agent settings of a job (`max_turns` is the harness' step limit)."""
-    from chamber.rollout.episode import EpisodeConfig
+    """Resolve the job's per-episode harness settings."""
+    from chamber.rollout.episode import RESPONSES_RUNTIMES, EpisodeConfig
 
     sampling = {
         k: cast(opts[k])
         for k, cast in (("temperature", float), ("max_tokens", int))
         if opts.get(k) is not None
     }
-    if opts.get("policy") == "vlm-tools" and opts.get("harness_runtime") in (
-        "responses",
-        "responses-sync",
-    ):
-        sampling["request_timeout_s"] = float(opts.get("episode_timeout_s") or 900.0)
+    episode_timeout = float(opts.get("episode_timeout_s", RolloutJobConfig.episode_timeout_s))
+    request_timeout = opts.get("request_timeout_s")
+    if request_timeout is None:
+        responses = (
+            opts.get("policy") == "vlm-tools" and opts.get("harness_runtime") in RESPONSES_RUNTIMES
+        )
+        request_timeout = episode_timeout if responses else EpisodeConfig.request_timeout_s
     return EpisodeConfig(
         harness=opts["policy"] if opts.get("policy") in EPISODE_HARNESSES else HARNESS_POLICY,
         harness_runtime=opts.get("harness_runtime"),
@@ -222,7 +224,8 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         max_history_images=opts.get("max_history_images", 4),
         harness_version=opts.get("harness_version") or EpisodeConfig.harness_version,
         harness_bin=opts.get("harness_bin"),
-        episode_timeout_s=float(opts.get("episode_timeout_s") or 900.0),
+        episode_timeout_s=episode_timeout,
+        request_timeout_s=float(request_timeout),
         **sampling,
     )
 
@@ -954,6 +957,7 @@ def rollout_cmd(
     reasoning_effort: Annotated[str | None, typer.Option("--reasoning-effort")] = None,
     api_key_file: Annotated[str | None, typer.Option("--api-key-file")] = None,
     provider_concurrency: Annotated[int | None, typer.Option(min=1)] = None,
+    request_timeout_s: RequestTimeoutOpt = None,
     max_output_tokens: Annotated[int | None, typer.Option(min=1)] = None,
     policy_url: Annotated[str | None, typer.Option(help="Policy server URL.")] = None,
     policy_model: Annotated[str | None, typer.Option(help="Policy model id / path.")] = None,
@@ -994,7 +998,7 @@ def rollout_cmd(
             max_turns=max_turns, policy=policy, policy_url=policy_url,
             harness_runtime=harness_runtime, reasoning_effort=reasoning_effort,
             api_key_file=api_key_file, provider_concurrency=provider_concurrency,
-            max_output_tokens=max_output_tokens,
+            request_timeout_s=request_timeout_s, max_output_tokens=max_output_tokens,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             filter_error_types=filter_error_types,

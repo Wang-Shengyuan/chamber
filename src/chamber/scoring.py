@@ -12,7 +12,9 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from chamber.sdk.subprocess_env import subprocess_env
-from chamber.spec.dataset import DatasetConfig, DatasetError, load_dataset
+from chamber.spec.dataset import DatasetConfig, DatasetError, load_dataset, read_task
+from chamber.spec.resolve import resolution_scope
+from chamber.spec.schema import EpisodeSpace
 from chamber.task_digest import TaskDigests
 
 Row = dict[str, Any]
@@ -256,6 +258,43 @@ def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
     return doc, plan
 
 
+@resolution_scope()
+def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row | None:
+    """Compare distinct planned initial states with the local dataset's finite spaces."""
+    counts = {}
+    for path in dataset.all_task_dirs():
+        task = read_task(path)
+        meta = task.get("metadata", {}).get("chamber", {})
+        if "episode_space" not in meta or not meta.get("evaluatable", True):
+            continue
+        space = EpisodeSpace.model_validate(meta["episode_space"])
+        if space.count is not None:
+            task_id = task.get("task", {}).get("name") or path.name
+            if task_id in counts:
+                raise ValueError(f"ambiguous finite task ID {task_id!r}")
+            counts[task_id] = space.count
+    if not counts:
+        return None
+
+    # GRPO siblings and seeds separated by a whole cycle select the same initial state.
+    states = defaultdict(set)
+    for item in plan:
+        task_id = item["task_id"]
+        if task_id in counts:
+            states[task_id].add(item["seed"] % counts[task_id])
+    partial = {
+        task_id: {"planned": len(states[task_id]), "declared": count}
+        for task_id, count in counts.items()
+        if len(states[task_id]) < count
+    }
+    return {
+        "status": "partial" if partial else "full",
+        "planned": sum(map(len, states.values())),
+        "declared": sum(counts.values()),
+        "incomplete_tasks": partial,
+    }
+
+
 def score_runs(
     run_dirs: Iterable[Path],
     dataset: DatasetConfig | str | Path | None = None,
@@ -381,4 +420,18 @@ def score_runs(
         "unique_tasks": len({(r["task_id"], r.get("task_variant")) for r in rows}),
         "episodes_per_task": dict(counts),
     }
+    plan = plans if has_manifest else records
+    try:
+        space = _episode_space_coverage(dataset, plan.values()) if dataset else None
+    except (OSError, ValueError, DatasetError) as exc:
+        warnings.append(f"Could not determine episode coverage: {exc}")
+        space = None
+    if space:
+        coverage["episode_space"] = space
+        if space["incomplete_tasks"]:
+            warnings.append(
+                f"Partial episode coverage: planned {space['planned']}/{space['declared']} "
+                "distinct initial states. See coverage.episode_space.incomplete_tasks "
+                "for tasks below episode_space.count."
+            )
     return {**summary, "coverage": coverage, "warnings": warnings, "official_score": official}

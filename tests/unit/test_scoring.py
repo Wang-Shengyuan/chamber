@@ -365,6 +365,78 @@ def test_cached_dataset_scoring_is_offline(tmp_path, monkeypatch):
     assert report["official_score"]["wins"] == 1
 
 
+def test_finite_episode_plan_coverage(tmp_path):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write('\n[defaults.chamber.episode_space]\nkind = "finite"\ncount = 2\n')
+    with (suite / "slide-b/task.toml").open("a") as stream:
+        stream.write("\n[metadata.chamber.episode_space]\ncount = 1\n")
+    a, b = suite / "slide-a", suite / "slide-b"
+    smoke = RolloutRequest(a, 0)
+    first = Checkpoint({"out": tmp_path}, [smoke])
+    first.record(smoke, EpisodeResult(success=True), None, 1)
+    report = score_runs([tmp_path], suite)
+    assert report["official_score"]["wins"] == report["official_score"]["total"] == 1
+    assert report["coverage"]["episode_space"] == {
+        "status": "partial",
+        "planned": 1,
+        "declared": 3,
+        "incomplete_tasks": {
+            "hub/slide-a": {"planned": 1, "declared": 2},
+            "hub/slide-b": {"planned": 0, "declared": 1},
+        },
+    }
+    assert any("Partial episode coverage" in warning for warning in report["warnings"])
+
+    other = tmp_path / "other"
+    other.mkdir()
+    rest = [RolloutRequest(a, 1), RolloutRequest(b, 0)]
+    second = Checkpoint({"out": other}, rest)
+    pending = score_runs([tmp_path, other], suite)
+    assert pending["coverage"]["episode_space"]["status"] == "full"
+    assert pending["coverage"]["missing"] == 2
+    assert pending["success_rate"] == pytest.approx(1 / 3)
+    for req in rest:
+        second.record(req, EpisodeResult(success=True), None, 1)
+    report = score_runs([tmp_path, other], suite)
+    assert report["coverage"]["episode_space"] == {
+        "status": "full",
+        "planned": 3,
+        "declared": 3,
+        "incomplete_tasks": {},
+    }
+    assert not report["warnings"]
+
+
+def test_repeated_initial_states_do_not_fill_finite_space(tmp_path):
+    suite = make_slider_suite(tmp_path)
+    with (suite / "slide-a/task.toml").open("a") as stream:
+        stream.write('\n[metadata.chamber.episode_space]\nkind = "finite"\ncount = 2\n')
+    rows = [
+        dict(task_id="hub/slide-a", seed=seed, group_index=i, status="ok", success=True)
+        for i, seed in enumerate([0, 0, 2])
+    ]
+    (tmp_path / "episodes.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    report = score_runs([tmp_path], suite)
+    assert report["coverage"]["planned"] == 3
+    assert report["coverage"]["episode_space"]["planned"] == 1
+    assert report["coverage"]["episode_space"]["status"] == "partial"
+
+
+def test_ambiguous_finite_task_ids_warn_without_changing_score(tmp_path):
+    suite = make_slider_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write('\n[defaults.chamber.episode_space]\nkind = "finite"\ncount = 1\n')
+    path = suite / "slide-b/task.toml"
+    path.write_text(path.read_text().replace("hub/slide-b", "hub/slide-a"))
+    row = dict(task_id="hub/slide-a", seed=0, status="ok", success=True)
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(row))
+    report = score_runs([tmp_path], suite)
+    assert report["official_score"]["success_rate"] == 1
+    assert "episode_space" not in report["coverage"]
+    assert any("ambiguous finite task ID" in warning for warning in report["warnings"])
+
+
 def test_score_merge_and_default(tmp_path, monkeypatch):
     suite = dataset(tmp_path)
     monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(tmp_path))

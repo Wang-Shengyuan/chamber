@@ -244,6 +244,32 @@ def test_run_print_config_resolves_files_and_flags_without_booting(
     assert bare["config"]["mode"] == "eval" and bare["plan"] is None
 
 
+@pytest.mark.parametrize("runtime", ["responses", "responses-sync"])
+def test_request_timeout_precedence(tmp_path, monkeypatch, runtime):
+    from chamber.cli import rollout
+
+    async def capture(tasks, opts):
+        cfg = rollout._harness_cfg(opts)
+        return {"request": cfg.request_timeout_s, "episode": cfg.episode_timeout_s}
+
+    monkeypatch.setattr(rollout, "run_rollout", capture)
+    base = f"mode: rl\npolicy: vlm-tools\nharness_runtime: {runtime}\nepisode_timeout_s: 2500\n"
+    job = _job_yaml(tmp_path, base)
+    args = ("run", "-c", job, "-p", PUSH)
+    assert json.loads(_invoke(*args).output) == {"request": 2500, "episode": 2500}
+    job.write_text(base + "request_timeout_s: 1200\n")
+    assert json.loads(_invoke(*args).output) == {"request": 1200, "episode": 2500}
+    result = _invoke(*args, "--request-timeout", "1800")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {"request": 1800, "episode": 2500}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+def test_invalid_request_timeout(value):
+    result = _invoke("run", "--request-timeout", value, "--print-config")
+    assert result.exit_code != 0 and "request_timeout_s" in result.output
+
+
 def test_run_config_errors_fail_cleanly(tmp_path: Path) -> None:
     bad = _invoke("run", "-c", _job_yaml(tmp_path, "mode: rl\nepisodez: 3\n"), "--print-config")
     assert bad.exit_code != 0 and "episodez" in bad.output

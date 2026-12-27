@@ -12,6 +12,10 @@ FilterErrorTypeOpt = Annotated[
         help="Retry these error types on --resume (repeatable, replaces CancelledError).",
     ),
 ]
+RequestTimeoutOpt = Annotated[
+    float | None,
+    typer.Option("--request-timeout", help="Seconds per model request, within the episode limit."),
+]
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -20,4 +24,4 @@ def fail(message: str, code: int = 1) -> None:
     raise typer.Exit(code)
 
 
-__all__ = ["FilterErrorTypeOpt", "fail"]
+__all__ = ["FilterErrorTypeOpt", "RequestTimeoutOpt", "fail"]

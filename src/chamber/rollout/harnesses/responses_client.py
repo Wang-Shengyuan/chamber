@@ -17,6 +17,9 @@ import httpx
 from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, ToolCall, ToolTurnResponse
 from chamber.rollout.protocol import PolicyError
 
+_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+_MODEL_ALIASES = {"k3.2-flash": "kimi-k3.2-flash"}
+
 
 def resolve_api_key(path: str | None = None) -> str | None:
     if path is not None:
@@ -114,15 +117,28 @@ async def _stream(response):
     raise PolicyError("Responses stream ended before completion")
 
 
+def _model_matches(requested: str, returned: str) -> bool:
+    """Allow a provider namespace or snapshot without relaxing the model family."""
+    provider, _, model = requested.rpartition("/")
+    actual_provider, _, actual = returned.rpartition("/")
+    if provider != actual_provider:
+        if provider and actual_provider:
+            return False
+        if not re.fullmatch(r"[\w.-]+", provider or actual_provider):
+            return False
+    if actual == model:
+        return True
+    # Strip a snapshot only from the reply. A pinned request must match its own date.
+    base = re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|latest|preview)\Z", "", actual)
+    return _MODEL_ALIASES.get(model, model) == _MODEL_ALIASES.get(base, base)
+
+
 def _verify(response, model, names, seen):
     if response.get("status") == "incomplete":
         raise IncompleteResponse(response)
     if response.get("status") != "completed":
         raise PolicyError("Responses request did not complete")
-    if not re.fullmatch(
-        re.escape(model) + r"(?:-(?:\d{4}-\d{2}-\d{2}|\d{8}|latest|preview))?",
-        response["model"],
-    ):
+    if not _model_matches(model, response["model"]):
         raise PolicyError("Responses model mismatch")
     turn = ToolTurnResponse(usage=response.get("usage") or {}, raw=response)
     for item in response["output"]:
@@ -170,7 +186,7 @@ class ResponsesTools:
     reasoning_effort: str | None = None
     stream: bool = True
     prompt_cache_key: str | None = None
-    idle_timeout: float = 360
+    idle_timeout: float | None = None
     semaphore: asyncio.Semaphore | None = None
     max_retries: int = 3
     release_session: bool | None = None
@@ -187,7 +203,10 @@ class ResponsesTools:
         self._client = httpx.AsyncClient(
             trust_env=not loopback,
             follow_redirects=False,
-            timeout=httpx.Timeout(self.idle_timeout),
+            timeout=httpx.Timeout(
+                self.timeout if self.idle_timeout is None else self.idle_timeout,
+                connect=min(30.0, self.timeout),
+            ),
         )
 
     async def close(self):
@@ -247,12 +266,13 @@ class ResponsesTools:
                 ) as response,
             ):
                 if response.status_code == 200:
+                    # Once a response starts, never replay a partial turn.
                     if self.stream:
                         return await _stream(response)
                     return json.loads(await response.aread())
-                if response.status_code in (408, 504):
-                    raise ProviderTimeoutError("Responses request timed out")
-                if response.status_code != 429 or attempt == self.max_retries:
+                if response.status_code not in _RETRYABLE_STATUSES or attempt == self.max_retries:
+                    if response.status_code in (408, 504):
+                        raise ProviderTimeoutError("Responses request timed out")
                     raise PolicyError(f"Responses request failed (HTTP {response.status_code})")
                 delay = _retry_delay(response.headers.get("Retry-After"), attempt)
             await asyncio.sleep(delay)
