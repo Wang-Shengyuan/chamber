@@ -589,6 +589,30 @@ def test_unbilled_transient_http_errors_retry_before_streaming(status):
 
 
 @pytest.mark.parametrize("status", [429, 502, 503])
+def test_zero_usage_retry_never_leaks_into_usageless_success(status):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        if len(requests) == 1:
+            return web.json_response({"usage": {"total_tokens": 0}}, status=status)
+        return await sse(request, [CALL], usage=None)
+
+    async def run():
+        async with server(handler) as url:
+            client = ResponsesTools(url, None, MODEL)
+            try:
+                with patch("asyncio.sleep"):
+                    turn = await client.turn(messages=[], tools=TOOLS)
+                assert turn.usage == {}
+            finally:
+                await client.close()
+
+    asyncio.run(run())
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize("status", [429, 502, 503])
 def test_billed_transient_http_errors_never_retry(status):
     requests = []
 

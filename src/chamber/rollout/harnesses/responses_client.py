@@ -321,5 +321,7 @@ class ResponsesTools:
                     ):
                         raise PolicyError(f"Responses request failed (HTTP {status})")
                     delay = _retry_delay(response.headers.get("Retry-After"), attempt)
+            self.progress.usage = None
+            self.progress.usage_inconsistent = False
             self.progress.phase = "backoff"
             await asyncio.sleep(delay)
