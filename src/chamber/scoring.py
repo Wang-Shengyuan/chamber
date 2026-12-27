@@ -1,6 +1,7 @@
 """Offline scoring of checkpoint journals. Only trusted datasets supply executable code."""
 
 import json
+import math
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -11,26 +12,103 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from chamber.spec.dataset import DatasetConfig, DatasetError, load_dataset
+from chamber.task_digest import TaskDigests
 
 Row = dict[str, Any]
+PLAN_FIELDS = ("config_name", "mode", "split")
+
+
+def episode_metadata(plan: Row, info: Row) -> Row:
+    """Fill undeclared fields from reset, keeping planned groups even on failed resets."""
+    planned, actual = plan.get("config_name"), info.get("config_name")
+    if planned is not None and actual is not None and planned != actual:
+        raise ValueError(
+            f"{plan.get('task_id')}: runtime config_name {actual!r} conflicts with "
+            f"planned config_name {planned!r}"
+        )
+    return {
+        key: value for key in PLAN_FIELDS if (value := plan.get(key, info.get(key))) is not None
+    }
 
 
 def episode_key(row: Row) -> tuple[str, int, int | None, str | None]:
     # Intentional GRPO siblings share a scene, but are distinct samples.
+    if not isinstance(row, dict) or not isinstance(row.get("task_id"), str) or not row["task_id"]:
+        raise ValueError("invalid task_id")
+    for key in ("seed", "group_index"):
+        if (key == "seed" or key in row) and type(row.get(key)) is not int:
+            raise ValueError(f"invalid {key}: expected an integer")
+    if "task_variant" in row and not isinstance(row["task_variant"], str):
+        raise ValueError("invalid task_variant")
     return row["task_id"], row["seed"], row.get("group_index"), row.get("task_variant")
 
 
-def read_records(path: Path) -> Iterable[Row]:
-    with path.open() as stream:
+def _number(value: Any, name: str) -> None:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"invalid {name}: expected a finite number")
+
+
+def _native_scores(value: Any, name: str) -> None:
+    # Some adapters report a list of per-stage dictionaries.
+    if isinstance(value, dict):
+        for key, score in value.items():
+            _native_scores(score, f"{name}.{key}")
+    elif isinstance(value, list):
+        for index, score in enumerate(value):
+            _native_scores(score, f"{name}[{index}]")
+    else:
+        _number(value, name)
+
+
+def validate_record(row: Row, *, plan: dict | None = None, require_status: bool = True) -> tuple:
+    """One journal contract for scoring and the read-only phase of resume."""
+    key = episode_key(row)
+    if plan is not None:
+        if key not in plan:
+            raise ValueError(f"{key!r} outside this shard's manifest plan")
+        row.update(episode_metadata(plan[key], row))
+    if isinstance(row.get("reset_info"), dict):
+        row.update(episode_metadata(row, row["reset_info"]))
+    seed = row.get("requested_seed", row["seed"])
+    if type(seed) is not int or seed != row["seed"]:
+        raise ValueError("requested_seed does not match seed")
+    versioned = {"schema_version", "protocol_version", "attempt_index", "error_type", "error_kind"}
+    if not require_status and not versioned.intersection(row):
+        row.setdefault("status", "ok")  # Unversioned, pre-checkpoint journals.
+    if row.get("status") not in ("ok", "error"):
+        raise ValueError("invalid or missing episode status")
+    if (row["status"] == "ok" or "success" in row) and type(row.get("success")) is not bool:
+        raise ValueError("invalid success: expected a boolean")
+    if "reward" in row:
+        _number(row["reward"], "reward")
+    if row.get("raw_score") is not None:
+        _number(row["raw_score"], "raw_score")
+    if "native_scores" in row:
+        if not isinstance(row["native_scores"], dict):
+            raise ValueError("invalid native_scores: expected an object")
+        _native_scores(row["native_scores"], "native_scores")
+    if "attempt_index" in row and (
+        type(row["attempt_index"]) is not int or row["attempt_index"] < 0
+    ):
+        raise ValueError("invalid attempt_index")
+    if row.get("error_type") is not None and not isinstance(row["error_type"], str):
+        raise ValueError("invalid error_type")
+    if row["status"] == "error" and not row.get("error_type"):
+        row["error_type"] = "legacy_unknown"
+    return key
+
+
+def read_records(
+    path: Path, *, plan: dict | None = None, require_status: bool = False
+) -> Iterable[Row]:
+    with path.open("rb") as stream:
         for number, line in enumerate(stream, 1):
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
-                episode_key(row)
-                if row.get("status", "ok") not in ("ok", "error"):
-                    raise ValueError("invalid episode status")
-            except (ValueError, KeyError, TypeError) as exc:
+                row = json.loads(line.decode("utf-8"))
+                validate_record(row, plan=plan, require_status=require_status)
+            except (ValueError, OverflowError) as exc:
                 raise ValueError(f"{path}:{number}: invalid episode: {exc}") from exc
             yield row
 
@@ -61,7 +139,7 @@ def _summary(rows: list[Row]) -> Row:
     )
 
 
-def _metric(config: DatasetConfig, rows: list[Row]) -> Row:
+def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
     script = (config.dir / config.metric_script).resolve()
     if not script.is_relative_to(config.dir.resolve()) or not script.is_file():
         raise ValueError(f"metric_script missing or outside dataset: {script}")
@@ -70,17 +148,29 @@ def _metric(config: DatasetConfig, rows: list[Row]) -> Row:
         with source.open("w") as stream:
             for row in rows:
                 stream.write(json.dumps(row, allow_nan=False) + "\n")
-        proc = subprocess.run(
-            [sys.executable, str(script), "-i", str(source), "-o", str(output)],
-            cwd=config.dir,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script), "-i", str(source), "-o", str(output)],
+                cwd=config.dir,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"{script} timed out after {timeout_s:g}s") from exc
         if proc.returncode:
-            raise ValueError(f"{script} failed ({proc.returncode}): {proc.stderr[-2000:]}")
-        result = json.loads(output.read_text())
+            raise ValueError(
+                f"{script} failed with exit code {proc.returncode}: {proc.stderr[-2000:]}"
+            )
+        if not output.is_file():
+            raise ValueError(f"{script}: missing metric output (expected {output.name})")
+        try:
+            result = json.loads(output.read_text())
+            json.dumps(result, allow_nan=False)
+        except ValueError as exc:
+            raise ValueError(f"{script}: invalid JSON metric output: {exc}") from exc
         if not isinstance(result, dict):
-            raise ValueError("metric_script must write a JSON object")
+            raise ValueError(f"{script}: metric output must be a JSON object")
         return result
 
 
@@ -132,11 +222,54 @@ def _index_episodes(plans: list[Row], records: list[Row]) -> tuple[dict, dict]:
     return index(plans), index(records)
 
 
-def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | None = None) -> Row:
+def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
+    try:
+        doc = json.loads(path.read_text())
+    except ValueError as exc:
+        raise ValueError(f"{path}: invalid manifest: {exc}") from exc
+    if not isinstance(doc, dict) or not isinstance(doc.get("episodes", doc.get("items")), list):
+        raise ValueError(f"{path}: expected an episode plan")
+    for name in ("task_sources", "task_locks"):
+        table = doc.get(name, {})
+        if not isinstance(table, dict) or not all(isinstance(v, dict) for v in table.values()):
+            raise ValueError(f"{path}: invalid {name}")
+    for field in (
+        "dataset", "model", "harness", "protocol_version", "harness_runtime",
+        "reasoning_effort", "settings",
+    ):  # fmt: skip
+        if field not in doc:  # Older runs only establish the fields they recorded.
+            continue
+        previous = identity.setdefault(field, doc[field])
+        if json.dumps(previous, sort_keys=True) != json.dumps(doc[field], sort_keys=True):
+            raise ValueError(f"{path}: cannot merge runs with different {field}")
+    plan = {}
+    for index, item in enumerate(doc.get("episodes", doc.get("items")), 1):
+        try:
+            key = episode_key(item)
+        except ValueError as exc:
+            raise ValueError(f"{path}: invalid planned episode {index}: {exc}") from exc
+        if key in plan:
+            raise ValueError(f"{path}: duplicate planned episode {key!r}")
+        plan[key] = item
+    return doc, plan
+
+
+def score_runs(
+    run_dirs: Iterable[Path],
+    dataset: DatasetConfig | str | Path | None = None,
+    *,
+    metric_timeout_s: float = 120.0,
+) -> Row:
     """Merge in argument and file order. Count unrecorded planned trials as zeros."""
+    _number(metric_timeout_s, "metric_timeout_s")
+    if metric_timeout_s <= 0:
+        raise ValueError("metric_timeout_s must be positive")
     planned, recorded = [], []
     warnings = []
-    identities = defaultdict(set)
+    identity = {}
+    has_manifest = False
+    locks = {}
+    metrics = {}
     refs = set()
     commits = set()
 
@@ -151,41 +284,54 @@ def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | N
 
     for root in map(Path, run_dirs):
         manifest, journal = root / "manifest.json", root / "episodes.jsonl"
+        shard = None
+        require_status = False
         if manifest.exists():
-            doc = json.loads(manifest.read_text())
+            has_manifest = True
+            doc, shard = _shard_plan(manifest, identity)
+            require_status = bool({"schema_version", "protocol_version", "task_locks"} & doc.keys())
             check_commit(doc)
             for source in doc.get("task_sources", {}).values():
                 check_commit(source)
-            for field in ("dataset", "model", "harness", "protocol_version"):
-                if doc.get(field):
-                    identities[field].add(doc[field])
-            for item in doc.get("episodes", doc.get("items", [])):
+            for item in shard.values():
                 check_commit(item)
+                if "task_locks" in doc:
+                    lock = doc["task_locks"].get(item.get("task_path"))
+                    if not lock or not {"task_digest", "grader_digest"} <= lock.keys():
+                        raise ValueError(f"{manifest}: incomplete task lock for {item['task_id']}")
+                    task = item["task_id"], item.get("task_variant")
+                    if locks.setdefault(task, lock) != lock:
+                        raise ValueError(f"{manifest}: different task or grader digests for {task}")
+                    ref = item.get("dataset", doc.get("dataset"))
+                    metric = lock.get("metric_digest")
+                    if metric and metrics.setdefault(ref, metric) != metric:
+                        raise ValueError(f"{manifest}: different metric digests for {ref}")
                 planned.append(item)
-        if not journal.exists() and manifest.exists():
-            continue
-        for row in read_records(journal):
+            if not journal.exists():
+                continue
+        for row in read_records(journal, plan=shard, require_status=require_status):
             if row.get("dataset"):
                 refs.add(row["dataset"])
             check_commit(row)
             recorded.append(row)
-    for field, values in identities.items():
-        if len(values) > 1:
-            raise ValueError(f"cannot merge runs with different {field}: {sorted(values)}")
-
     plans, records = _index_episodes(planned, recorded)
     duplicates = len(recorded) - len(records)
     if dataset is not None and not isinstance(dataset, DatasetConfig):
         dataset = _dataset(dataset)
-    if not identities["dataset"] and len(refs) == 1:
-        identities["dataset"] = refs
-    if dataset is None and identities["dataset"]:
+    ref = identity.get("dataset") or (next(iter(refs)) if len(refs) == 1 else None)
+    if dataset is None and ref:
         # Never execute a script from a path supplied by an untrusted journal.
-        ref = next(iter(identities["dataset"]))
         try:
             dataset = _local_dataset(ref)
         except DatasetError:
             warnings.append(f"{ref} unavailable locally; using default metrics, pass --dataset")
+    if dataset and metrics:
+        current = TaskDigests().metric_digest(dataset.dir, dataset.metric_script)
+        if current not in metrics.values():
+            warnings.append(
+                f"Local {dataset.metric_script or 'metric.py'} or a helper differs from the "
+                "recorded grader_digest. Official score uses the local metric."
+            )
 
     missing = len(plans.keys() - records.keys())
     if plans and (unplanned := len(records.keys() - plans.keys())):
@@ -201,15 +347,14 @@ def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | N
     rows = []
     tags = defaultdict(list)
     for key in dict.fromkeys([*plans, *records]):
-        row = {**plans.get(key, {}), **records.get(key, {})}
+        item, record = plans.get(key, {}), records.get(key, {})
+        row = {**item, **record, **episode_metadata(item, record)}
         if key not in records or row.get("status") == "error":
             row.update(status="error", success=False, reward=0.0, raw_score=None, native_scores={})
             if key not in records:
                 row["error"] = "missing episode"
         else:
-            row.update(
-                status="ok", success=bool(row.get("success")), reward=float(row.get("reward", 0))
-            )
+            row.setdefault("reward", 0.0)
         rows.append(row)
         for tag in set(row.get("tags", [])):
             tags[tag].append(row)
@@ -218,7 +363,13 @@ def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | N
     summary["by_tag"] = {
         tag: {"episodes": len(group), **_summary(group)} for tag, group in tags.items()
     }
-    official = _metric(dataset, rows) if dataset and dataset.metric_script else dict(summary)
+    if not rows and has_manifest:
+        warnings.append("No planned episodes: no data to score")
+        official = {"status": "no_data"}
+    elif dataset and dataset.metric_script:
+        official = _metric(dataset, rows, metric_timeout_s)
+    else:
+        official = dict(summary)
     coverage = {
         "planned": len(plans) if plans else len(rows),
         "completed": summary["completed"],

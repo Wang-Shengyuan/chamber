@@ -44,6 +44,7 @@ from typing import Annotated, Any
 
 import typer
 
+from chamber.cli.common import FilterErrorTypeOpt
 from chamber.cli.run_config import (
     EPISODE_HARNESSES,
     HARNESS_POLICY,
@@ -423,14 +424,14 @@ def _episode_requests(task_dirs: list[str], opts: dict[str, Any]) -> list[Any]:
     return requests
 
 
-def _record_result(opts, request, episode, error: Exception | None, started):
+def _record_result(opts, request, episode, error: BaseException | None, started):
     result = {"request": request, "episode": episode, "error": None}
     if error is not None:
         kind, message = type(error).__name__, str(error)
         result["error"] = f"{kind}: {message}"
         result["error_info"] = {"type": kind, "message": message}
     if checkpoint := opts.get("checkpoint"):
-        checkpoint.record(request, episode, result["error"], time.monotonic() - started)
+        checkpoint.record(request, episode, error, time.monotonic() - started)
     return result
 
 
@@ -467,6 +468,9 @@ async def run_build_rollout(
                     cfg=cfg,
                     harness_install=install,
                 )
+        except asyncio.CancelledError as exc:
+            _record_result(opts, request, None, exc, started)
+            raise
         except Exception as exc:  # noqa: BLE001 - one failed episode ends no run
             return _record_result(opts, request, None, exc, started)
         return _record_result(opts, request, episode, None, started)
@@ -632,9 +636,11 @@ async def run_world_harness_rollout(
             error = exc
         except Exception as exc:  # noqa: BLE001 - a harness failure leaves the world intact
             broken, error = False, exc
-        except BaseException:
+        except BaseException as exc:
             if slot is not None:
                 await worlds.release(slot, broken=True)
+            if isinstance(exc, asyncio.CancelledError):
+                _record_result(opts, request, None, exc, started)
             raise
         try:
             return _record_result(opts, request, episode, error, started)
@@ -911,8 +917,9 @@ def rollout_cmd(
     plan_only: Annotated[bool, typer.Option("--plan-only", help="Only print the plan.")] = False,
     run: Annotated[bool, typer.Option("--run", help="Run the rollout, not just plan it.")] = False,
     resume: Annotated[
-        bool, typer.Option("--resume", help="Retry failed and missing episodes.")
+        bool, typer.Option("--resume", help="Run missing episodes and retry CancelledError.")
     ] = False,
+    filter_error_types: FilterErrorTypeOpt = None,
     episodes: Annotated[int | None, typer.Option(min=1, help="Episodes per task.")] = None,
     all_episodes: Annotated[
         bool, typer.Option("--all-episodes", help="Run every seed in each finite episode space.")
@@ -994,6 +1001,7 @@ def rollout_cmd(
             api_key_file=api_key_file, provider_concurrency=provider_concurrency,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
+            filter_error_types=filter_error_types,
             groups=groups, group_size=group_size,
             export_verl=export_verl, export_atif=export_atif,
             price_per_gpu_hour=price_per_gpu_hour, stop_on_success=stop_on_success,

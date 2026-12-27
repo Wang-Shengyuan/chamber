@@ -26,6 +26,7 @@ import typer
 
 from chamber import __version__
 from chamber.cli.cloud import blsc_client, cloud_app
+from chamber.cli.common import FilterErrorTypeOpt
 from chamber.cli.common import fail as _fail
 from chamber.cli.run_config import (
     EVAL_KEYS,
@@ -924,6 +925,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "sandbox",
             "all_episodes",
             "resume",
+            "filter_error_types",
         )
         for key in common:
             if _explicit(ctx, key):
@@ -1192,6 +1194,9 @@ def score_cmd(
     dataset: Annotated[
         str | None, typer.Option("--dataset", help="Trusted dataset ref or path.")
     ] = None,
+    metric_timeout_s: Annotated[
+        float, typer.Option("--metric-timeout-s", help="Time limit for the dataset metric.")
+    ] = 120.0,
     out: Annotated[Path | None, typer.Option("--out")] = None,
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
@@ -1200,7 +1205,7 @@ def score_cmd(
     from chamber.spec.dataset import DatasetError
 
     try:
-        report = score_runs(run_dirs, dataset)
+        report = score_runs(run_dirs, dataset, metric_timeout_s=metric_timeout_s)
         result = json.dumps(report, indent=2, allow_nan=False)
         if out:
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -1314,8 +1319,9 @@ def run_cmd(
     n_attempts: Annotated[int, typer.Option("--n-attempts", "-k", help="Trials per task.")] = 1,
     out: Annotated[Path | None, typer.Option("--out", help="Rollout directory.")] = None,
     resume: Annotated[
-        bool, typer.Option("--resume", help="Retry failed and missing episodes.")
+        bool, typer.Option("--resume", help="Run missing episodes and retry CancelledError.")
     ] = False,
+    filter_error_types: FilterErrorTypeOpt = None,
     all_episodes: Annotated[
         bool, typer.Option("--all-episodes", help="Run every seed in each finite episode space.")
     ] = False,
@@ -1589,6 +1595,7 @@ def run_cmd(
         or shard is not None
         or all_episodes
         or resume
+        or filter_error_types
         or out
     ):
         cfg = resolve_run_config(ctx, config)

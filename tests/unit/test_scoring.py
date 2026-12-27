@@ -226,7 +226,8 @@ class GradedSlider(Slider):
         return super().reset(seed, options)
 
     def grade(self):
-        if self.seed == 1:
+        from pathlib import Path
+        if self.seed == 1 and not (Path(__file__).parent.parent / "worker-ready").exists():
             raise RuntimeError("intentional grade failure")
         return {"success":True, "reward":0.2, "raw_score":37.5,
                 "native_scores":{"stages":[{"points": 12}]}}
@@ -257,6 +258,8 @@ def make_world(**kwargs):
     assert ok["status"] == "ok" and ok["reward"] == 1 and ok["raw_score"] == 37.5
     assert ok["native_scores"] == {"stages": [{"points": 12}]}
     assert failed["status"] == "error" and not failed["success"] and failed["reward"] == 0
+    assert failed["error_type"] == "RuntimeError" and failed["error_kind"] == "env_unstable"
+    assert ok["attempt_index"] == failed["attempt_index"] == 0
     assert "intentional grade failure" in failed["error"]
     stats = json.loads((out / "stats.json").read_text())["stats"]
     assert stats["total_episodes"] == 2
@@ -268,10 +271,15 @@ def make_world(**kwargs):
     assert summary["successful_episodes"] == 1
     assert summary["official_score"] == json.loads((out / "metric.json").read_text())
     assert summary["success_rate"] == 0.5 and summary["official_score"]["total"] == 2
-    adapter.write_text(adapter.read_text().replace("self.seed == 1", "False"))
+    (tmp_path / "worker-ready").touch()
+    before = path.read_bytes()
     invoke(*args, "--resume")
+    assert path.read_bytes() == before
+    invoke(*args, "--resume", "--filter-error-type", "RuntimeError")
+    assert path.read_bytes().startswith(before)
     retried = list(read_records(path))
     assert len(retried) == 3 and retried[-1]["seed"] == 1
+    assert retried[-1]["attempt_index"] == 1 and retried[-1]["error_type"] is None
     final = json.loads((out / "summary.json").read_text())
     assert final["successful_episodes"] == 2
     assert final["coverage"]["duplicates"] == 1
@@ -303,7 +311,7 @@ def test_resume_preserves_independent_group_samples(tmp_path):
     path = out / "episodes.jsonl"
     rows = list(read_records(path))
     assert len(rows) == 3
-    rows[1]["status"] = "error"
+    rows[1].update(status="error", error_type="CancelledError")
     path.write_text("\n".join(json.dumps(r) for r in rows))
     result = invoke(*args, "--resume")
     assert result["coverage"]["completed"] == 3
@@ -773,7 +781,7 @@ def test_partial_resume_protects_exports_and_no_pending_is_safe(
     first, second = [RolloutRequest(task, i) for i in range(2)]
     checkpoint = Checkpoint(opts, [first, second])
     checkpoint.record(first, EpisodeResult(success=True), None, 1)
-    checkpoint.record(second, None, "failed", 1)
+    checkpoint.record(second, None, asyncio.CancelledError(), 1)
     export = tmp_path / artifact
     export.parent.mkdir(parents=True, exist_ok=True)
     export.write_bytes(b"original dataset")

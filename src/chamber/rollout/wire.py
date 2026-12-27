@@ -65,11 +65,13 @@ class WorkerCallError(RolloutError):
         message: str,
         *,
         error_kind: ErrorKind = "invalid_action",
+        remote_type: str | None = None,
         applied_steps: int = 0,
         applied_steps_by_env: list[int] | None = None,
     ) -> None:
         super().__init__(message)
         self.error_kind = error_kind
+        self.remote_type = remote_type
         self.applied_steps = applied_steps
         self.applied_steps_by_env = applied_steps_by_env
 
@@ -305,6 +307,7 @@ def serve_worker(
                 {
                     "ok": False,
                     "error": f"{type(exc).__name__}: {exc}",
+                    "error_type": type(exc).__name__,
                     "error_kind": getattr(exc, "error_kind", "env_unstable"),
                     "applied_steps": getattr(exc, "applied_steps", reply.get("applied_steps", 0)),
                     **({"applied_steps_by_env": per_env} if per_env is not None else {}),
@@ -583,6 +586,7 @@ class SubprocessWorldWorker(_ScalarWireOps):
             raise WorkerCallError(
                 f"{self.worker_id}: {reply.get('error')}",
                 error_kind=reply.get("error_kind", "env_unstable"),
+                remote_type=reply.get("error_type"),
                 applied_steps=int(reply.get("applied_steps", 0)),
                 applied_steps_by_env=reply.get("applied_steps_by_env"),
             )

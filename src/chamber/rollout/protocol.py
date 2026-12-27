@@ -219,6 +219,7 @@ class RolloutTrajectory:
     applied_steps: int = 0
     error_kind: ErrorKind | None = None
     native_scores: dict[str, Any] = field(default_factory=dict)
+    error_type: str | None = None
 
     @property
     def done(self) -> bool:

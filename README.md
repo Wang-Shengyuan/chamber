@@ -104,16 +104,22 @@ Chamber refuses to start a new run over a manifest, an empty or populated
 journal, reports, worker logs or exported trajectories.
 
 Chamber writes `manifest.json` before launch and appends results to
-`episodes.jsonl`. To retry missing and failed trials, repeat the command
-with `--resume` and the original `--out` or `--job-name`. These options can
-also come from the job file (`resume: true`, `out`, `job_name`). The latest
-result for each task variant and requested seed wins. GRPO siblings retain
-their own sample indices.
+`episodes.jsonl`. Repeat the command with `--resume` and the original `--out`
+or `--job-name` to run missing trials and retry `CancelledError`. To select
+other errors, pass `-f TimeoutError -f WorkerCrashedError` (long form
+`--filter-error-type`). This list replaces the default. Job files accept
+`resume: true` and `filter_error_types: [TimeoutError, WorkerCrashedError]`.
+Use `-f legacy_unknown` for old untyped errors. Verified trials (`status: ok`)
+stay complete, including losses and `agent_timeout`. Retries increment the
+zero-based `attempt_index`. The latest record wins per task variant, requested
+seed and GRPO sibling.
 
-Existing results require a matching manifest, including the episode plan and
-score-affecting settings. Older v0.1.3 runs can only be checked against the
-fields they recorded. Chamber validates the journal before repairing a short
-final write. It keeps a complete last record even without a newline. Invalid
+Resume checks the plan, score-affecting settings and per-task `task_digest`
+and `grader_digest`. Local changes to instructions, inherited configuration,
+scene or adapter code, verifiers or the dataset metric can block resume even
+at the same Git commit. Older runs are checked against the fields they recorded.
+Chamber validates the journal before repairing a short final write.
+It keeps a complete last record even without a newline. Invalid
 records and episodes outside the plan stop the resume without changing the file.
 
 If retries would overwrite an existing LeRobot or veRL export, disable
@@ -124,14 +130,16 @@ from the new batch. With no pending trials, existing exports are left untouched.
 coverage, duplicate counts and the completed-only success rate.
 `metric.json` contains the summary's `official_score`. To merge shards
 offline, use `chamber score DIR1 DIR2 --dataset PATH --out merged.json --json`.
-Later directories take precedence. Score different dataset commits separately.
+Each shard must follow its own plan. Later directories take precedence for
+overlapping trials. Score different dataset commits or experiment settings separately.
 Use a trusted local dataset directory, manifest or installed name with
 an optional version.
 Declaring `metric_script = "metric.py"` in `[dataset]` runs that file
 with the host Python interpreter and `-i INPUT.jsonl -o OUTPUT.json`.
 The input contains one normalized record per trial. The script must write
-a JSON object. Without a script, Chamber uses success rate, mean reward
-and per-tag results.
+a JSON object within 120 seconds (override with `--metric-timeout-s`).
+Scoring warns if the local metric or its imported helpers changed.
+Without a script, Chamber uses success rate, mean reward and per-tag results.
 
 For counts from the latest batch, use `total_episodes`, `completed`,
 `failed_count` and `successful_episodes` in the `stats`, `world` or `build`

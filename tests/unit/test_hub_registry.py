@@ -386,10 +386,12 @@ def test_two_commits_resume_independently_but_cannot_be_scored_together(tmp_path
     a, b = requests
     journal = Checkpoint({"out": tmp_path}, requests)
     journal.record(a, EpisodeResult(success=True), None, 1)
-    journal.record(b, None, "stopped", 1)
+    journal.record(b, None, RuntimeError("stopped"), 1)
     with pytest.raises(ValueError, match="different dataset commits"):
         score_runs([tmp_path])
-    retry = Checkpoint({"out": tmp_path, "resume": True}, requests)
+    retry = Checkpoint(
+        {"out": tmp_path, "resume": True, "filter_error_types": ["RuntimeError"]}, requests
+    )
     assert not retry.pending(a) and retry.pending(b)
     retry.record(b, EpisodeResult(success=True), None, 1)
     assert {item["task_id"] for item in journal.tasks.values()} == {"hub/slide-a"}

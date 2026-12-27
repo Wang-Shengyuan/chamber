@@ -665,6 +665,7 @@ class AsyncRolloutPool:
                 raise WorkerCallError(
                     str(exc),
                     error_kind="infra_error" if exc.error_kind == "infra_error" else "env_unstable",
+                    remote_type=exc.remote_type,
                     applied_steps=result.applied_steps + exc.applied_steps,
                 ) from exc
             result = StepResult(
@@ -915,6 +916,7 @@ class AsyncRolloutPool:
                                 reset_info=traj.reset_info,
                                 timing=RolloutTiming(total_sec=time.monotonic() - started),
                                 error_kind=kind,
+                                error_type=getattr(exc, "remote_type", None) or type(exc).__name__,
                                 truncated=True,
                                 end_reason="env_unstable" if kind == "env_unstable" else "error",
                                 applied_steps=traj.applied_steps + partial,
@@ -922,9 +924,17 @@ class AsyncRolloutPool:
                                 error=f"{type(exc).__name__}: {exc}",
                             )
                         )
-                except BaseException:
+                except BaseException as exc:
                     # Cancelled mid-episode: the world's state (and pipe) is unknown.
                     broken = True
+                    if isinstance(exc, asyncio.CancelledError) and self.on_episode is not None:
+                        # The consumer is shutting down and may never drain the queue.
+                        for traj in batch:
+                            traj.error = f"{type(exc).__name__}: {exc}"
+                            traj.error_type = type(exc).__name__
+                            traj.error_kind = "infra_error"
+                            traj.timing.total_sec = time.monotonic() - started
+                            self.on_episode(traj)
                     raise
                 finally:
                     self._in_episode -= len(batch)

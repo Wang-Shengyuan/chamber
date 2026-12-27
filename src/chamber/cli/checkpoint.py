@@ -1,7 +1,6 @@
 """Write-ahead rollout plan and append-only journal, owned by the scheduler event loop."""
 
 import json
-import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -9,7 +8,8 @@ from typing import Any
 from chamber import __version__
 from chamber.cli.task_sources import task_sources, unique_tasks
 from chamber.registry import public_metadata
-from chamber.scoring import episode_key
+from chamber.scoring import PLAN_FIELDS, episode_key, episode_metadata, validate_record
+from chamber.task_digest import TaskDigests
 
 # The plan already records the model, harness, runtime, reasoning effort and episode keys.
 # Leave endpoint addresses, credentials, scheduling, logging and export choices out.
@@ -99,6 +99,26 @@ def _changed(old: dict, new: dict, prefix: str = "") -> list[str]:
 
 def _validate_manifest(original: dict, plan: dict) -> None:
     candidate = plan.copy()
+    if "task_locks" not in original:
+        # Never infer a historical digest or rewrite a pre-lock plan. Compare any
+        # grouping fields it did declare, even if other episodes omitted them.
+        candidate.pop("task_locks")
+        if len(plan["episodes"]) == len(original["episodes"]):
+            candidate["episodes"] = [
+                {k: v for k, v in item.items() if k not in PLAN_FIELDS or k in old}
+                for item, old in zip(plan["episodes"], original["episodes"], strict=True)
+            ]
+    elif isinstance(original["task_locks"], dict) and original["task_locks"] != plan["task_locks"]:
+        for item in plan["episodes"]:
+            path = item["task_path"]
+            old = original["task_locks"].get(path)
+            if isinstance(old, dict):
+                changed = _changed(old, plan["task_locks"][path])
+                if changed:
+                    raise ValueError(
+                        f"--resume does not match the original manifest: {item['task_id']} "
+                        f"({path}) changed {', '.join(changed)}"
+                    )
     if original.get("chamber_version") in ("0.1.0", "0.1.3"):
         # v0.1.3 reported 0.1.0. Some runs predate settings or per-task provenance.
         candidate["chamber_version"] = original["chamber_version"]
@@ -134,27 +154,7 @@ def _incomplete(exc: json.JSONDecodeError | UnicodeDecodeError) -> bool:
 
 
 def _record_key(row: Any, planned: dict, plan: dict) -> tuple:
-    if (
-        not isinstance(row, dict)
-        or not isinstance(row.get("task_id"), str)
-        or type(row.get("seed")) is not int
-        or ("group_index" in row and type(row["group_index"]) is not int)
-        or ("task_variant" in row and not isinstance(row["task_variant"], str))
-    ):
-        raise ValueError("invalid episode key")
-    key = episode_key(row)
-    if key not in planned:
-        raise ValueError("checkpoint contains episodes outside the requested plan")
-    if row.get("status") not in ("ok", "error"):
-        raise ValueError("invalid status")
-    if "success" in row and not isinstance(row["success"], bool):
-        raise ValueError("invalid success flag")
-    reward = row.get("reward", 0)
-    if type(reward) not in (int, float) or not math.isfinite(reward):
-        raise ValueError("invalid reward")
-    seed = row.get("requested_seed", row["seed"])
-    if type(seed) is not int or seed != row["seed"]:
-        raise ValueError("requested_seed does not match seed")
+    key = validate_record(row, plan=planned)
     # Legacy rows omit some metadata. A recorded value must still match this episode.
     item = planned[key]
     for field in (
@@ -167,31 +167,35 @@ def _record_key(row: Any, planned: dict, plan: dict) -> tuple:
     return key
 
 
-def _scan_journal(path: Path, plan: dict) -> tuple[set, tuple[int, int | None] | None]:
-    """Read only. Keep latest status per key and a possible (EOF, truncate offset) repair."""
+def _scan_journal(
+    path: Path, plan: dict, retry: set[str]
+) -> tuple[set, dict, tuple[int, int | None] | None]:
+    """Keep the latest disposition, next attempt and a possible (EOF, truncate offset) repair."""
     planned = {episode_key(item): item for item in plan["episodes"]}
     done = set()
+    attempts = {}
     with path.open("rb") as stream:
         for number, line in enumerate(stream, 1):
             terminated = line.endswith(b"\n")
             try:
                 row = json.loads(line.decode("utf-8"))
                 key = _record_key(row, planned, plan)
-            except ValueError as exc:
+            except (ValueError, OverflowError) as exc:
                 if (
                     not terminated
                     and isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError))
                     and _incomplete(exc)
                 ):
-                    return done, (stream.tell(), stream.tell() - len(line))
+                    return done, attempts, (stream.tell(), stream.tell() - len(line))
                 raise ValueError(f"{path}:{number}: invalid episode: {exc}") from exc
-            if row["status"] == "ok":
-                done.add(key)
-            else:
+            attempts[key] = row.get("attempt_index", attempts.get(key, 0)) + 1
+            if row["status"] == "error" and row["error_type"] in retry:
                 done.discard(key)
+            else:
+                done.add(key)
             if not terminated:
-                return done, (stream.tell(), None)
-    return done, None
+                return done, attempts, (stream.tell(), None)
+    return done, attempts, None
 
 
 def _end_last_line(path: Path, size: int, truncate_to: int | None) -> None:
@@ -203,6 +207,27 @@ def _end_last_line(path: Path, size: int, truncate_to: int | None) -> None:
             stream.write(b"\n")
         else:
             stream.truncate(truncate_to)
+
+
+def _outcome(episode, error) -> dict:
+    """Use the captured exception type, never infer retry eligibility from its message."""
+    if episode is not None and error is None:
+        reason = getattr(episode, "stop_reason", None) or getattr(episode, "end_reason", None)
+        return dict(error=None, error_kind=None, error_type=None, stop_reason=reason or "complete")
+    if isinstance(error, BaseException):
+        kind = getattr(error, "error_kind", None)
+        name = getattr(error, "remote_type", None) or type(error).__name__
+        error = f"{type(error).__name__}: {error}"
+    else:
+        kind = getattr(episode, "error_kind", None)
+        name = getattr(episode, "error_type", None) or "legacy_unknown"
+    if name == "CancelledError":
+        reason = "cancelled"
+    elif name.endswith("TimeoutError"):
+        reason = "timeout"
+    else:
+        reason = "env_unstable" if kind == "env_unstable" else "error"
+    return dict(error=error, error_kind=kind or "infra_error", error_type=name, stop_reason=reason)
 
 
 class Checkpoint:
@@ -220,6 +245,8 @@ class Checkpoint:
             )
         self.task_sources = task_sources(selection)
         self.tasks = {}
+        digests = TaskDigests()
+        locks = {}
         datasets = {}
         commits = set()
         for task in selection.items:
@@ -228,7 +255,11 @@ class Checkpoint:
             if ref not in datasets or task.info.get("checkout") == ref:
                 datasets[ref] = task.dataset
             commits.add(task.info["commit"])
-            meta = data.get("metadata", {}).get("chamber", {})
+            locks[str(path)] = digests.lock(task.source)
+            metadata = data.get("metadata", {})
+            meta = metadata.get("chamber", {})
+            world = meta.get("world", {})
+            kwargs = world.get("adapter_kwargs", {}) if isinstance(world, dict) else {}
             self.tasks[path] = {
                 "task_id": data.get("task", {}).get("name") or path.name,
                 "task_path": str(path),
@@ -236,6 +267,7 @@ class Checkpoint:
                 "dataset": ref,
                 "dataset_commit": task.info["commit"],
                 "task_variant": task.info.get("task_variant", str(path)),
+                **{k: d[k] for d in (metadata, meta, kwargs) for k in PLAN_FIELDS if k in d},
             }
             if meta.get("kind") == "build":
                 from chamber.cli.run_config import HARNESS_POLICY
@@ -273,6 +305,7 @@ class Checkpoint:
                 "chamber_version": __version__,
                 "dataset_commit": self.dataset_commit,
                 "task_sources": self.task_sources,
+                "task_locks": locks,
                 "harness_runtime": opts.get("harness_runtime"),
                 "reasoning_effort": opts.get("reasoning_effort"),
                 "settings": _settings(opts),
@@ -280,11 +313,14 @@ class Checkpoint:
             }
         )
         self.done = set()
+        self.attempts = {}
         if original is not None:
             _validate_manifest(original, plan)
             repair = None
             if self.path.exists():
-                self.done, repair = _scan_journal(self.path, plan)
+                filters = opts.get("filter_error_types")
+                retry = {"CancelledError"} if filters is None else set(filters)
+                self.done, self.attempts, repair = _scan_journal(self.path, plan, retry)
             if any(episode_key(item) not in self.done for item in items):
                 _check_exports(out, opts)
             if repair is not None:
@@ -316,30 +352,36 @@ class Checkpoint:
         self.record(traj.request, traj, traj.error, traj.timing.total_sec)
 
     def record(self, req, episode, error, wall):
-        info = getattr(episode, "reset_info", {})
+        info = getattr(episode, "reset_info", None) or {}
         ok = episode is not None and error is None
+        item = self.item(req)
+        key = episode_key(item)
+        attempt = self.attempts.get(key, 0)
         breakdown = getattr(episode, "breakdown", getattr(episode, "reward_breakdown", {}))
         reward = getattr(episode, "reward", getattr(episode, "episode_reward", 0.0))
         row = {
             **self.context,
-            **self.item(req),
+            **item,
             "requested_seed": req.seed,
             "actual_seed": info.get("actual_seed", info.get("scene_seed", info.get("seed"))),
             "scene_seed": info.get("scene_seed"),
             "layout": info.get("layout", info.get("layout_id", info.get("init_state_idx"))),
-            **{k: info[k] for k in ("config_name", "mode", "split") if k in info},
+            **episode_metadata(item, info),
             "status": "ok" if ok else "error",
-            "error": error,
-            "success": bool(ok and episode.success),
-            "reward": float(reward) if ok else 0.0,
+            **_outcome(episode, error),
+            "attempt_index": attempt,
+            "success": episode.success if ok else False,
+            "reward": reward if ok else 0.0,
             "raw_score": breakdown.get("raw_score") if ok else None,
             "native_scores": getattr(episode, "native_scores", {}) if ok else {},
             "turns": getattr(episode, "num_turns", getattr(episode, "turns", 0)),
             "sim_steps": getattr(episode, "sim_steps", 0),
             "wall_sec": wall,
         }
+        validate_record(row)
         # One unbuffered O_APPEND write per line, with no await between encoding and write.
         data = (json.dumps(public_metadata(row), allow_nan=False) + "\n").encode()
         with self.path.open("ab", buffering=0) as stream:
             if stream.write(data) != len(data):
                 raise OSError(f"short write to {self.path}")
+        self.attempts[key] = attempt + 1

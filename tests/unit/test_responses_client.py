@@ -280,7 +280,8 @@ def make_world(**kwargs):
             await asyncio.to_thread(invoke, *args)
             (first,) = read_records(out / "episodes.jsonl")
             assert calls == 4 and first["status"] == "error" and "429" in first["error"]
-            await asyncio.to_thread(invoke, *args, "--resume")
+            assert first["error_type"] == "PolicyError"
+            await asyncio.to_thread(invoke, *args, "--resume", "-f", "PolicyError")
 
     asyncio.run(run())
     assert calls == 5 and list(read_records(out / "episodes.jsonl"))[-1]["status"] == "ok"

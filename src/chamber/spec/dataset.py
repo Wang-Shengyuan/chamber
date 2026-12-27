@@ -30,6 +30,7 @@ STAGED_HEADER = (
 class ResolutionCache:
     documents: dict[Path, tuple[str, dict]] = field(default_factory=dict)
     tasks: dict[Path, "ResolvedTask"] = field(default_factory=dict)
+    file_digests: dict[tuple[Path, int, int, int, int], str] = field(default_factory=dict)
 
 
 resolution_cache: ContextVar[ResolutionCache | None] = ContextVar("resolution_cache", default=None)

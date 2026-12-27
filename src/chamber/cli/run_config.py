@@ -121,6 +121,7 @@ class RolloutJobConfig:
     episodes: int | None = None
     all_episodes: bool = False
     resume: bool = False
+    filter_error_types: list[str] | None = None
     groups: int | None = None
     group_size: int = 4
     topology: str = "collocated"
@@ -249,6 +250,13 @@ class RolloutJobConfig:
             raise RunConfigError("resume must be a boolean")
         if self.resume and not (self.out or self.job_name):
             raise RunConfigError("--resume needs the --out or --job-name of the run to continue")
+        if self.filter_error_types is not None:
+            if not self.resume:
+                raise RunConfigError("--filter-error-type requires --resume")
+            if not isinstance(self.filter_error_types, list) or not all(
+                isinstance(name, str) and name.strip() for name in self.filter_error_types
+            ):
+                raise RunConfigError("filter_error_types must be a list of error type names")
         if self.all_episodes and (self.episodes is not None or self.groups is not None):
             raise RunConfigError("--all-episodes cannot be combined with --episodes/-k or --groups")
         for name in ("episodes", "groups", "max_turns", "policy_max_chunks"):
@@ -287,7 +295,8 @@ class RolloutJobConfig:
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "calibrate_vram", "temperature", "max_tokens",
                 "harness_runtime", "codex_multi_agent", "reasoning_effort", "api_key_file",
-                "provider_concurrency", "resume", "max_history_images", "registry",
+                "provider_concurrency", "resume", "filter_error_types", "max_history_images",
+                "registry",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
             )
         }  # fmt: skip

@@ -13,6 +13,7 @@ Stdlib only (layer 0): world processes and engine venvs import this module.
 """
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
 CHUNK_SIZE = 1 << 20
@@ -36,19 +37,26 @@ def file_sha256(path: Path) -> str:
     return file_hash(path).hexdigest()
 
 
+def manifest_sha256(files: Mapping[str, str]) -> str:
+    """Hash a manifest of logical POSIX paths and their hex SHA-256s."""
+    h = hashlib.sha256()
+    for name, value in sorted(files.items()):
+        h.update(f"{name}\0{value}\n".encode())
+    return h.hexdigest()
+
+
 def content_sha256(root: Path) -> str:
     """Hex SHA-256 over a dir's files: sorted POSIX relpaths and per-file SHA-256s."""
     root = Path(root)
-    lines: list[str] = []
-    # Sorted by POSIX relpath, so the order (and digest) is the same on every OS.
-    for path in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+    files = {}
+    for path in root.rglob("*"):
         rel = path.relative_to(root)
         if any(part in _SKIP_DIRS for part in rel.parts):
             continue
         if not path.is_file() or path.name in _SKIP_NAMES or path.suffix in _SKIP_SUFFIXES:
             continue
-        lines.append(f"{rel.as_posix()}\0{file_sha256(path)}\n")
-    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+        files[rel.as_posix()] = file_sha256(path)
+    return manifest_sha256(files)
 
 
 def path_digest(path: Path) -> str:
@@ -57,4 +65,11 @@ def path_digest(path: Path) -> str:
     return content_sha256(path) if path.is_dir() else file_sha256(path)
 
 
-__all__ = ["CHUNK_SIZE", "content_sha256", "file_hash", "file_sha256", "path_digest"]
+__all__ = [
+    "CHUNK_SIZE",
+    "content_sha256",
+    "file_hash",
+    "file_sha256",
+    "manifest_sha256",
+    "path_digest",
+]
