@@ -2,7 +2,8 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
-[![Release](https://img.shields.io/github/v/tag/tsinghua-fib-lab/chamber?label=release)](https://github.com/tsinghua-fib-lab/chamber/tags)
+[![Release](https://img.shields.io/github/v/release/tsinghua-fib-lab/chamber?label=release)](https://github.com/tsinghua-fib-lab/chamber/releases)
+[![Changelog](https://img.shields.io/badge/changelog-CHANGELOG.md-informational.svg)](CHANGELOG.md)
 
 **Harbor for digital agents, Chamber for physical agents.** Chamber evaluates
 embodied agents in live simulators, runs high-throughput RL rollouts, and grades

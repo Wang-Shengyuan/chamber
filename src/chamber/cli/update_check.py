@@ -16,6 +16,7 @@ from chamber.registry import CACHE_DIR_ENV
 
 NO_UPDATE_CHECK_ENV = "CHAMBER_NO_UPDATE_CHECK"
 LATEST_RELEASE_URL = "https://api.github.com/repos/tsinghua-fib-lab/chamber/releases/latest"
+RELEASE_TAG_URL_BASE = "https://github.com/tsinghua-fib-lab/chamber/releases/tag"
 CHECK_INTERVAL_S = 24 * 3600
 HTTP_TIMEOUT_S = 1.0
 
@@ -110,8 +111,9 @@ def maybe_notify_update(
     if latest and is_newer(latest, current):
         ver = latest if latest.startswith("v") else f"v{latest}"
         out.write(
-            f"\nNotice: Chamber {ver} is available (current: v{current}). "
-            "Upgrade with: uv tool upgrade chamber-framework\n"
+            f"\nNotice: Chamber {ver} is available (current: v{current}).\n"
+            "  Upgrade: uv tool upgrade chamber-framework\n"
+            f"  What's new: {RELEASE_TAG_URL_BASE}/{ver}\n"
         )
         return True
     return False

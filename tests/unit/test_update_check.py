@@ -49,6 +49,7 @@ def test_notifies_and_caches_for_24h(tmp_path: Path) -> None:
         assert maybe_notify_update(current="0.1.0", environ=env, stream=out1, now=1000.0)
         assert "v0.2.0" in out1.getvalue()
         assert "uv tool upgrade chamber-framework" in out1.getvalue()
+        assert "https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.2.0" in out1.getvalue()
         assert fetch.call_count == 1
 
         # Second call within 24h uses cache without hitting network.

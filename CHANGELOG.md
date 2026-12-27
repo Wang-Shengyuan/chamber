@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to **Chamber** are documented here and published on
+[GitHub Releases](https://github.com/tsinghua-fib-lab/chamber/releases).
+
+## [v0.1.2](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.2) — 2026-12-26
+
+### Highlights
+- **Interactive Scalar Rollout Leases (`pool.lease_session`)**: Exposed `WorldSession` on both `WarmWorldPool` and `MultiTaskWorldPool` so native RL and VLM training engines can lease pre-reset simulator workers step-by-step with raw arrays (zero HTTP/Base64 overhead) and automatically return workers to background speculative reset.
+- **GRPO Prefetch Cache Fix**: Keyed `PrefetchQueue` slots on physical `reset_options` rather than per-episode index, lifting GRPO group prefetch hit rates from 0% to 100%.
+- **Closed-Loop Tick Hook & Runtime Equivalence CLI**: Added `adapter.commands(action)` hook, nested `receipt` passthrough, and `chamber verify-warm-reset` to verify warm-reused vs. fresh simulator equivalence.
+
+### Upgrade
+```bash
+uv tool upgrade chamber-framework
+```
+
+---
+
+## [v0.1.1](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.1) — 2026-12-26
+
+### Highlights
+- **Harbor-Style Zero-Clone CLI**: `chamber datasets pull <suite>` fetches directly from `tsinghua-fib-lab/chamber-hub` via sparse checkout without cloning the full Hub repository, while keeping zero-copy local directory precedence offline.
+- **Deployment Topology & Sizing Guide**: Documented colocated (A100/A800/H100 for non-Isaac suites) vs. disaggregated (RTX RT-Core GPUs for Isaac Sim / Genie Sim) setups, plus `--calibrate-vram` and `--workers auto`.
+- **DirectVLM Plugin Execution**: Fixed CLI execution path for custom `chamber.direct_vlm` plugins across both `eval` and `rl` modes.
+- **24h Release Update Notice**: Added non-intrusive CLI update check (`update_check.py`) against GitHub Releases.
+
+### Upgrade
+```bash
+uv tool upgrade chamber-framework
+```
+
+---
+
+## [v0.1.0](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.0) — 2026-12-26
+
+### Highlights
+- Initial public release of **Chamber** under Apache-2.0.
+- Warm-pool multi-worker simulator orchestration, OCI / bubblewrap / process sandboxes, and unified eval & RL rollout pipelines.
