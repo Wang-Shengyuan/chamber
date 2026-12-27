@@ -168,7 +168,10 @@ def test_all_episodes_and_tag_stats(tmp_path: Path) -> None:
     suite = make_slider_suite(tmp_path)
     a, b = suite / "slide-a", suite / "slide-b"
     with (suite / "dataset.toml").open("a") as f:
-        f.write('\n[defaults.chamber]\nepisode_space = { kind = "finite", count = 2 }\n')
+        f.write(
+            '\n[defaults.chamber.episode_space]\nkind = "finite"\ncount = 2\n'
+            "allow_diagnostic_out_of_range = true\n"
+        )
     for task, fields in (
         (a, 'tags = ["a", "both"]'),
         (b, 'tags = ["b", "both"]\nepisode_space = { kind = "finite", count = 1 }'),
@@ -179,6 +182,7 @@ def test_all_episodes_and_tag_stats(tmp_path: Path) -> None:
     job = _job_yaml(tmp_path, f"out: {out}\nseed: 8\nworkers: 1\nsandbox: local\n")
     result = _invoke("run", "-c", job, "-p", a, "-p", b, "--all-episodes")
     assert result.exit_code == 0, result.output
+    assert json.loads((out / "metric.json").read_text())["status"] == "diagnostic_only"
     stats = json.loads((out / "stats.json").read_text())["stats"]
     assert sorted((Path(r["task"]).name, r["seed"]) for r in stats["episodes_detail"]) == [
         ("slide-a", 8),

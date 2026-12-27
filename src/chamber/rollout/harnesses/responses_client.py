@@ -21,6 +21,7 @@ from chamber.rollout.harnesses.vlm_tools import (
     RequestProgress,
     ToolCall,
     ToolTurnResponse,
+    validated_usage,
 )
 from chamber.rollout.protocol import PolicyError
 
@@ -80,7 +81,7 @@ def _inputs(messages, outputs):
     return "\n\n".join(instructions), items
 
 
-async def _stream(response):
+async def _stream(response, progress: RequestProgress):
     data = []
     done = {}
     async for line in response.aiter_lines():
@@ -93,6 +94,9 @@ async def _stream(response):
         if payload == "[DONE]":
             break
         event = json.loads(payload)
+        for source in (event, event.get("error"), event.get("response")):
+            if isinstance(source, dict):
+                progress.capture_usage(source.get("usage"))
         kind = event["type"]
         if kind in ("response.failed", "error"):
             raise PolicyError("Responses stream failed")
@@ -133,23 +137,14 @@ def _model_matches(requested: str, returned: str) -> bool:
 
 
 def _verify(response, model, names, seen):
-    usage = response.get("usage") or {}
-    try:
-        returned = response.get("model")
-        if not isinstance(returned, str) or not _model_matches(model, returned):
-            raise PolicyError("Responses model mismatch")
-        if response.get("status") == "incomplete":
-            raise IncompleteResponse(response)
-        if response.get("status") != "completed":
-            raise PolicyError("Responses request did not complete")
-        return _parse_output(response, names, seen, usage)
-    except PolicyError as exc:
-        exc.usage = usage
-        raise
-
-
-def _parse_output(response, names, seen, usage):
-    turn = ToolTurnResponse(usage=usage, raw=response)
+    returned = response.get("model")
+    if not isinstance(returned, str) or not _model_matches(model, returned):
+        raise PolicyError("Responses model mismatch")
+    if response.get("status") == "incomplete":
+        raise IncompleteResponse(response)
+    if response.get("status") != "completed":
+        raise PolicyError("Responses request did not complete")
+    turn = ToolTurnResponse(usage=validated_usage(response.get("usage")), raw=response)
     for item in response["output"]:
         if item.get("status") == "incomplete":
             raise IncompleteResponse(response)
@@ -257,22 +252,25 @@ class ResponsesTools:
                 raise PolicyError("max_output_tokens must be a positive integer")
             body["max_output_tokens"] = max_tokens
             response = await self._request(body)
+            self.progress.capture_usage(response.get("usage"))
             if self.api_key and self.api_key in json.dumps(response, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
             seen = {i["call_id"] for i in items if i.get("type") == "function_call"}
             turn = _verify(response, self.model, {t["name"] for t in definitions}, seen)
             self._outputs.append(response["output"])
             return turn
-        except PolicyError as exc:
-            exc.request_dispatched = self.progress.dispatched
+        except (PolicyError, asyncio.CancelledError) as exc:
+            self.progress.annotate(exc, include_usage=True)
             raise
         except httpx.TimeoutException:
-            raise ProviderTimeoutError("Responses network phase timed out", self.progress) from None
+            error = ProviderTimeoutError("Responses network phase timed out", self.progress)
         except TimeoutError:
-            raise ProviderTimeoutError("Responses request timed out", self.progress) from None
+            error = ProviderTimeoutError("Responses request timed out", self.progress)
         except Exception:
             # Provider bodies and transport exceptions can contain request credentials.
-            raise PolicyError("Responses request failed or malformed response") from None
+            error = PolicyError("Responses request failed or malformed response")
+        self.progress.annotate(error, include_usage=True)
+        raise error from None
 
     async def _request(self, body):
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -287,8 +285,10 @@ class ResponsesTools:
                     if status == 200:
                         # Once a response starts, never replay a partial turn.
                         if self.stream:
-                            return await _stream(response)
-                        return json.loads(await response.aread())
+                            return await _stream(response, self.progress)
+                        result = json.loads(await response.aread())
+                        self.progress.capture_usage(result.get("usage"))
+                        return result
                     if status in (408, 504):
                         raise ProviderTimeoutError("Responses request timed out", self.progress)
                     if status not in _RETRYABLE_STATUSES or attempt == self.max_retries:

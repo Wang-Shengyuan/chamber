@@ -29,10 +29,24 @@ class RequestProgress:
 
     phase: Literal["queue", "backoff", "request"] = "queue"
     dispatched: bool = False
+    usage: dict[str, int] | None = None
 
     def dispatch(self):
         self.phase = "request"
         self.dispatched = True
+
+    def capture_usage(self, usage):
+        if counts := validated_usage(usage):
+            self.usage = counts
+
+    def annotate(self, exc, *, include_usage=False):
+        if not hasattr(exc, "request_dispatched"):
+            exc.request_dispatched = self.dispatched
+        timed = isinstance(exc, (asyncio.CancelledError, ProviderTimeoutError, TimeoutError))
+        if timed and not hasattr(exc, "timeout_phase"):
+            exc.timeout_phase = self.phase
+        if include_usage and self.usage is not None:
+            exc.usage = self.usage
 
 
 class ProviderTimeoutError(PolicyError):
@@ -47,7 +61,7 @@ class ProviderTimeoutError(PolicyError):
 
 class IncompleteResponse(PolicyError):
     def __init__(self, response):
-        self.usage = response.get("usage") or {}
+        self.usage = validated_usage(response.get("usage"))
         reason = (response.get("incomplete_details") or {}).get("reason")
         self.truncated = reason == "max_output_tokens"
         super().__init__("Responses output truncated" if self.truncated else "Incomplete response")
@@ -151,6 +165,7 @@ class ChatTools:
                 raise ProviderTimeoutError("Chat request timed out", self.progress)
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
+            self.progress.capture_usage(raw.get("usage"))
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
             choice = raw["choices"][0]
@@ -168,13 +183,15 @@ class ChatTools:
                 usage=raw.get("usage") or {},
                 raw=raw,
             )
-        except TimeoutError:
-            raise ProviderTimeoutError("Chat request timed out", self.progress) from None
-        except PolicyError as exc:
-            exc.request_dispatched = self.progress.dispatched
+        except (PolicyError, asyncio.CancelledError) as exc:
+            self.progress.annotate(exc, include_usage=True)
             raise
+        except TimeoutError:
+            error = ProviderTimeoutError("Chat request timed out", self.progress)
         except Exception:
-            raise PolicyError("tool request failed or malformed response") from None
+            error = PolicyError("tool request failed or malformed response")
+        self.progress.annotate(error, include_usage=True)
+        raise error from None
 
 
 class Args(BaseModel):
@@ -376,15 +393,10 @@ async def _execute(call, tools, arms, obs, worker, episode, deadline):
     return reply, res.observation, "world_done" if res.done else None
 
 
-def _record_turn(episode, turn, start, budget=None):
-    """Meter a complete or partial reply before deciding whether any call may run."""
-    episode.policy_sec += time.monotonic() - start
-    episode.turns += 1
-    episode.texts.append(turn.text)
-    episode.reasoning.extend(
-        item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
-    )
-    usage = turn.usage if isinstance(turn.usage, dict) else {}
+def validated_usage(usage) -> dict[str, int]:
+    """Only non-negative, known counters may escape the provider response."""
+    if not isinstance(usage, dict):
+        return {}
     inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details")
     outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
     inputs = inputs if isinstance(inputs, dict) else {}
@@ -396,18 +408,47 @@ def _record_turn(episode, turn, start, budget=None):
         ),
         "output_tokens": usage.get("output_tokens", usage.get("completion_tokens")),
         "reasoning_tokens": outputs.get("reasoning_tokens", usage.get("reasoning_tokens")),
+        "total_tokens": usage.get("total_tokens"),
     }
+    return {k: v for k, v in counters.items() if type(v) is int and v >= 0}
+
+
+def _record_turn(episode, turn, start, budget=None):
+    """Meter a complete or partial reply before deciding whether any call may run."""
+    episode.policy_sec += time.monotonic() - start
+    episode.turns += 1
+    episode.texts.append(turn.text)
+    episode.reasoning.extend(
+        item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
+    )
+    counters = validated_usage(turn.usage)
+    inputs, tokens = counters.get("input_tokens"), counters.get("output_tokens")
+    total = counters.get("total_tokens")
+    subtotal = (inputs or 0) + (tokens or 0)
+    complete = inputs is not None and tokens is not None
+    billed = max(total or 0, subtotal)
+    conflict = total is not None and (total < subtotal or (complete and total != subtotal))
+    # Preserve a cumulative total even when only some turns supply a breakdown.
+    if total is not None or "total_tokens" in episode.token_usage:
+        previous = episode.token_usage
+        previous.setdefault(
+            "total_tokens", previous.get("input_tokens", 0) + previous.get("output_tokens", 0)
+        )
+        counters["total_tokens"] = billed
     for key, value in counters.items():
-        if type(value) is int and value >= 0:
-            episode.token_usage[key] = episode.token_usage.get(key, 0) + value
+        episode.token_usage[key] = episode.token_usage.get(key, 0) + value
     # The legacy completion count is defined only for fully metered episodes.
-    tokens = counters["output_tokens"]
-    if type(tokens) is not int or tokens < 0:
+    if tokens is None:
         episode.completion_tokens = None
     elif episode.turns == 1 or episode.completion_tokens is not None:
         episode.completion_tokens = episode.token_usage["output_tokens"]
     if budget is not None:
-        budget.charge(counters["input_tokens"], tokens, usage.get("total_tokens"))
+        budget.charge(inputs, billed if complete or total is not None else None)
+        if budget.remaining <= 0:
+            return "token_budget"
+    if conflict:
+        return "token_usage_inconsistent"
+    return None
 
 
 def _estimate_input_tokens(messages, schemas, reasoning):
@@ -438,15 +479,13 @@ class _TokenBudget:
         reserved = max(self.input_floor, self.estimate + self.overhead)
         return min(max_tokens, self.remaining - reserved)
 
-    def charge(self, inputs, outputs, total):
+    def charge(self, inputs, total):
         # Cached input and reasoning are subsets of the primary counters.
-        if type(inputs) is int and inputs >= 0 and type(outputs) is int and outputs >= 0:
-            total = inputs + outputs
-        elif type(total) is int and total >= 0:
-            inputs = total  # Only a total was confirmed. Bound the next input conservatively.
-        else:
+        if total is None:
             self.metered = False
             return
+        if inputs is None:
+            inputs = total  # Bound the next input conservatively for total-only receipts.
         self.remaining -= total
         self.input_floor = max(self.input_floor, inputs)
         self.overhead = max(self.overhead, inputs - self.estimate)
@@ -501,18 +540,22 @@ async def _loop(worker, obs, client, episode, cfg, budget):
                 turn = await client.turn(
                     messages=list(history), tools=schemas, max_tokens=max_tokens
                 )
-        except PolicyError as exc:
-            if (usage := getattr(exc, "usage", None)) is not None:
-                _record_turn(episode, ToolTurnResponse(usage=usage), start)
+        except BaseException as exc:
+            # asyncio.timeout_at wraps the annotated cancellation in TimeoutError.
+            receipt = exc.__cause__ if isinstance(exc, TimeoutError) and exc.__cause__ else exc
+            stop = None
+            if start is not None and (usage := getattr(receipt, "usage", None)) is not None:
+                stop = _record_turn(episode, ToolTurnResponse(usage=usage), start, tokens)
+            if isinstance(exc, TimeoutError):
+                if start is None and episode.sim_steps:
+                    return "agent_timeout"
+                progress = getattr(client, "progress", None) if start is not None else None
+                raise ProviderTimeoutError("Model queue or request timed out", progress) from None
             if isinstance(exc, IncompleteResponse) and exc.truncated:
-                return "max_tokens"
+                return stop or "max_tokens"
             raise
-        except TimeoutError:
-            if start is None and episode.sim_steps:
-                return "agent_timeout"
-            progress = getattr(client, "progress", None) if start is not None else None
-            raise ProviderTimeoutError("Model queue or request timed out", progress) from None
-        _record_turn(episode, turn, start, tokens)
+        if stop := _record_turn(episode, turn, start, tokens):
+            return stop
         if turn.truncated:
             return "max_tokens"
         calls = _validated_calls(turn.tool_calls, seen)
@@ -595,6 +638,8 @@ async def run_vlm_tools_episode(
         exc.sim_steps = episode.sim_steps
         exc.token_usage = episode.token_usage
         exc.reset_info = episode.reset_info
+        if isinstance(progress := getattr(client, "progress", None), RequestProgress):
+            progress.annotate(exc)
         raise
 
 

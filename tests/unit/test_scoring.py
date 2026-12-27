@@ -41,8 +41,8 @@ def invoke(*args):
     return json.loads(result.output)
 
 
-def dataset(root):
-    suite = make_slider_suite(root)
+def dataset(root, name="slider-suite"):
+    suite = make_slider_suite(root, name)
     with (suite / "dataset.toml").open("a") as stream:
         stream.write('metric_script = "metric.py"\n')
     (suite / "metric.py").write_text(METRIC)
@@ -248,6 +248,104 @@ def test_rollout_fails_on_metric_integrity_error(tmp_path, monkeypatch):
     assert list(read_records(out / "episodes.jsonl"))[0]["success"]
     with pytest.raises(ValueError, match="physical layout collision"):
         score_runs([out], suite)
+
+
+def test_mixed_run_scores_each_trusted_dataset_and_filters_override(tmp_path, monkeypatch):
+    first, second = [dataset(tmp_path, name) for name in ("first", "second")]
+    (second / "metric.py").write_text(METRIC.replace('"wins"', '"second_wins"'))
+    _stub_rollout_episodes(monkeypatch, wins=1, completed=1)
+    out = tmp_path / "run"
+    report = invoke(
+        "run", "-p", first / "slide-a", "-p", second / "slide-a", "--env", "local", "--out", out
+    )
+    assert report["official_score_available"] is True
+    results = report["official_score"]["by_dataset"]
+    assert results["first@1.0"]["wins"] == results["second@1.0"]["second_wins"] == 1
+    assert all(result["total"] == 1 for result in results.values())
+    plan = json.loads((out / "manifest.json").read_text())
+    assert {item["dataset"] for item in plan["episodes"]} == set(results)
+    assert {Path(item["task_path"]).parent for item in plan["episodes"]} == {first, second}
+
+    monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(tmp_path))
+    assert invoke("score", out, "--json")["official_score"] == report["official_score"]
+    (second / "metric.py").write_text('raise ValueError("second metric failed")')
+    with pytest.raises(ValueError, match="second metric failed"):
+        score_runs([out])
+    only = invoke("score", out, "--dataset", first, "--json")
+    assert only["total_episodes"] == only["coverage"]["planned"] == 1
+    assert only["official_score"] == results["first@1.0"]
+    with pytest.raises(ValueError, match="does not match"):
+        score_runs([out], dataset(tmp_path, "unrelated"))
+
+
+def test_dataset_identity_separates_same_task_keys_and_missing_episodes(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(tmp_path))
+    plans = []
+    for name in ("first", "second"):
+        dataset(tmp_path, name)
+        plans.append(dict(task_id="shared", seed=0, dataset=f"{name}@1.0", dataset_commit=name))
+    (tmp_path / "manifest.json").write_text(json.dumps({"episodes": plans}))
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(dict(plans[0], success=True)))
+    report = score_runs([tmp_path])
+    assert report["coverage"]["missing"] == 1 and report["coverage"]["unique_tasks"] == 2
+    assert report["success_rate"] == 0.5
+    results = report["official_score"]["by_dataset"]
+    assert results["first@1.0"]["wins"] == 1
+    assert results["second@1.0"]["wins"] == 0 and results["second@1.0"]["total"] == 1
+
+
+def test_grouped_plan_skips_single_trial_metric_but_single_samples_do_not(tmp_path, monkeypatch):
+    suite = dataset(tmp_path)
+    (suite / "metric.py").write_text('raise ValueError("single trial metric ran")')
+    _stub_rollout_episodes(monkeypatch, wins=1, completed=1)
+    task = suite / "slide-a"
+    out = tmp_path / "run"
+    cfg = RolloutJobConfig(groups=1, group_size=2, sandbox="local", export_atif=False)
+    result = asyncio.run(rollout.run_rollout([task], cfg.rollout_opts(out, world_mode="eval")))
+    assert result["stats"]["total_episodes"] == 2
+    for report in (result, score_runs([out], suite), json.loads((out / "stats.json").read_text())):
+        assert report["official_score_available"] is False
+        assert report["official_score"] == {
+            "status": "diagnostic_only",
+            "reason": "grouped rollout (multiple group_index samples per seed)",
+        }
+    single = tmp_path / "single"
+    single.mkdir()
+    rows = [
+        dict(task_id="hub/slide-a", seed=i, group_index=0, init_state_idx=0, success=True)
+        for i in range(2)
+    ]
+    (single / "episodes.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    with pytest.raises(ValueError, match="single trial metric ran"):
+        score_runs([single], suite)
+
+
+def test_resumed_scoring_failure_archives_previous_reports(tmp_path, monkeypatch):
+    suite = dataset(tmp_path)
+    (suite / "metric.py").write_text(
+        METRIC.replace(
+            "args.o.write_text",
+            'if rows[0]["success"]: raise ValueError("bad state")\nargs.o.write_text',
+        )
+    )
+    _stub_rollout_episodes(monkeypatch, wins=0, completed=1)
+    out = tmp_path / "run"
+    args = ["run", "-p", str(suite / "slide-a"), "--env", "local", "--out", str(out)]
+    invoke(*args)
+    previous = {
+        name: (out / name).read_bytes() for name in ("summary.json", "metric.json", "stats.json")
+    }
+    journal = out / "episodes.jsonl"
+    row = next(iter(read_records(journal)))
+    journal.write_text(json.dumps(dict(row, status="error", error_type="CancelledError")) + "\n")
+    _stub_rollout_episodes(monkeypatch, wins=1, completed=1)
+    result = CliRunner().invoke(app, [*args, "--resume"])
+    assert result.exit_code != 0 and "bad state" in result.output
+    assert len(list(read_records(journal))) == 2
+    (snapshot,) = (out / "stale_reports").iterdir()
+    for name, data in previous.items():
+        assert not (out / name).exists()
+        assert (snapshot / name).read_bytes() == data
 
 
 def test_run_and_resume_real_worker(tmp_path):
@@ -477,7 +575,7 @@ def test_repeated_initial_states_do_not_fill_finite_space(tmp_path):
     with (suite / "slide-a/task.toml").open("a") as stream:
         stream.write('\n[metadata.chamber.episode_space]\nkind = "finite"\ncount = 2\n')
     rows = [
-        dict(task_id="hub/slide-a", seed=seed, group_index=i, status="ok", success=True)
+        dict(task_id="hub/slide-a", seed=seed, group_index=i, init_state_idx=0, success=True)
         for i, seed in enumerate([0, 0, 2])
     ]
     (tmp_path / "episodes.jsonl").write_text("\n".join(map(json.dumps, rows)))
@@ -510,7 +608,10 @@ def test_finite_coverage_uses_checkpointed_state_not_distinct_seeds(tmp_path):
 def test_diagnostic_seed_range_does_not_dilute_official_score(tmp_path, metric):
     suite = dataset(tmp_path) if metric else make_slider_suite(tmp_path)
     with (suite / "slide-a/task.toml").open("a") as stream:
-        stream.write('\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n')
+        stream.write(
+            '\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n'
+            "allow_diagnostic_out_of_range=true\n"
+        )
     journal = tmp_path / "episodes.jsonl"
     rows = [dict(task_id="hub/slide-a", seed=i, success=False) for i in range(50, 100)]
     journal.write_text("\n".join(map(json.dumps, rows)))
@@ -527,18 +628,96 @@ def test_diagnostic_seed_range_does_not_dilute_official_score(tmp_path, metric):
     assert report["official_score"]["wins" if metric else "success_rate"] == 1
 
 
-@pytest.mark.parametrize("field", ["layout_index", "trial_index"])
-def test_nested_reset_identity_is_strictly_range_checked(tmp_path, field):
+@pytest.mark.parametrize("field", ["init_state_idx", "layout_index", "trial_index"])
+@pytest.mark.parametrize("value", [False, -1, "2", 50])
+def test_nested_reset_identity_is_strictly_range_checked(tmp_path, field, value):
     suite = make_slider_suite(tmp_path)
     with (suite / "slide-a/task.toml").open("a") as stream:
-        stream.write('\n[metadata.chamber.episode_space]\nkind="finite"\ncount=5\n')
-    rows = [
-        dict(task_id="hub/slide-a", seed=i, success=True, reset_info={field: value})
-        for i, value in enumerate([False, -1, "2", 5, 3])
-    ]
-    (tmp_path / "episodes.jsonl").write_text("\n".join(map(json.dumps, rows)))
-    space = score_runs([tmp_path], suite)["coverage"]["episode_space"]
-    assert space["planned"] == 1 and space["diagnostic_episodes"] == 4
+        stream.write('\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n')
+    row = dict(task_id="hub/slide-a", seed=0, success=True, reset_info={field: value})
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(row))
+    with pytest.raises(ValueError, match=field):
+        score_runs([tmp_path], suite)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "init_state_idx",
+        "layout",
+        "layout_index",
+        "trial_index",
+        "actual_seed",
+        "scene_seed",
+        "split",
+    ],
+)
+def test_conflicting_reset_evidence_precedes_diagnostic_filter(tmp_path, field):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(
+            '\n[defaults.chamber.episode_space]\nkind="finite"\ncount=1\n'
+            "allow_diagnostic_out_of_range=true\n"
+        )
+    row = dict(task_id="hub/slide-a", seed=50, success=True, reset_info={field: 51})
+    row[field] = 50
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(row))
+    with pytest.raises(ValueError, match=f"{field}.*conflicts"):
+        score_runs([tmp_path], suite)
+
+
+def test_out_of_range_state_fails_run_and_offline_score(tmp_path, monkeypatch):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write('\n[defaults.chamber.episode_space]\nkind="finite"\ncount=50\n')
+    out = tmp_path / "run"
+
+    async def run(tasks, opts):
+        episode = EpisodeResult(success=True, reset_info={"init_state_idx": 50})
+        opts["checkpoint"].record(RolloutRequest(tasks[0], 0), episode, None, 1)
+        return {"stats": {"completed": 1}}
+
+    monkeypatch.setattr(rollout, "run_world_rollout", run)
+    for args in (
+        ["run", "-p", str(suite / "slide-a"), "--env", "local", "--out", str(out)],
+        ["score", str(out), "--dataset", str(suite)],
+    ):
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code != 0 and "out-of-range init_state_idx=50" in result.output
+        assert not (out / "summary.json").exists()
+
+
+def test_official_fields_distinguish_diagnostic_plan_from_corruption(tmp_path):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(
+            '\n[defaults.chamber.episode_space]\nkind="finite"\ncount=1\n'
+            'official_fields={split="pretrain", difficulty="easy"}\n'
+            '[defaults.chamber.world.adapter_kwargs]\nsplit="target"\ndifficulty="easy"\n'
+        )
+    with (suite / "slide-b/task.toml").open("a") as stream:
+        stream.write('\n[metadata.chamber.episode_space]\nofficial_fields={split="target"}\n')
+    a, b = [RolloutRequest(suite / name, 0) for name in ("slide-a", "slide-b")]
+    checkpoint = Checkpoint({"out": tmp_path}, [a, b])
+    checkpoint.record(a, EpisodeResult(success=True, reset_info={"split": "target"}), None, 1)
+    report = score_runs([tmp_path], suite)
+    space = report["coverage"]["episode_space"]
+    assert space["planned"] == space["diagnostic_episodes"] == 1
+    assert set(space["incomplete_tasks"]) == {"hub/slide-a"}
+    assert report["official_score"]["wins"] == 0 and report["official_score"]["total"] == 1
+    with pytest.raises(ValueError, match="split.*conflicts"):
+        checkpoint.record(a, EpisodeResult(reset_info={"split": "pretrain"}), None, 1)
+    with pytest.raises(ValueError, match="difficulty.*conflicts"):
+        checkpoint.record(b, EpisodeResult(reset_info={"difficulty": "hard"}), None, 1)
+
+    row = dict(task_id="hub/slide-a", seed=0, split="target", success=True)
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "episodes.jsonl").write_text(json.dumps(row))
+    report = score_runs([legacy], suite)
+    assert report["official_score_available"] is False
+    assert report["coverage"]["episode_space"]["planned"] == 0
+    assert report["coverage"]["episode_space"]["diagnostic_episodes"] == 1
 
 
 def test_default_split_conflicts_with_reset_at_record_and_offline(tmp_path):
@@ -1018,3 +1197,50 @@ def test_partial_resume_protects_exports_and_no_pending_is_safe(
     result = asyncio.run(rollout.run_rollout([task], opts))
     assert result["coverage"]["completed"] == 2
     assert export.read_bytes() == b"original dataset"
+
+
+def test_conflicting_trial_index_or_layout_fails_before_diagnostic_filtering(tmp_path):
+    suite = make_slider_suite(tmp_path)
+    (suite / "dataset.toml").write_text(
+        '[dataset]\nname = "demo"\nversion = "1.0"\nkind = "world"\ntasks = ["slide-a"]\n'
+        '[defaults.chamber.episode_space]\nkind = "finite"\ncount = 50\n'
+        "allow_diagnostic_out_of_range = true\n"
+    )
+    ds = load_dataset(suite / "dataset.toml")
+    run_a = tmp_path / "run_a"
+    run_a.mkdir()
+    (run_a / "episodes.jsonl").write_text(
+        json.dumps(
+            {
+                "task_id": "slide-a",
+                "seed": 0,
+                "group_index": 0,
+                "status": "ok",
+                "success": True,
+                "reward": 1.0,
+                "trial_index": 50,
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(ValueError, match="conflicting trial_index=50 and seed=0"):
+        score_runs([run_a], dataset=ds)
+    run_b = tmp_path / "run_b"
+    run_b.mkdir()
+    (run_b / "episodes.jsonl").write_text(
+        json.dumps(
+            {
+                "task_id": "slide-a",
+                "seed": 0,
+                "group_index": 0,
+                "status": "ok",
+                "success": True,
+                "reward": 1.0,
+                "init_state_idx": 0,
+                "layout": 50,
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(ValueError, match="conflicting init_state_idx=0 and layout=50"):
+        score_runs([run_b], dataset=ds)

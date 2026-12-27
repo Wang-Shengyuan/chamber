@@ -304,7 +304,8 @@ class Checkpoint:
                 raise ValueError("--resume: original manifest has ambiguous task IDs")
             for task in self.tasks.values():
                 task.pop("task_variant")
-        self.dataset = next(iter(datasets.values())) if len(datasets) == 1 else None
+        # Only live task selection supplies trusted paths for executable metrics.
+        self.datasets = {ref: config for ref, config in datasets.items() if config is not None}
         self.dataset_commit = next(iter(commits)) if len(commits) == 1 else None
         self.context = {
             "schema_version": 1,
@@ -403,6 +404,8 @@ class Checkpoint:
         }
         if usage := getattr(counters, "token_usage", None):
             row["token_usage"] = usage
+        if extra := item.get("protocol_fields"):
+            row["protocol_fields"] = episode_metadata(extra, info, extra)
         for field in ("timeout_phase", "request_dispatched", "sim_steps_uncertain"):
             if (value := getattr(error, field, None)) is not None:
                 row[field] = value

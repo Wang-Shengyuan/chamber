@@ -296,6 +296,76 @@ def test_rejected_second_response_preserves_confirmed_usage(tmp_path, failure):
     assert row["token_usage"] == {k: v * confirmed for k, v in usage.items()}
 
 
+@pytest.mark.parametrize("failure", ["malformed", "response.failed", "error"])
+def test_invalid_or_failed_response_preserves_only_verified_receipt(tmp_path, failure):
+    usage = dict(total_tokens=123, input_tokens=False, output_tokens=-1, debug="private body")
+
+    async def handler(request):
+        if failure == "malformed":
+            return await sse(request, [dict(CALL, arguments="{")], usage=usage)
+        return await sse(request, [], failure, usage=usage)
+
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+
+    async def run():
+        async with server(handler) as url:
+            await run_vlm_tools_episode(
+                Worker(),
+                req,
+                client=ResponsesTools(url, "test-secret", MODEL),
+                cfg=EpisodeConfig(harness="vlm-tools"),
+            )
+
+    with pytest.raises(PolicyError) as caught:
+        asyncio.run(run())
+    assert caught.value.usage == {"total_tokens": 123}
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    checkpoint.record(req, None, caught.value, 1)
+    (row,) = read_records(checkpoint.path)
+    assert row["request_dispatched"] is True and row["turns"] == 1
+    assert row["token_usage"] == {"total_tokens": 123} and row["sim_steps"] == 0
+    assert "test-secret" not in checkpoint.path.read_text()
+    assert "private body" not in checkpoint.path.read_text()
+
+
+def test_cancelled_second_request_preserves_dispatch_and_first_turn(tmp_path):
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+
+    async def run():
+        dispatched = asyncio.Event()
+
+        async def send(request, **kwargs):
+            items = json.loads(request.content)["input"]
+            if not any(i.get("type") == "function_call" for i in items):
+                body = dict(
+                    model=MODEL, status="completed", output=[CALL], usage={"total_tokens": 42}
+                )
+                return httpx.Response(200, json=body)
+            dispatched.set()
+            await asyncio.Future()
+
+        client = ResponsesTools("http://localhost/v1", None, MODEL, stream=False)
+        with patch.object(client._client, "send", side_effect=send):
+            task = asyncio.create_task(
+                run_vlm_tools_episode(
+                    Worker(), req, client=client, cfg=EpisodeConfig(harness="vlm-tools")
+                )
+            )
+            await asyncio.wait_for(dispatched.wait(), 3)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError) as caught:
+                await task
+            return caught.value
+
+    error = asyncio.run(run())
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    checkpoint.record(req, None, error, 1)
+    (row,) = read_records(checkpoint.path)
+    assert row["error_type"] == "CancelledError" and row["request_dispatched"] is True
+    assert row["timeout_phase"] == "request" and row["actual_seed"] == 11
+    assert row["turns"] == row["sim_steps"] == 1 and row["token_usage"] == {"total_tokens": 42}
+
+
 def test_semaphore_wait_is_outside_request_timeout():
     async def run():
         sem = asyncio.Semaphore(0)

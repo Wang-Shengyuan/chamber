@@ -311,6 +311,59 @@ def test_episode_token_budget_survives_remote_options(limit):
     assert EpisodeOptions(**options).max_episode_tokens == limit
 
 
+@pytest.mark.parametrize(
+    "usage,expected,reason",
+    [
+        (dict(total_tokens=200), 200, "token_budget"),
+        (dict(input_tokens=101, output_tokens=100), 201, "token_budget"),
+        (dict(input_tokens=100, output_tokens=10, total_tokens=18000), 18000, "token_budget"),
+        (
+            dict(input_tokens=100, output_tokens=10, total_tokens=50),
+            110,
+            "token_usage_inconsistent",
+        ),
+    ],
+)
+def test_billed_token_cutoff_precedes_tool_execution(monkeypatch, usage, expected, reason):
+    monkeypatch.setattr(vlm_tools, "_estimate_input_tokens", lambda *_: 100)
+    client = AsyncMock()
+    client.turn.return_value = ToolTurnResponse(
+        [ToolCall("a", "wait_steps", {"steps": 1})], usage=usage
+    )
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=200)
+    worker = Worker()
+    result = asyncio.run(
+        run_agent_episode(worker, RolloutRequest("none", 0), cfg=cfg, client=client)
+    )
+    assert client.turn.await_count == result.turns == 1
+    assert client.turn.await_args.kwargs["max_tokens"] == 100
+    assert result.stop_reason == reason and result.sim_steps == 0
+    assert not worker.handler.adapter.calls
+    if "total_tokens" in usage:
+        assert result.token_usage["total_tokens"] == expected
+    else:
+        assert sum(result.token_usage.values()) == expected
+
+
+@pytest.mark.parametrize("total_first", [True, False])
+def test_mixed_receipts_charge_the_cumulative_budget(monkeypatch, total_first):
+    monkeypatch.setattr(vlm_tools, "_estimate_input_tokens", lambda *_: 50)
+    receipts = [dict(total_tokens=60), dict(input_tokens=59, output_tokens=11)]
+    if not total_first:
+        receipts.reverse()
+    client = AsyncMock()
+    client.turn.side_effect = [
+        ToolTurnResponse([ToolCall(str(i), "wait_steps", {"steps": 1})], usage=receipt)
+        for i, receipt in enumerate(receipts)
+    ]
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=130)
+    result = asyncio.run(
+        run_agent_episode(Worker(), RolloutRequest("none", 0), cfg=cfg, client=client)
+    )
+    assert result.turns == 2 and result.sim_steps == 1
+    assert result.token_usage["total_tokens"] == 130 and result.stop_reason == "token_budget"
+
+
 def test_unmetered_turn_stops_budgeted_run():
     client = AsyncMock()
     client.turn.return_value = ToolTurnResponse([ToolCall("a", "wait_steps", {"steps": 1})])

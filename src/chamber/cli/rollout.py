@@ -40,6 +40,7 @@ from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import Annotated, Any
 
 import typer
@@ -132,6 +133,32 @@ async def run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, 
         return await _run_rollout(task_dirs, opts)
 
 
+def _archive_reports(out: Path) -> Path | None:
+    """Retire the old generation before a retry can append to its journal."""
+    reports = [out / name for name in ("summary.json", "metric.json", "stats.json")]
+    existing = [path for path in reports if path.is_file() or path.is_symlink()]
+    if not existing:
+        return None
+    archive = out / "stale_reports"
+    archive.mkdir(exist_ok=True)
+    snapshot = Path(mkdtemp(dir=archive))
+    for path in existing:
+        path.replace(snapshot / path.name)
+    return snapshot
+
+
+def _publish_reports(out: Path, summary: dict, payload: dict) -> None:
+    """Stage all JSON before publishing any file. Publish the summary last."""
+    reports = {"metric": summary["official_score"], "stats": payload, "summary": summary}
+    with TemporaryDirectory(dir=out) as stage:
+        for name, data in reports.items():
+            text = json.dumps(data, indent=2, allow_nan=False, default=str)
+            (Path(stage) / f"{name}.json").write_text(text + "\n")
+        for name in reports:
+            path = Path(stage) / f"{name}.json"
+            path.replace(out / path.name)
+
+
 async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, Any]:
     from chamber.cli.checkpoint import Checkpoint
     from chamber.cli.task_sources import unique_tasks
@@ -168,6 +195,7 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
         else None
     )
     try:
+        previous = _archive_reports(out)
         if harness_worlds:
             payload: dict[str, Any] = {"stats": None, "out": str(out)}
             payload["world"] = await run_world_harness_rollout(worlds, opts, install=install)
@@ -182,11 +210,9 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     finally:
         if install is not None:
             install.close()
-    summary = public_metadata(score_runs([out], checkpoint.dataset))
-    for name, data in (("summary", summary), ("metric", summary["official_score"])):
-        (out / f"{name}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
-    if not pending and (out / "stats.json").is_file():
-        payload = json.loads((out / "stats.json").read_text())
+    summary = public_metadata(score_runs([out], trusted_datasets=checkpoint.datasets))
+    if not pending and previous and (previous / "stats.json").is_file():
+        payload = json.loads((previous / "stats.json").read_text())
     payload["task_sources"] = checkpoint.task_sources
     payload["dataset"] = checkpoint.context["dataset"]
     payload["dataset_commit"] = checkpoint.dataset_commit
@@ -198,7 +224,7 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     payload["coverage"] = summary["coverage"]
     payload["warnings"] = summary["warnings"]
     payload = public_metadata(payload)
-    (out / "stats.json").write_text(json.dumps(payload, indent=2, default=str) + "\n")
+    _publish_reports(out, summary, payload)
     return payload
 
 
