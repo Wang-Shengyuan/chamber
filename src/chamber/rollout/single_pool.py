@@ -31,7 +31,7 @@ import asyncio
 import contextlib
 import dataclasses
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -52,6 +52,7 @@ from chamber.rollout.protocol import (
     RolloutRequest,
     TopologyMode,
 )
+from chamber.rollout.wire import breaks_world
 from chamber.rollout.worker_group import (
     PoolCounters,
     WorkerGroup,
@@ -92,6 +93,18 @@ class BootGate:
 VramReader = Callable[[int], float | None]
 #: The smallest per-worker demand a probe may report (CPU / OSMesa worlds allocate ~0 GB).
 MIN_PROBE_VRAM_GB = 0.25
+# Allow the process owner to reap helpers and drain inherited pipes after SIGKILL.
+_REAP_GRACE_S = 10.0
+
+
+async def _rollback(cause: BaseException, cleanup: Awaitable[None]) -> None:
+    """Preserve cancellation even if cleanup also reports an unconfirmed exit."""
+    try:
+        await cleanup
+    except Exception as exc:
+        if not isinstance(cause, Exception):
+            raise cause from exc
+        raise
 
 
 def default_vram_reader(index: int) -> float | None:
@@ -217,6 +230,7 @@ class WarmWorldPool:
         self.calibration: VramCalibration | None = None
         self.live = live
         self._teardowns: set[asyncio.Task] = set()
+        self._unreaped_boots: dict[str, tuple[WorkerGroup, GpuLease]] = {}
         self._owns_queue = prefetch_queue is None
         self.prefetch_queue = prefetch_queue or PrefetchQueue(self._drain_intents)
         self._waiting = 0
@@ -351,15 +365,20 @@ class WarmWorldPool:
         worker = None
         try:
             async with self.boot_gate.hold(lease):
+                if self._closed:
+                    raise RolloutError("pool is closed")
                 worker = self.factory(self.spec, lease, worker_id)
                 if self.live:
                     self.live.bind(self, worker, lease)
                 t0 = time.monotonic()
                 await worker.start()
+                if self._closed:
+                    raise RolloutError("pool is closed")
                 boot = worker.boot_sec or (time.monotonic() - t0)
             group = WorkerGroup.create(worker, lease, self.cold)
-        except BaseException:
-            await self._cleanup(WorkerGroup(worker) if worker else None, lease)
+        except BaseException as exc:
+            failed = WorkerGroup(worker) if worker is not None else None
+            await _rollback(exc, self._cleanup(failed, lease))
             raise
         slot = group.slots[0]
         self._live[worker_id] = slot
@@ -385,7 +404,12 @@ class WarmWorldPool:
             cal.fall_back("the probe got no GPU lease: static plan")
             return await self.start_worker(worker_id, lease)
         gpu = cal.probe_gpu = lease.gpu_indices[0]
-        before = cal.before_gb = await _read_vram(cal.reader, gpu)
+        # Until start_worker takes ownership, no group or live entry can release it.
+        try:
+            before = cal.before_gb = await _read_vram(cal.reader, gpu)
+        except BaseException as exc:
+            await _rollback(exc, self._cleanup(None, lease))
+            raise
         slot = await self.start_worker(worker_id, lease)
         if before is None:
             cal.fall_back(f"vram_reader gave no reading of GPU {gpu}: static plan")
@@ -476,12 +500,21 @@ class WarmWorldPool:
     async def _cleanup(self, group: WorkerGroup | None, lease: GpuLease):
         async def finish():
             if group:
+                grace = getattr(group.process, "close_timeout_s", 30.0)
+                abort = asyncio.get_running_loop().call_later(grace, group.abort)
                 try:
-                    await group.close()
+                    async with asyncio.timeout(grace + _REAP_GRACE_S):
+                        await group.close()
                 except BaseException:
-                    # Keep the retired group accounted for and allow shutdown to retry.
+                    # A failed boot has no live slot. Keep its lease and process together
+                    # for shutdown to retry, just as for a retired registered group.
+                    if not group.slots:
+                        self._unreaped_boots[lease.lease_id] = (group, lease)
                     group.cleanup = None
                     raise
+                finally:
+                    abort.cancel()
+                self._unreaped_boots.pop(lease.lease_id, None)
             await self.gpu_pool.release(lease)
             if self.live:
                 self.live.release(lease)
@@ -503,43 +536,57 @@ class WarmWorldPool:
 
     async def start(self) -> "WarmWorldPool":
         """Warm pools boot all `size` workers concurrently; cold ones have nothing to prewarm."""
+        if self._closed:
+            raise RolloutError("pool is closed")
+        if self._dead:
+            raise self._dead
         if self._started:
             return self
         self._started = True
+        try:
+            await self._start()
+        except BaseException as exc:
+            # Failed boots clean up their own lease. All successful boots (including
+            # the probe) are in _live even when the caller cancels gather.
+            await _rollback(exc, self.close())
+            raise
+        return self
+
+    async def _start(self) -> None:
         probe: WorkerSlot | None = None
         cal = self.calibration
         if cal is not None and cal.fallback_reason is None and not self.cold:
             # Before the policy's job lease: the re-plan reserves the policy's share itself.
             try:
                 probe = await self._calibrate(cal)
-            except BaseException as exc:
-                await self.close()
-                if not isinstance(exc, Exception):
-                    raise
+            except Exception as exc:
                 raise RolloutError(f"the VRAM probe worker failed to boot: {exc!r}") from exc
         self._policy_lease = await reserve_policy(
             self.gpu_pool, self.reserve_policy_gb, f"{self.spec.name}-policy"
         )
-        if not self.cold:
-            if probe is not None:
-                for sibling in probe.siblings:
-                    self._idle.put_nowait(sibling)
-            slots = await asyncio.gather(
-                *(self._boot() for _ in range(self.size - (probe is not None))),
-                return_exceptions=True,
-            )
-            errors = [s for s in slots if isinstance(s, BaseException)]
-            for s in slots:
-                if isinstance(s, WorkerSlot):
-                    for sibling in s.siblings:
-                        self._idle.put_nowait(sibling)
-            if errors:
-                await self.close()
-                raise RolloutError(
-                    f"{len(errors)}/{self.size} workers failed to boot: {errors[0]!r}"
-                ) from errors[0]
-            self._drain_intents()
-        return self
+        if self._closed:
+            raise RolloutError("pool is closed")
+        if self.cold:
+            return
+        slots = await asyncio.gather(
+            *(self._boot() for _ in range(self.size - (probe is not None))),
+            return_exceptions=True,
+        )
+        errors = [s for s in slots if isinstance(s, BaseException)]
+        for error in errors:
+            if not isinstance(error, Exception):
+                raise error
+        if errors:
+            raise RolloutError(
+                f"{len(errors)}/{self.size} workers failed to boot: {errors[0]!r}"
+            ) from errors[0]
+        if self._closed:
+            raise RolloutError("pool is closed")
+        # Publish the entire warm pool in one event-loop turn, never a partial boot.
+        for slot in self._live.values():
+            for sibling in slot.siblings:
+                self._idle.put_nowait(sibling)
+        self._drain_intents()
 
     async def close(self) -> None:
         self._closed = True
@@ -548,14 +595,24 @@ class WarmWorldPool:
         await wait_cleanup(asyncio.create_task(self._shutdown()))
 
     async def _shutdown(self) -> None:
-        await wait_cleanup(
-            asyncio.gather(*(self.teardown(s) for s in list(self._live.values())), *self._teardowns)
+        results = await asyncio.gather(
+            *(self.teardown(s) for s in list(self._live.values())),
+            *(self._cleanup(group, lease) for group, lease in self._unreaped_boots.values()),
+            *self._teardowns,
+            return_exceptions=True,
         )
         while not self._idle.empty():
             self._idle.get_nowait()
         self._idle.put_nowait(None)  # Wake any blocked acquire() callers.
+        await self._release_policy()
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+
+    async def _release_policy(self) -> None:
         lease, self._policy_lease = self._policy_lease, None
-        await self.gpu_pool.release_job_lease(lease)
+        if lease is not None:
+            await wait_cleanup(asyncio.create_task(self.gpu_pool.release_job_lease(lease)))
 
     async def __aenter__(self) -> "WarmWorldPool":
         return await self.start()
@@ -716,30 +773,36 @@ class WarmWorldPool:
             return
         if slot.retired:
             return
-        if broken or self._closed:
+        if self._closed:
             await self.teardown(slot)
-            if not self._closed:
-                await self._replace()
+            return
+        if broken:
+            await self._replace(slot)
             return
         self._idle.put_nowait(slot)
         self._drain_intents()
 
-    async def _replace(self) -> None:
-        """Boot a replacement for a torn-down worker; a failed boot shrinks the pool.
+    async def _replace(self, broken: WorkerSlot) -> None:
+        """Retire and replace one group; a failed boot shrinks the pool.
 
         Raises `RolloutError` only when no live worker remains (nothing could ever serve
         the next `acquire()`); otherwise the survivors keep serving."""
-        self.counters.restarts += 1
+        # Count the entire transition, including cancellation while draining teardown.
         self._replacing += 1
+        booting = False
         try:
+            await self.teardown(broken)
+            if self._closed:
+                return
+            self.counters.restarts += 1
+            booting = True
             slot = await self._boot()
         except BaseException as exc:
-            self._replacing -= 1
             self.size = max(0, self.size - 1)
-            if not isinstance(exc, Exception):  # Cancelled: not a boot failure.
-                raise
-            self.counters.boot_failures += 1
-            if not self._live and not self._replacing:
+            if booting and isinstance(exc, Exception):
+                self.counters.boot_failures += 1
+            viable = any(not s.retired for s in self._live.values())
+            if not self._closed and not viable and self._replacing == 1:
                 self._dead = RolloutError(
                     f"{self.spec.name}: replacement worker failed to boot and no live worker "
                     f"remains: {type(exc).__name__}: {exc}"
@@ -747,9 +810,14 @@ class WarmWorldPool:
                 self._idle.put_nowait(None)  # Wake any direct acquire() waiters.
                 if self._owns_queue:
                     self.prefetch_queue.clear()
+                await self._release_policy()
+            if not booting or not isinstance(exc, Exception):
+                raise
+            if self._dead:
                 raise self._dead from exc
             return
-        self._replacing -= 1
+        finally:
+            self._replacing -= 1
         for sibling in slot.siblings:
             self._idle.put_nowait(sibling)
         self._drain_intents()
@@ -760,8 +828,8 @@ class WarmWorldPool:
         broken = False
         try:
             yield slot
-        except BaseException:
-            broken = True
+        except BaseException as exc:
+            broken = breaks_world(exc)
             raise
         finally:
             await self.release(slot, broken=broken)

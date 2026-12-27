@@ -213,10 +213,19 @@ def _outcome(episode, error) -> dict:
     """Use the captured exception type, never infer retry eligibility from its message."""
     if episode is not None and error is None:
         reason = getattr(episode, "stop_reason", None) or getattr(episode, "end_reason", None)
-        return dict(error=None, error_kind=None, error_type=None, stop_reason=reason or "complete")
+        outcome = dict(
+            error=None, error_kind=None, error_type=None, stop_reason=reason or "complete"
+        )
+        if (code := getattr(episode, "harness_exit_code", None)) is not None:
+            outcome["exit_code"] = code
+        return outcome
     if isinstance(error, BaseException):
+        from chamber.rollout.harness import HarnessFailure
+
         kind = getattr(error, "error_kind", None)
         name = getattr(error, "remote_type", None) or type(error).__name__
+        if isinstance(error, HarnessFailure):
+            return dict(error=f"{name}: {error}", error_type=name, **error.diagnostics())
         error = f"{type(error).__name__}: {error}"
     else:
         kind = getattr(episode, "error_kind", None)

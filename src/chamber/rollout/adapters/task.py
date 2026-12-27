@@ -10,7 +10,7 @@ lowers here instead of through an engine manifest, the same way for every benchm
 * `load_native_task_launch(task_dir)`: the `TaskLaunch` (`external = "native"`,
   `worker_command` = the local command).
 * `native_worker_launch(task_dir, sandbox=...)`: the worker command and env:
-  `local` (also `auto` without an image): `<python> -m chamber.rollout.adapters.worker`.
+  `local` (also trusted RL `auto` without an image): `<python> -m chamber.rollout.adapters.worker`.
   The interpreter is `world_python` (`--world-python`), else `$CHAMBER_WORLD_PYTHON`, else this
   interpreter (a cluster's benchmark venv, no Docker daemon needed); `bwrap`: the same in
   `chamber.rollout.launch.bwrap_argv`'s sandbox (the dataset root bound read-only at its
@@ -18,6 +18,7 @@ lowers here instead of through an engine manifest, the same way for every benchm
   at `/chamber/py` and the dataset root mounted read-only at their host paths.
 
 Auto with an image probes Docker availability before choosing Docker or OCI.
+Without an image, auto eval requires bwrap with private procfs.
 """
 
 import json
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from chamber.rollout.adapters import GYMNASIUM, adapter_file
+from chamber.sdk.subprocess_env import subprocess_env, validate_runtime_env
 from chamber.spec.dataset import DATASET_FILE, dataset_runtime
 from chamber.spec.resolve import AdapterWorld, TaskInput, resolve_task
 
@@ -192,7 +194,11 @@ def _docker_available() -> bool:
     try:
         return (
             subprocess.run(
-                [*exe, "info"], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                [*exe, "info"],
+                env=subprocess_env(),
+                timeout=3,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             ).returncode
             == 0
         )
@@ -218,6 +224,7 @@ def native_worker_launch(
     from chamber.rollout.launch import (
         WorkerLaunch,
         bwrap_argv,
+        bwrap_proc_mode,
         chamber_package_dir,
         chamber_pythonpath,
     )
@@ -227,6 +234,7 @@ def native_worker_launch(
             f"sandbox must be one of {NATIVE_SANDBOXES} for native adapter tasks, got {sandbox!r}"
         )
     task = _native(task_dir)
+    validate_runtime_env(task.runtime)
     config = native_world_config(task, adapter=adapter, adapter_kwargs=adapter_kwargs)
     if not 1 <= num_envs <= config["max_envs"]:
         raise ValueError(f"num_envs must be in [1, {config['max_envs']}], got {num_envs}")
@@ -258,6 +266,8 @@ def native_worker_launch(
     deps = task.meta.world.deps
     if sandbox == "auto" and deps and deps.docker_image:
         sandbox = "docker" if _docker_available() else "oci"
+    if sandbox == "auto" and unshare_net:
+        sandbox = "bwrap"
     if sandbox == "oci":
         return import_module(OCI_BACKEND).native_oci_worker_launch(
             task=task,
@@ -286,19 +296,18 @@ def native_worker_launch(
     interpreter = world_python(python)
     worker = _worker_args(interpreter, config, stop_on_success)
     if sandbox == "bwrap":
-        from chamber.rollout.launch import bwrap_proc_mode
-
         exe = shutil.which("bwrap") or "bwrap"
+        env = base_env | {"PYTHONPATH": SANDBOX_PY, "CUDA_VISIBLE_DEVICES": "0"}
         prefix = bwrap_argv(
             package_dir=chamber_package_dir(),
             task_dir=Path(config["task_dir"]),
             bwrap=exe,
             ro_paths=[root],
-            proc_mode=bwrap_proc_mode(exe, unshare_net=unshare_net) or "mount",
+            proc_mode=bwrap_proc_mode(exe, unshare_net=unshare_net),
             python=interpreter,
             unshare_net=unshare_net,
+            env=env,
         )
-        env = base_env | {"PYTHONPATH": SANDBOX_PY, "CUDA_VISIBLE_DEVICES": "0"}
         return WorkerLaunch((*prefix, *worker), env, "bwrap")
     local = _local_args(interpreter, config, stop_on_success)
     if path := chamber_pythonpath(environ, overlay=base_env.get("PYTHONPATH", "")):

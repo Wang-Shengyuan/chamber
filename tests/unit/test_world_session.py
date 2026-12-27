@@ -13,6 +13,7 @@ from chamber.rollout import (
     StepResult,
     VerifyResult,
     WarmWorldPool,
+    WorkerCallError,
     WorkerCapabilities,
     WorkerCrashedError,
     WorkerSpec,
@@ -260,10 +261,13 @@ def test_caller_aborts_keep_world_and_crashes_retire_it(pool):
             async def callback(worker):
                 raise ValueError("caller")
 
+            assert pool.summary()["boots"] == 1
+            # A raw callback (unlike an interactive session) has unrestricted wire
+            # access, so a general exception cannot prove that it left the wire idle.
             with pytest.raises(ValueError, match="caller"):
                 await EpisodePool(pool).run(request, callback)
             async with pool.lease_session(request) as env:
-                assert pool.summary()["boots"] == 1
+                assert pool.summary()["boots"] == 2
                 with pytest.raises(WorkerCrashedError):
                     await env.step("crash")
                 with pytest.raises(RuntimeError, match="closed"):
@@ -282,12 +286,35 @@ def test_caller_aborts_keep_world_and_crashes_retire_it(pool):
             with pytest.raises(asyncio.CancelledError):
                 await task
             async with pool.lease_session(request):
-                assert pool.summary()["boots"] == 3
-                assert pool.summary()["teardowns"] == 2
+                assert pool.summary()["boots"] == 4
+                assert pool.summary()["teardowns"] == 3
             if isinstance(pool, MultiTaskWorldPool):
                 async with pool.lease_session(RolloutRequest("other", 2)):
                     assert pool.live_workers == 1
                 assert not pool._owner
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize(
+    "error,retire",
+    [
+        (WorkerCallError("preflight", error_kind="invalid_action"), False),
+        (WorkerCallError("partial", error_kind="invalid_action", applied_steps=1), True),
+        (WorkerCallError("unstable", error_kind="env_unstable"), True),
+        (WorkerCrashedError("lost worker"), True),
+        (TimeoutError(), True),
+    ],
+)
+def test_lease_propagates_explicit_worker_failures_to_checkout(pool, error, retire):
+    async def run():
+        request = RolloutRequest("task", 0)
+        async with pool:
+            with pytest.raises(type(error)):
+                async with pool.lease_session(request):
+                    raise error
+            async with pool.lease_session(request):
+                assert pool.summary()["boots"] == 1 + int(retire)
 
     asyncio.run(asyncio.wait_for(run(), 5))
 

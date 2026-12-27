@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+import signal
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,9 +13,9 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-from chamber.rollout.harness import HarnessError
+from chamber.rollout.harness import HarnessError, HarnessExitError, HarnessStart
 from chamber.rollout.harnesses import open_rua as rua
-from chamber.rollout.protocol import RolloutRequest, VerifyResult
+from chamber.rollout.protocol import PolicyError, RolloutRequest, VerifyResult
 from chamber.rollout.skyrl_adapter import ChamberSkycapConfig
 
 
@@ -528,6 +530,7 @@ def test_nonreplayable_host_grade_and_gateway(monkeypatch, tmp_path):
                     assert await res.json() == chat_reply()
             assert bridge.submitted is None
             worker.verify.assert_not_awaited()
+            episode.harness_exit_code = 0
 
         monkeypatch.setattr(rua, "_launch", launch)
         monkeypatch.setattr(rua, "_install", lambda runtime: Path(sys.executable))
@@ -546,6 +549,7 @@ def test_nonreplayable_host_grade_and_gateway(monkeypatch, tmp_path):
         worker.reset.assert_awaited_once()
         worker.verify.assert_awaited_once()
         assert result.submitted and result.reward == 0.75 and result.turns == 1
+        assert result.stop_reason == "complete" and result.metrics()["exit_code"] == 0
         assert not os.path.exists(result.workspace)
         assert seen[0]["messages"][0]["content"] == "one\n\ntwo"
         assert seen[0]["messages"][1]["content"][-1]["type"] == "image_url"
@@ -554,3 +558,133 @@ def test_nonreplayable_host_grade_and_gateway(monkeypatch, tmp_path):
         )
 
     asyncio.run(exercise())
+
+
+def _grade_worker():
+    obs = dict(action_dim=1, instruction="go", rgb=np.zeros((2, 2, 3), dtype=np.uint8))
+    return SimpleNamespace(
+        capabilities=SimpleNamespace(extra={"replayable": False}),
+        reset=AsyncMock(return_value=obs),
+        verify=AsyncMock(
+            return_value=VerifyResult(
+                success=True,
+                reward=0.75,
+                breakdown={"raw_score": 0.8},
+                native_scores={"placed": True},
+            )
+        ),
+    )
+
+
+@pytest.mark.parametrize("turns,grade_fails", [(0, False), (1, False), (2, False), (1, True)])
+def test_crashed_child_is_an_error_even_after_the_last_turn(
+    monkeypatch, tmp_path, turns, grade_fails
+):
+    from chamber.cli.checkpoint import Checkpoint
+    from chamber.cli.rollout import _harness_summary, _record_result
+    from chamber.scoring import read_records
+    from tests.unit.test_native_adapter import make_slider_suite
+
+    spawn = HarnessStart.spawn
+
+    async def failing_child(self, episode, python, script, **kwargs):
+        episode.turns = turns
+        episode.messages = [{"content": "private transcript"}]
+        command = "import sys; print('private log', file=sys.stderr); sys.exit(75)"
+        return await spawn(self, episode, python, "-c", command, **kwargs)
+
+    monkeypatch.setattr(rua, "_install", lambda runtime: Path(sys.executable))
+    monkeypatch.setattr(HarnessStart, "spawn", failing_child)
+    worker = _grade_worker()
+    if grade_fails:
+        worker.verify.side_effect = RuntimeError("no verdict")
+    request = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", seed=0)
+    checkpoint = Checkpoint({"out": tmp_path, "policy": "open-rua"}, [request])
+    started = time.monotonic()
+    with pytest.raises(HarnessExitError, match="exit code 75") as caught:
+        asyncio.run(
+            rua.run_open_rua_episode(
+                worker,
+                request,
+                cfg=ChamberSkycapConfig(harness="open-rua", max_turns=2),
+                model="model",
+                base_url="http://127.0.0.1/v1",
+                api_key="host-only",
+            )
+        )
+    assert worker.verify.await_count == int(turns > 0)
+    result = _record_result({"checkpoint": checkpoint}, request, None, caught.value, started)
+    summary = _harness_summary([result], 1)
+    assert summary["failed_episodes"] == 1 and summary["completed"] == 0
+    (failure,) = summary["failed"]
+    (row,) = read_records(checkpoint.path)
+    assert failure["status"] == row["status"] == "error"
+    assert row["error_type"] == "HarnessExitError"
+    assert not row["success"] and row["reward"] == 0.0 and not row["native_scores"]
+    for details in (failure["error_info"], row):
+        assert details["exit_code"] == 75
+        assert details["error_kind"] == "infra_error"
+        assert details["stop_reason"] == "harness_crash"
+        serialized = json.dumps(details)
+        for sentinel in ("private transcript", "private log", "host-only"):
+            assert sentinel not in serialized
+        if turns and not grade_fails:
+            assert details["verifier"] == {
+                "success": True,
+                "reward": 0.75,
+                "breakdown": {"raw_score": 0.8},
+                "native_scores": {"placed": True},
+            }
+        else:
+            assert "verifier" not in details
+
+
+@pytest.mark.parametrize(
+    "reason,code,error",
+    [
+        ("complete", 0, None),
+        ("max_turns", -signal.SIGUSR1, None),
+        ("max_tokens", -signal.SIGUSR1, None),
+        ("agent_timeout", -signal.SIGINT, None),
+        ("context_length", -signal.SIGINT, None),
+        ("callback_timeout", -signal.SIGINT, TimeoutError),
+        ("model_error", 1, PolicyError),
+    ],
+)
+def test_host_stops_remain_distinct_from_crashes(monkeypatch, tmp_path, reason, code, error):
+    from chamber.cli.checkpoint import _outcome
+
+    async def launch(
+        python, runtime, workspace, bridge, cfg, episode, endpoint, model, limit, startup
+    ):
+        episode.turns = cfg.max_turns
+        episode.harness_exit_code = code
+        episode.stop_reason = reason
+        if reason != "complete":
+            limit.set()
+
+    monkeypatch.setattr(rua, "_install", lambda runtime: Path(sys.executable))
+    monkeypatch.setattr(rua, "_launch", launch)
+    worker = _grade_worker()
+    run = rua.run_open_rua_episode(
+        worker,
+        RolloutRequest(tmp_path, seed=1),
+        cfg=ChamberSkycapConfig(harness="open-rua"),
+        model="model",
+        base_url="http://127.0.0.1/v1",
+        api_key=None,
+    )
+    if error is None:
+        episode = asyncio.run(run)
+        outcome = _outcome(episode, None)
+        assert episode.success and outcome["error_kind"] is None
+        worker.verify.assert_awaited_once()
+    else:
+        with pytest.raises(error) as caught:
+            asyncio.run(run)
+        assert not isinstance(caught.value, HarnessExitError)
+        outcome = _outcome(None, caught.value)
+        assert outcome["error_kind"] == "infra_error"
+        worker.verify.assert_not_awaited()
+    assert outcome["exit_code"] == code
+    assert outcome["stop_reason"] == ("max_turns" if reason == "complete" else reason)

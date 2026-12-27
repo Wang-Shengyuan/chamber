@@ -15,7 +15,7 @@ from chamber.rollout.policies import images_of, png_data_url
 from chamber.rollout.protocol import PolicyError
 from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
 from chamber.rollout.transport import post_json
-from chamber.rollout.wire import WorkerCallError
+from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
 
 @dataclass
@@ -44,6 +44,34 @@ class ToolTurnResponse:
     usage: dict = field(default_factory=dict)
     raw: Any = None
     truncated: bool = False
+
+
+@dataclass
+class _CallRecord:
+    name: str
+    arguments: str
+    reply: str | None = None
+
+
+def _validated_calls(calls: list[ToolCall], seen: dict[str, _CallRecord]) -> dict[str, ToolCall]:
+    """Check the entire turn before dispatching even its first motion."""
+    unique = {}
+    for call in calls:
+        key = call.call_id
+        if not all(isinstance(part, str) and part.strip() for part in (key, call.name)):
+            raise PolicyError("Invalid tool call ID or name")
+        try:
+            args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
+            if not isinstance(args, dict):
+                raise ValueError
+            canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (ValueError, TypeError):
+            raise PolicyError("Invalid tool call arguments") from None
+        record = seen.setdefault(key, _CallRecord(call.name, canonical))
+        if (record.name, record.arguments) != (call.name, canonical):
+            raise PolicyError("Conflicting reuse of tool call ID")
+        unique.setdefault(key, call)
+    return unique
 
 
 class ToolModelClient(Protocol):
@@ -256,6 +284,8 @@ async def _execute(call, tools, arms, obs, worker, episode):
 
 
 async def _loop(worker, obs, client, episode, cfg, budget):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + cfg.episode_timeout_s
     tools = tool_set(obs)
     schemas = [
         {
@@ -276,15 +306,21 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         }
     )
     history.append({"role": "user", "content": obs.get("instruction") or "Complete the task."})
-    seen = {}
+    seen: dict[str, _CallRecord] = {}
     refresh = True
     for _ in range(budget):
-        if refresh:
-            history.append(await asyncio.to_thread(_visual, obs, cameras))
-            bound_history_images(history, cfg.max_history_images)
-            refresh = False
-        start = time.monotonic()
-        turn = await client.turn(messages=list(history), tools=schemas, max_tokens=cfg.max_tokens)
+        try:
+            async with asyncio.timeout_at(deadline):
+                if refresh:
+                    history.append(await asyncio.to_thread(_visual, obs, cameras))
+                    bound_history_images(history, cfg.max_history_images)
+                    refresh = False
+                start = time.monotonic()
+                turn = await client.turn(
+                    messages=list(history), tools=schemas, max_tokens=cfg.max_tokens
+                )
+        except TimeoutError:
+            return "agent_timeout"
         episode.policy_sec += time.monotonic() - start
         episode.turns += 1
         episode.texts.append(turn.text)
@@ -302,10 +338,7 @@ async def _loop(worker, obs, client, episode, cfg, budget):
             episode.completion_tokens = None
         if turn.truncated:
             return "max_tokens"
-        calls = {}
-        for call in turn.tool_calls:
-            if call.call_id and call.call_id not in calls:
-                calls[call.call_id] = call
+        calls = _validated_calls(turn.tool_calls, seen)
         message = {"role": "assistant", "content": turn.text}
         history.append(message)
         if not calls:
@@ -315,16 +348,23 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         message["tool_calls"] = [call.message() for call in calls.values()]
         stop = None
         for key, call in calls.items():
-            if key in seen:
-                reply = seen[key]
-            elif stop:
-                reply = {"error": "episode ended"}
-            else:
-                reply, updated, stop = await _execute(call, tools, arms, obs, worker, episode)
-                if updated is not None:
-                    obs, refresh = updated, True
-                seen[key] = reply
-            history.append({"role": "tool", "tool_call_id": key, "content": json.dumps(reply)})
+            record = seen[key]
+            if record.reply is None:
+                if stop:
+                    reply = {"error": "episode ended"}
+                else:
+                    if loop.time() >= deadline:
+                        return "agent_timeout"
+                    # An interrupted motion has unknown progress. Propagate the timeout
+                    # to the pool instead of verifying and reusing a possibly stale wire.
+                    async with asyncio.timeout_at(deadline):
+                        reply, updated, stop = await _execute(
+                            call, tools, arms, obs, worker, episode
+                        )
+                    if updated is not None:
+                        obs, refresh = updated, True
+                record.reply = json.dumps(reply)
+            history.append({"role": "tool", "tool_call_id": key, "content": record.reply})
         if stop:
             return stop
     return "max_turns"
@@ -364,23 +404,29 @@ async def run_vlm_tools_episode(
                 semaphore=semaphore,
             )
     try:
-        obs = await worker.reset(request.seed, agent_options(request.physical_options))
+        try:
+            obs = await worker.reset(request.seed, agent_options(request.physical_options))
+        except WorkerCallError as exc:
+            if exc.retryable:
+                raise WorkerCrashedError("unexpected action rejection during reset") from exc
+            raise
         episode.reset_sec = time.monotonic() - start
         episode.reset_done_at = _now()
         episode.reset_info = dict(obs.get("info") or {})
-        try:
-            async with asyncio.timeout(cfg.episode_timeout_s):
-                episode.stop_reason = await _loop(
-                    worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
-                )
-        except TimeoutError:
-            episode.stop_reason = "agent_timeout"
+        episode.stop_reason = await _loop(
+            worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
+        )
     finally:
         if close := getattr(client, "close", None):
             await close()
     episode.agent_done_at = _now()
     start = time.monotonic()
-    verdict = await worker.verify()
+    try:
+        verdict = await worker.verify()
+    except WorkerCallError as exc:
+        if exc.retryable:
+            raise WorkerCrashedError("unexpected action rejection during verification") from exc
+        raise
     episode.verify_sec = time.monotonic() - start
     episode.finished_at = _now()
     apply_verdict(episode, verdict, cfg)

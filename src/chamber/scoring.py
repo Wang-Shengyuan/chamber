@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from chamber.sdk.subprocess_env import subprocess_env
 from chamber.spec.dataset import DatasetConfig, DatasetError, load_dataset
 from chamber.task_digest import TaskDigests
 
@@ -152,6 +153,7 @@ def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
             proc = subprocess.run(
                 [sys.executable, str(script), "-i", str(source), "-o", str(output)],
                 cwd=config.dir,
+                env=subprocess_env(),
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,

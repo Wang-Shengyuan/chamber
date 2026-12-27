@@ -476,11 +476,12 @@ def test_format_penalty_shapes_the_reward_by_the_malformed_fraction() -> None:
         ChamberSkycapConfig(format_penalty=-1.0)
 
 
-def test_world_broken_only_on_world_failures() -> None:
+def test_world_reuse_requires_an_explicit_action_rejection() -> None:
     from chamber.rollout.protocol import PolicyError
 
-    assert not world_broken(PolicyError("model down"))
-    assert not world_broken(WorkerCallError("bad action"))
+    assert world_broken(PolicyError("model down"))
+    assert world_broken(WorkerCallError("bad action"))
+    assert not world_broken(WorkerCallError("bad action", error_kind="invalid_action"))
     assert world_broken(WorkerCrashedError("rc=-9"))
     assert world_broken(TimeoutError())
     assert world_broken(asyncio.CancelledError())
@@ -586,7 +587,7 @@ def test_skycap_records_harness_exit_codes(monkeypatch):
     assert all("harness_log" not in a for a in annotations)
 
 
-def test_a_failing_model_server_masks_the_rollout_without_rebooting_the_world() -> None:
+def test_a_failing_model_server_masks_the_rollout_and_retries_with_a_fresh_world() -> None:
     def reply(trajectory: str, call: int, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return (500, {"error": "engine down"}) if trajectory == "tr1" else chat(ACTION)
 
@@ -606,10 +607,10 @@ def test_a_failing_model_server_masks_the_rollout_without_rebooting_the_world() 
 
     with MockSkycap(reply) as server:
         out, pool = run(main(server))
-    # Attempt 1 hit the 500 (PolicyError: world intact), attempt 2 trained.
+    # Attempt 1 hit the 500, attempt 2 trained on a fresh checkout.
     assert out["stop_reasons"] == ["complete"] and out["loss_masks"] == [[1, 1, 1]]
     assert out["rollout_metrics"]["generate/harbor/num_attempts"] == 2
-    assert pool.counters.restarts == 0 and pool.counters.boots == 1
+    assert pool.counters.restarts == 1 and pool.counters.boots == 2
 
 
 def test_context_length_ends_the_episode_with_reward_zero() -> None:

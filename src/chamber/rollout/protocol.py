@@ -54,8 +54,7 @@ class ModeViolationError(RolloutError):
 
 
 class PolicyError(RolloutError):
-    """The policy failed a turn (server down, bad output): the episode fails, but the
-    simulator serving it is healthy and stays warm."""
+    """The policy failed a turn, e.g. the server was down or returned invalid output."""
 
 
 def _new_id(prefix: str) -> str:

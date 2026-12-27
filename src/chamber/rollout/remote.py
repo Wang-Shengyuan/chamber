@@ -53,6 +53,7 @@ from chamber.rollout.v1 import (
 from chamber.rollout.v1 import RemoteError as RemoteError
 from chamber.rollout.warm_pool import MultiTaskWorldPool
 from chamber.rollout.worker_group import wait_cleanup
+from chamber.sdk.subprocess_env import subprocess_env
 
 
 class RemoteClient:
@@ -916,11 +917,11 @@ async def serve_rollout(config: ServerConfig):
                 world_python_map=interpreters,
                 stop_on_success=True,
             )
-    env = dict(os.environ)
-    env.pop("CHAMBER_ROLLOUT_TOKEN", None)
     pool = _worker_pool(
         list(specs.values()),
-        subprocess_worker_factory(base_env=env, private_shm=config.isolation.private_shm),
+        subprocess_worker_factory(
+            base_env=subprocess_env(), private_shm=config.isolation.private_shm
+        ),
         gpus,
         config.limits,
     )

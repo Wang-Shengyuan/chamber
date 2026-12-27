@@ -40,6 +40,7 @@ from chamber.rollout.protocol import (
     VerifyResult,
     WorkerCapabilities,
 )
+from chamber.sdk.subprocess_env import subprocess_env
 
 _LEN = struct.Struct(">I")
 MAX_HEADER = 64 * 1024 * 1024
@@ -57,6 +58,17 @@ class WorkerCrashedError(RolloutError):
     applied_steps = 0
 
 
+def _valid_progress(steps: Any, lanes: Any) -> bool:
+    return (
+        type(steps) is int
+        and steps >= 0
+        and (
+            lanes is None
+            or (isinstance(lanes, list) and all(type(n) is int and n >= 0 for n in lanes))
+        )
+    )
+
+
 class WorkerCallError(RolloutError):
     """Structured worker failure. Only pre-step validation failures are retryable."""
 
@@ -64,7 +76,7 @@ class WorkerCallError(RolloutError):
         self,
         message: str,
         *,
-        error_kind: ErrorKind = "invalid_action",
+        error_kind: ErrorKind = "env_unstable",
         remote_type: str | None = None,
         applied_steps: int = 0,
         applied_steps_by_env: list[int] | None = None,
@@ -77,15 +89,25 @@ class WorkerCallError(RolloutError):
 
     @property
     def retryable(self) -> bool:
+        lanes = self.applied_steps_by_env
         return (
             self.error_kind == "invalid_action"
+            and _valid_progress(self.applied_steps, lanes)
             and self.applied_steps == 0
-            and not any(self.applied_steps_by_env or ())
+            and not any(lanes or ())
         )
 
 
 class InvalidActionError(WorkerCallError, ValueError):
     """An invalid input detected before entering the environment."""
+
+    def __init__(self, message: str, **kwargs: Any) -> None:
+        super().__init__(message, error_kind="invalid_action", **kwargs)
+
+
+def breaks_world(exc: BaseException) -> bool:
+    """Only a confirmed pre-physics rejection leaves a failed worker safe to reuse."""
+    return not (isinstance(exc, WorkerCallError) and exc.retryable)
 
 
 # --------------------------------------------------------------------------- codec
@@ -301,8 +323,12 @@ def serve_worker(
             send({"ok": True, **reply})
         except Exception as exc:  # noqa: BLE001 - reported to the pool, which decides
             per_env = getattr(exc, "applied_steps_by_env", None)
-            if per_env is None and op == "step_batch" and "results" in reply:
-                per_env = [r["applied_steps"] for r in reply["results"]]
+            if per_env is None and op == "step_batch":
+                if "results" in reply:
+                    per_env = [r["applied_steps"] for r in reply["results"]]
+                elif isinstance(exc, InvalidActionError) and exc.retryable:
+                    # The typed preflight rejection covers the entire submitted batch.
+                    per_env = [0] * len(msg["actions"])
             send(
                 {
                     "ok": False,
@@ -420,10 +446,12 @@ class SubprocessWorldWorker(_ScalarWireOps):
         call_timeout_s: float = 120.0,
         reset_timeout_s: float | None = None,
         close_timeout_s: float = 30.0,
+        private_shm: bool = False,
     ) -> None:
         self.worker_id = worker_id
         self.command = list(command)
-        self.env = dict(env) if env is not None else None
+        self.env = subprocess_env(env) if env is not None else None
+        self.private_shm = private_shm
         self.cwd = cwd
         self.log_path = Path(log_path) if log_path else None
         self.startup_timeout_s = startup_timeout_s
@@ -447,7 +475,9 @@ class SubprocessWorldWorker(_ScalarWireOps):
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             self._log = open(self.log_path, "ab")  # noqa: SIM115 - closed in close()
-        env = dict(os.environ if self.env is None else self.env)
+        # Direct callers can pass an inherited environment, or mutate it before start.
+        # The Linux supervisor must never receive host credentials, even briefly.
+        env = subprocess_env(self.env)
         root = env.get("CHAMBER_SCRATCH_DIR") or env.get("TMPDIR")
         try:
             if root:
@@ -465,6 +495,10 @@ class SubprocessWorldWorker(_ScalarWireOps):
                 "CHAMBER_GPU_INDEX", env.get("CUDA_VISIBLE_DEVICES", "").split(",")[0] or "0"
             )
             command = self.command
+            if self.private_shm:
+                from chamber.rollout.launch import bind_bwrap_env
+
+                command = bind_bwrap_env(command, env)
             if sys.platform == "linux":
                 supervisor = Path(__file__).with_name("_supervisor.py")
                 command = [sys.executable, "-I", "-S", str(supervisor), str(os.getpid()), *command]
@@ -573,6 +607,9 @@ class SubprocessWorldWorker(_ScalarWireOps):
             rc = self._proc.returncode
             await self.kill()
             raise WorkerCrashedError(f"{self.worker_id} exited (rc={rc}); see {self.log_path}")
+        if not isinstance(reply, dict) or type(reply.get("ok")) is not bool:
+            await self.kill()
+            raise WorkerCrashedError(f"{self.worker_id}: invalid worker response status")
         if spans is not None:
             elapsed = (time.monotonic() - started) * 1000
             # Never subtract timestamps from different processes. Old workers
@@ -582,13 +619,25 @@ class SubprocessWorldWorker(_ScalarWireOps):
                 child["worker_ipc_ms"] = max(0.0, elapsed - child["worker_ms"])
                 for key, value in child.items():
                     spans[key] = spans.get(key, 0) + value
-        if not reply.pop("ok", False):
+        if not reply.pop("ok"):
+            steps = reply.get("applied_steps")
+            lanes = reply.get("applied_steps_by_env")
+            kind = reply.get("error_kind", "env_unstable")
+            rejected_batch = message.get("op") == "step_batch" and kind == "invalid_action"
+            if not _valid_progress(steps, lanes) or (
+                rejected_batch and (lanes is None or len(lanes) != len(message["actions"]))
+            ):
+                await self.kill()
+                raise WorkerCrashedError(f"{self.worker_id}: invalid worker step counts")
+            action = message.get("op") in ("step", "step_chunk", "step_batch")
+            if kind == "invalid_action" and not action:
+                kind = "env_unstable"
             raise WorkerCallError(
                 f"{self.worker_id}: {reply.get('error')}",
-                error_kind=reply.get("error_kind", "env_unstable"),
+                error_kind=kind,
                 remote_type=reply.get("error_type"),
-                applied_steps=int(reply.get("applied_steps", 0)),
-                applied_steps_by_env=reply.get("applied_steps_by_env"),
+                applied_steps=steps,
+                applied_steps_by_env=lanes,
             )
         if message.get("op") in ("reset", "reset_batch"):
             self.reset_completed = True
@@ -629,10 +678,14 @@ class SubprocessWorldWorker(_ScalarWireOps):
         if proc is not None:
             # Group membership, not the leader's exit code, determines liveness.
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
                 deadline = time.monotonic() + 1.5
+                sig: int = signal.SIGTERM
                 while time.monotonic() < deadline:
-                    os.killpg(proc.pid, 0)
+                    # macOS can report EPERM while the last group member is exiting.
+                    # Retry until ESRCH or the deadline. A denied SIGKILL still fails.
+                    with contextlib.suppress(PermissionError):
+                        os.killpg(proc.pid, sig)
+                        sig = 0
                     await asyncio.sleep(0.025)
                 os.killpg(proc.pid, signal.SIGKILL)
             # Close our pipe ends so the transport is released on this loop, not at GC.
@@ -701,6 +754,7 @@ __all__ = [
     "SubprocessWorldWorker",
     "WorkerCallError",
     "WorkerCrashedError",
+    "breaks_world",
     "decode",
     "encode",
     "pack_frame",

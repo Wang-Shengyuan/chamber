@@ -12,6 +12,7 @@ from typing import Any
 
 from chamber.gpu.pool import GpuLease, GpuPool
 from chamber.rollout.protocol import RolloutError, WorldWorker
+from chamber.sdk.subprocess_env import subprocess_env, validate_runtime_env
 from chamber.spec.resolve import AdapterWorld, EngineWorld, ExternalEFE, TaskInput, resolve_task
 
 
@@ -101,6 +102,8 @@ class WorkerSpec:
 
         task = resolve_task(task_dir)
         task_dir, runtime = task.path, task.runtime
+        validate_runtime_env(runtime)
+        validate_runtime_env(overrides)
         for key in ("graphics", "startup_timeout_s", "warm_reset"):
             if key in runtime:
                 overrides.setdefault(key, runtime[key])
@@ -192,6 +195,8 @@ class WorkerSpec:
                 "cwd": "/",
                 "sandbox": launch.sandbox,
             }
+            if "env" in overrides:
+                overrides["env"] = {**launch.env, **overrides["env"]}
         return cls(**{**fields, **overrides})
 
     @classmethod
@@ -243,7 +248,7 @@ class WorkerSpec:
             num_envs=num_envs,
             environ={},  # Merge the worker's actual environment at spawn time.
         )
-        if launch.sandbox == "local" and "env" in overrides:
+        if launch.sandbox in ("local", "bwrap") and "env" in overrides:
             overrides["env"] = {**launch.env, **overrides["env"]}
         fields: dict[str, Any] = {
             "name": name or task_dir.name,
@@ -328,7 +333,9 @@ def subprocess_worker_factory(
 
     def make(spec: WorkerSpec, lease: GpuLease, worker_id: str) -> WorldWorker:
         gpu = ",".join(str(i) for i in lease.gpu_indices)
-        env = dict(base_env if base_env is not None else os.environ)
+        # Directly constructed specs and mutable overlays also cross this boundary.
+        validate_runtime_env(vars(spec))
+        env = subprocess_env(base_env)
         if lease.gpu_indices:
             env["CUDA_VISIBLE_DEVICES"] = gpu
             env["CHAMBER_GPU_INDEX"] = gpu
@@ -346,7 +353,7 @@ def subprocess_worker_factory(
 
             overlay["PYTHONPATH"] = chamber_pythonpath(env, overlay=overlay.get("PYTHONPATH", ""))
         env.update(overlay)
-        if spec.sandbox == "local":
+        if spec.sandbox in ("local", "bwrap"):
             # Resolve optional dependencies against the worker environment before
             # exec. Setting LD_LIBRARY_PATH inside an adapter is too late for dlopen.
             from string import Template
@@ -371,11 +378,22 @@ def subprocess_worker_factory(
         if lease.gpu_indices and spec.graphics != "none":
             configure_worker_graphics(spec.graphics, env)
         command = [expand(arg, gpu, worker_id) for arg in spec.command]
+        if spec.sandbox == "bwrap":
+            from chamber.rollout.launch import bind_bwrap_env
+
+            # The private /tmp hides host scratch directories and home may be hidden.
+            inner = dict(env, HOME="/tmp", TMPDIR="/tmp", TMP="/tmp", TEMP="/tmp")
+            inner["CHAMBER_WORKER_SCRATCH"] = "/tmp"
+            inner.setdefault("XDG_CACHE_HOME", "/tmp/.cache")
+            command = bind_bwrap_env(command, inner)
         if bwrap:
+            from chamber.rollout.launch import bwrap_env_args
+
             if spec.sandbox != "local":
                 raise RolloutError("--private-shm is for local workers only")
             prefix = [
                 bwrap,
+                *bwrap_env_args(env),
                 "--unshare-user",
                 "--die-with-parent",
                 "--dev-bind",
@@ -404,6 +422,7 @@ def subprocess_worker_factory(
             log_path=log,
             startup_timeout_s=spec.startup_timeout_s,
             reset_timeout_s=spec.reset_timeout_s,
+            private_shm=private_shm,
         )
 
     return make

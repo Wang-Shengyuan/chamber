@@ -40,6 +40,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from chamber.sdk.subprocess_env import subprocess_env
+
 Role = Literal["agent", "verifier", "policy"]
 Scope = Literal["trial", "job"]
 Placement = Literal["spread", "pack"]
@@ -203,7 +205,11 @@ def _run_nvidia_smi() -> str:
         raise GpuDiscoveryError("nvidia-smi not found; pass explicit GPU devices to GpuPool")
     try:
         proc = subprocess.run(
-            [exe, *NVIDIA_SMI_QUERY[1:]], capture_output=True, text=True, timeout=30
+            [exe, *NVIDIA_SMI_QUERY[1:]],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=subprocess_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GpuDiscoveryError(f"nvidia-smi failed: {exc}") from exc

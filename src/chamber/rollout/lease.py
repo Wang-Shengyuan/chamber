@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from chamber.rollout.coalescing import Checkout, EpisodePool
 from chamber.rollout.protocol import RolloutRequest, StepResult, VerifyResult
+from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 from chamber.rollout.worker_group import wait_cleanup
 
 if TYPE_CHECKING:
@@ -76,10 +77,20 @@ class WorldSession:
 async def lease_session(
     pool: "WarmWorldPool | MultiTaskWorldPool", request: RolloutRequest
 ) -> AsyncIterator[WorldSession]:
+    caller_error = None
     async with EpisodePool(pool).checkout(request, scalar_only=True) as checkout:
         obs = await checkout.worker.reset(request.seed, request.physical_options)
         session = WorldSession(checkout, obs)
         try:
             yield session
+        except (WorkerCallError, WorkerCrashedError, OSError):
+            # Keep explicit worker and transport failures on the common health path.
+            raise
+        except Exception as exc:
+            # All operations go through _operation, which already recorded any wire
+            # failure. A caller abort between operations leaves no outstanding call.
+            caller_error = exc
         finally:
             await session._close()
+    if caller_error is not None:
+        raise caller_error

@@ -16,7 +16,7 @@ from chamber.rollout.harnesses import DIRECT_HARNESSES, HARNESSES, Harness, cont
 from chamber.rollout.policies import images_of, parse_action_text, png_data_url, split_reasoning
 from chamber.rollout.protocol import PolicyError, RolloutRequest, StepResult
 from chamber.rollout.transport import PostJson, _is_context_length, post_json
-from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, step_timings
+from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, breaks_world, step_timings
 from chamber.rollout.worker_group import wait_cleanup
 
 _CLOSE_TIMEOUT_S = 5.0
@@ -223,7 +223,7 @@ class EpisodeResult:
     reset_done_at: _dt.datetime | None = None
     agent_done_at: _dt.datetime | None = None
     finished_at: _dt.datetime | None = None
-    # Track 1 (`harness="mini-swe-agent"`) only.
+    # Harness subprocesses only.
     harness_exit_code: int | None = None
     harness_log: str = ""
     submitted: bool = False
@@ -260,6 +260,7 @@ class EpisodeResult:
             "format_errors": self.format_errors,
             "sim_steps": self.sim_steps,
             "stop_reason": self.stop_reason,
+            **({"exit_code": self.harness_exit_code} if self.harness_exit_code is not None else {}),
             **({"raw_score": self.breakdown["raw_score"]} if "raw_score" in self.breakdown else {}),
             **({"native_scores": self.native_scores} if self.native_scores else {}),
         }
@@ -603,14 +604,5 @@ def _reply(body: Any) -> tuple[str, str]:
     return str(text), reasoning
 
 
-def world_broken(exc: BaseException) -> bool:
-    """Whether a failed episode's warm world must be torn down and replaced.
-
-    Retire interrupted calls and infrastructure failures. Caller and policy errors
-    leave the worker available for a fresh reset."""
-    if isinstance(exc, WorkerCallError):
-        return not exc.retryable
-    return isinstance(exc, (WorkerCrashedError, asyncio.CancelledError, OSError))
-
-
+world_broken = breaks_world
 RemoteRolloutConfig = EpisodeConfig

@@ -196,7 +196,7 @@ def test_eval_workers_are_scalar(tmp_path, lifecycle):
     manifest.write_text(manifest.read_text().replace("max_envs=2\n", ""))
     dataset = tmp_path / "dataset.toml"
     dataset.write_text(dataset.read_text().replace("max_envs=4", "max_envs=8"))
-    config = RolloutJobConfig(mode="eval", eval_lifecycle=lifecycle, num_envs=8)
+    config = RolloutJobConfig(mode="eval", eval_lifecycle=lifecycle, num_envs=8, sandbox="local")
     opts = config.rollout_opts(tmp_path, world_mode=config.mode)
     specs = _world_specs([task], opts)
     assert specs[0].max_envs == 8

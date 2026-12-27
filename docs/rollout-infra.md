@@ -582,10 +582,10 @@ interpreter, against a pristine input copy made after the agent is gone; then th
 workspace is deleted.
 
 ```bash
-# Build tasks need an OpenAI-compatible endpoint (harness_bin / harness_version /
-# episode_timeout_s come from a -c job config).
+# mini-swe-agent uses the OpenAI-compatible API base, including /v1.
+# Set harness_bin, harness_version and episode_timeout_s in a -c job config.
 uv run chamber run -p benchmarks/cadquery/flange-mount --mode rl -k 4 \
-  --agent openai-vlm --policy-url http://localhost:8000/v1 --model qwen
+  --agent mini-swe-agent --policy-url http://localhost:8000/v1 --model qwen
 ```
 
 ### 4.5 `--mode rl --env blsc` and upstream EFE task dirs
@@ -606,10 +606,13 @@ name) and lowers it to a `kind = "world"` launch: `chamber.rollout.workers.efe` 
 `docker run -i --network none` of the task's image (`$CHAMBER_EFE_IMAGE` >
 `[environment] docker_image` > the `FROM` of `environment/Dockerfile`).
 
+`openai-vlm` appends `/v1/chat/completions` to the server root. Set `POLICY_HOST`
+to a hostname or IP address reachable from the VM.
+
 ```bash
 uv run chamber run -p benchmarks/libero-spatial/spatial-0 --mode rl --env blsc \
-  --agent openai-vlm --policy-url http://<reachable-host>:8000/v1 --model qwen -k 8 \
-  --blsc-model 5090 --blsc-max-minutes 60 --blsc-forward-env OPENAI_API_KEY
+  --agent openai-vlm --policy-url "http://$POLICY_HOST:8000" --model qwen -k 8 \
+  --blsc-model 5090 --blsc-max-minutes 60
 uv run chamber run -p /path/to/efe/tasks/metaworldplus-assembly-i00-privileged \
   --mode rl --print-config
 ```

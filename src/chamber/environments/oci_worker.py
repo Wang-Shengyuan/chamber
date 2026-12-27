@@ -18,6 +18,7 @@ from chamber.rollout.launch import (
     chamber_package_dir,
 )
 from chamber.rollout.protocol import RolloutError
+from chamber.sdk.subprocess_env import subprocess_env, validate_env_keys, validate_runtime_env
 from chamber.spec.dataset import DATASET_FILE, load_dataset
 from chamber.spec.runtime_spec import asset_env_var, asset_mount_path, store_path
 
@@ -72,7 +73,9 @@ def _libraries():
         Path("/usr/lib"),
     ]
     if ldconfig := shutil.which("ldconfig"):
-        for line in subprocess.check_output([ldconfig, "-p"], text=True).splitlines():
+        for line in subprocess.check_output(
+            [ldconfig, "-p"], text=True, env=subprocess_env()
+        ).splitlines():
             name, sep, target = line.strip().partition(" => ")
             if sep and _LIBRARY.fullmatch(name.split()[0]) and "libc6," in name:
                 dirs.append(Path(target).parent)
@@ -126,6 +129,8 @@ def _assets(root, env, binds, mounts):
     if not (root / DATASET_FILE).exists():
         return
     for asset in load_dataset(root / DATASET_FILE).assets:
+        key = asset_env_var(asset.name)
+        validate_env_keys((key,), "asset mount")
         for part in (asset.name, asset.version):
             if part in {".", ".."} or "/" in part:
                 raise ValueError(f"Invalid asset path component {part!r}")
@@ -143,10 +148,12 @@ def _assets(root, env, binds, mounts):
         ):
             raise ValueError(f"Invalid asset mount for {asset.name}")
         binds.append((str(src.resolve(strict=True)), dest))
-        env[asset_env_var(asset.name)] = dest
+        env[key] = dest
 
 
 def native_oci_worker_launch(*, task, config, env, gpus, unshare_net, worker_args):
+    validate_env_keys(env, "worker env")
+    validate_runtime_env(task.runtime)
     deps = task.meta.world.deps
     if not deps or not deps.docker_image:
         raise ValueError("OCI workers require world.deps.docker_image")
@@ -191,7 +198,7 @@ def native_oci_worker_launch(*, task, config, env, gpus, unshare_net, worker_arg
         NVIDIA_VISIBLE_DEVICES="{gpu}" if gpus else "",
         CHAMBER_GPU_INDEX="{gpu}" if gpus else "",
     )
-    inner.pop("CHAMBER_ROLLOUT_TOKEN", None)
+    inner = subprocess_env(inner)
     devices = []
     if gpus:
         devices = ["/dev/nvidia{gpu}", *(d for d in NVIDIA_CONTROL_NODES if Path(d).exists())]

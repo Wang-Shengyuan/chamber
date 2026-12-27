@@ -15,8 +15,8 @@
   the leased `/dev/nvidia{gpu}` (plus the control nodes), a private `/tmp` and PID
   namespace (plus `--unshare-net` in `eval`), `--die-with-parent`, Chamber at
   `/chamber/py` and the task at `/chamber/task`, both read-only. `{gpu}` / `{worker_id}`
-  are expanded per worker by `subprocess_worker_factory`. `sandbox="auto"` is `bwrap`
-  when it works on this host (Linux with user namespaces), else `local`. In `local` mode
+  are expanded per worker by `subprocess_worker_factory`. `sandbox="auto"` requires `bwrap`
+  in eval, and can fall back to `local` in trusted RL. In `local` mode
   every run gets its own scratch root (`$TMPDIR/chamber-rollout/<run id>`), so concurrent
   runs never collide.
 """
@@ -35,6 +35,7 @@ from typing import Literal
 
 from chamber.rollout.protocol import RolloutError
 from chamber.rollout.task_env import ENGINE_VENV_PREFIX, ENGINE_VENV_ROOT_ENV, venv_slug
+from chamber.sdk.subprocess_env import subprocess_env, validate_env_keys
 
 Sandbox = Literal["auto", "bwrap", "local"]
 SANDBOXES: tuple[str, ...] = ("auto", "bwrap", "local")
@@ -79,7 +80,7 @@ def engine_python(
     environ: Mapping[str, str] | None = None,
 ) -> str:
     """The engine's Python executable (see the module docstring)."""
-    env = os.environ if environ is None else environ
+    env = subprocess_env(environ)
     raw = str(explicit) if explicit else env.get(ENGINE_VENV_PREFIX + venv_slug(venv))
     if not raw and env.get(ENGINE_VENV_ROOT_ENV):
         candidate = Path(env[ENGINE_VENV_ROOT_ENV]) / venv / "bin" / "python"
@@ -108,6 +109,14 @@ def _proc_args(proc_mode: ProcMode) -> list[str]:
     return ["--proc", "/proc"] if proc_mode == "mount" else ["--ro-bind", "/proc", "/proc"]
 
 
+def bwrap_env_args(env: Mapping[str, str]) -> list[str]:
+    """Reset the inner environment even when an outer launcher adds variables."""
+    args = ["--clearenv"]
+    for key, value in sorted(subprocess_env(env).items()):
+        args.extend(("--setenv", key, value))
+    return args
+
+
 @functools.cache
 def bwrap_proc_mode(bwrap: str | None = None, *, unshare_net: bool = False) -> ProcMode | None:
     """The `/proc` strategy under which the real worker layout starts here, else None.
@@ -120,13 +129,15 @@ def bwrap_proc_mode(bwrap: str | None = None, *, unshare_net: bool = False) -> P
     exe = bwrap or shutil.which("bwrap")
     if exe is None or not sys.platform.startswith("linux"):
         return None
-    base = [exe, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid"]
+    env = subprocess_env()
+    base = [exe, *bwrap_env_args({"PATH": os.defpath}), "--die-with-parent", "--new-session"]
+    base += ["--unshare-user", "--unshare-pid"]
     base += ["--unshare-ipc", *(["--unshare-net"] if unshare_net else [])]
     base += ["--tmpfs", "/", *_root_entries(), "--dev", "/dev"]
     for mode in ("mount", "bind"):
         try:
             probe = [*base, *_proc_args(mode), "--chdir", "/", "true"]
-            if subprocess.run(probe, capture_output=True, timeout=10).returncode == 0:
+            if subprocess.run(probe, env=env, capture_output=True, timeout=10).returncode == 0:
                 return mode
         except subprocess.TimeoutExpired:
             continue
@@ -137,7 +148,8 @@ def bwrap_proc_mode(bwrap: str | None = None, *, unshare_net: bool = False) -> P
 
 def bwrap_usable(bwrap: str | None = None, *, unshare_net: bool = False) -> bool:
     """Whether the worker `bwrap` sandbox starts on this host (Linux, user namespaces)."""
-    return bwrap_proc_mode(bwrap, unshare_net=unshare_net) is not None
+    mode = bwrap_proc_mode(bwrap, unshare_net=unshare_net)
+    return mode == "mount" if unshare_net else mode is not None
 
 
 def resolve_sandbox(sandbox: str) -> Literal["bwrap", "local"]:
@@ -205,16 +217,30 @@ def bwrap_argv(
     bwrap: str = "bwrap",
     ro_paths: Sequence[str] = (),
     gpu: str = "{gpu}",
-    proc_mode: ProcMode = "mount",
+    proc_mode: ProcMode | None = "mount",
     python: str | os.PathLike[str] | None = None,
     unshare_net: bool = False,
+    allow_shared_proc: bool = False,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """The `bwrap` prefix of a sandboxed worker (the worker argv follows it).
 
     `proc_mode` is `bwrap_proc_mode()`'s probe result; `python` (the engine interpreter)
     gets its prefix bound read-only when it lives under `/home` or `/root`."""
+    if proc_mode not in ("mount", "bind"):
+        raise RolloutError(
+            "bwrap requires working user namespaces and /proc. "
+            "Use an explicit local sandbox only for trusted tasks."
+        )
+    if unshare_net and proc_mode != "mount" and not allow_shared_proc:
+        raise RolloutError(
+            "eval bwrap sandbox refused host-shared /proc (bind mode): same-UID "
+            "/proc/<pid>/root and /proc/<pid>/environ expose hidden host paths and tokens. "
+            "Run on a host that allows a private /proc or use --env docker."
+        )
     args = [
         bwrap,
+        *bwrap_env_args({"PATH": os.defpath, **(env or {})}),
         "--die-with-parent",
         "--new-session",
         "--unshare-user",
@@ -241,7 +267,17 @@ def bwrap_argv(
     args += ["--ro-bind", str(task_dir), SANDBOX_TASK]
     for path in ro_paths:
         args += ["--ro-bind", path, path]
-    return [*args, "--chdir", "/"]
+    return [*args, "--chdir", "/", "--"]
+
+
+def bind_bwrap_env(command: list[str], env: Mapping[str, str]) -> list[str]:
+    """Replace just the recipe's leading environment options after lease binding."""
+    if command[1:2] != ["--clearenv"]:
+        raise RolloutError("bwrap worker recipe is missing --clearenv")
+    end = 2
+    while command[end : end + 1] == ["--setenv"]:
+        end += 3
+    return [command[0], *bwrap_env_args({"PATH": os.defpath, **env}), *command[end:]]
 
 
 @dataclass(frozen=True)
@@ -277,7 +313,7 @@ def worker_launch(
     with `unshare_net=True` (eval), host-shared `/proc` (`bind` mode) is refused unless
     `allow_shared_proc=True` because same-UID `/proc/<pid>/root` and `/proc/<pid>/environ`
     can reach hidden host paths and tokens."""
-    mode = resolve_sandbox(sandbox)
+    mode = resolve_sandbox("bwrap" if sandbox == "auto" and unshare_net else sandbox)
     python = engine_python(venv, explicit=engine_python_path)
     package = chamber_package_dir()
     task_arg = SANDBOX_TASK if mode == "bwrap" else str(task_dir)
@@ -300,25 +336,10 @@ def worker_launch(
     from chamber.spec.runtime_spec import asset_env_var
 
     env |= {asset_env_var(name): path for name, path in (assets or {}).items()}
+    validate_env_keys(env, "world env")
     if mode == "bwrap":
         exe = shutil.which("bwrap") or "bwrap"
         detected = bwrap_proc_mode(exe, unshare_net=True) if unshare_net else bwrap_proc_mode(exe)
-        if unshare_net and detected == "bind" and not allow_shared_proc:
-            raise RolloutError(
-                "eval bwrap sandbox refused host-shared /proc (bind mode): same-UID "
-                "/proc/<pid>/root and /proc/<pid>/environ expose hidden host paths and tokens. "
-                "Run on a host/pod that allows `--proc /proc`, use `--env docker`, or pass "
-                "allow_shared_proc=True for trusted dev runs."
-            )
-        prefix = bwrap_argv(
-            package_dir=package,
-            task_dir=task_dir,
-            bwrap=exe,
-            ro_paths=sorted(set((assets or {}).values())),
-            proc_mode=detected or "mount",
-            python=python,
-            unshare_net=unshare_net,
-        )
         env |= {
             "PYTHONPATH": SANDBOX_PY,
             "CHAMBER_TASK_WORLD_DIR": f"{SANDBOX_TASK}/world",
@@ -326,6 +347,17 @@ def worker_launch(
             # The sandbox shows one GPU node, which CUDA enumerates as device 0.
             "CUDA_VISIBLE_DEVICES": "0",
         }
+        prefix = bwrap_argv(
+            package_dir=package,
+            task_dir=task_dir,
+            bwrap=exe,
+            ro_paths=sorted(set((assets or {}).values())),
+            proc_mode=detected,
+            python=python,
+            unshare_net=unshare_net,
+            allow_shared_proc=allow_shared_proc,
+            env=env,
+        )
         return WorkerLaunch((*prefix, *worker), env, mode)
     # One scratch root per run: concurrent runs on a host never share `env0/artifacts`.
     run_id = uuid.uuid4().hex[:12]

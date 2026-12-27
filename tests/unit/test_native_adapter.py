@@ -692,7 +692,7 @@ def test_shared_file_adapter_suite_chamber_run_rl_and_eval(
     ev = runner.invoke(
         app,
         ["run", "-d", "slider-suite", "--mode", "eval", "-k", "1", "-o", str(jobs),
-         "--job-name", "ev"],
+         "--job-name", "ev", "--env", "local"],
     )  # fmt: skip
     assert ev.exit_code == 0, ev.output
     ev_stats = json.loads((jobs / "ev" / "stats.json").read_text())["stats"]

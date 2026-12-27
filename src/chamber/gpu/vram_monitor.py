@@ -22,6 +22,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from chamber.sdk.subprocess_env import subprocess_env
+
 VRAM_QUERY = [
     "nvidia-smi",
     "--query-gpu=index,memory.used,memory.total,utilization.gpu",
@@ -59,7 +61,9 @@ def run_vram_query() -> str:
     exe = shutil.which("nvidia-smi")
     if exe is None:
         raise FileNotFoundError("nvidia-smi not found")
-    proc = subprocess.run([exe, *VRAM_QUERY[1:]], capture_output=True, text=True, timeout=10)
+    proc = subprocess.run(
+        [exe, *VRAM_QUERY[1:]], capture_output=True, text=True, timeout=10, env=subprocess_env()
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"nvidia-smi failed (rc={proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout

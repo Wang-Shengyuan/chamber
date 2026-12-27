@@ -341,10 +341,15 @@ def _declare_image(task):
 def test_serve_worker_is_node_owned(tmp_path, monkeypatch, registered_world, sandbox):
     _declare_image(registered_world)
     monkeypatch.setenv("CHAMBER_ROLLOUT_TOKEN", "host-only")
+    monkeypatch.setenv("OPENAI_API_KEY", "model-marker")
+    monkeypatch.setenv("CHAMBER_POLICY_API_KEY", "service-marker")
+    monkeypatch.setenv("CHAMBER_ASSET_MODELS", "/models")
     if sandbox == "oci":
         monkeypatch.setenv("CHAMBER_WORLD_PYTHON_MAP", "unused in OCI")
         (tmp_path / "config.json").write_text(
-            json.dumps({"config": {"Env": ["CHAMBER_ROLLOUT_TOKEN=image-value"]}})
+            json.dumps(
+                {"config": {"Env": ["CHAMBER_ROLLOUT_TOKEN=image-value", "AWS_REGION=marker"]}}
+            )
         )
     server = AsyncMock(side_effect=OSError("stop before bind"))
     monkeypatch.setattr(asyncio, "start_server", server)
@@ -378,6 +383,9 @@ def test_serve_worker_is_node_owned(tmp_path, monkeypatch, registered_world, san
     worker = pool.factory(pool.spec, GpuLease("id", "t", "agent", (3,), 2), "worker")
     assert "CHAMBER_ROLLOUT_TOKEN" not in worker.env
     assert "CHAMBER_ROLLOUT_TOKEN" not in worker.command
+    assert "marker" not in repr((worker.env, worker.command))
+    assert "image-value" not in repr(worker.command)
+    assert worker.env["CHAMBER_ASSET_MODELS"] == "/models"
     assert worker.env["CHAMBER_GPU_INDEX"] == "3"
     if sandbox == "oci":
         assert pool.spec.world_python is None

@@ -1130,7 +1130,7 @@ def _run_native_eval(
     kernel with configurable reuse (no network for sandboxed
     workers): `-a` is a rollout policy (default `random`), `-k` the episodes per task,
     `--env docker` the task's `world.deps.docker_image`, `--env bwrap` the bwrap sandbox
-    where it works (else the local interpreter)."""
+    with private procfs, and `--env local` the trusted host interpreter."""
     from chamber.cli.rollout import run_rollout_job
 
     if not skip_lint:
@@ -1145,8 +1145,6 @@ def _run_native_eval(
 
 
 def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJobConfig:
-    from chamber.rollout.launch import bwrap_usable
-
     policy = cfg.agent or cfg.policy
     if policy not in POLICIES:
         raise typer.BadParameter(
@@ -1156,10 +1154,15 @@ def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJob
     if cfg.env in CLOUD_ENVIRONMENTS:
         _fail(f"native adapter eval runs on this host; --env {cfg.env} is not supported for them")
     sandbox = cfg.sandbox
+    if (
+        _explicit(ctx, "env")
+        and _explicit(ctx, "sandbox")
+        and "bwrap" in (cfg.env, sandbox)
+        and sandbox not in ("auto", cfg.env)
+    ):
+        raise typer.BadParameter("Conflicting --env and --sandbox settings for bwrap evaluation")
     if _explicit(ctx, "env") or sandbox == "auto":
         sandbox = cfg.env
-        if sandbox not in ("docker", "oci", "local"):
-            sandbox = "bwrap" if bwrap_usable(unshare_net=True) else "local"
     name = cfg.job_name
     out = cfg.out
     if not out or (not cfg.resume and not _explicit(ctx, "out") and _explicit(ctx, "jobs_dir")):

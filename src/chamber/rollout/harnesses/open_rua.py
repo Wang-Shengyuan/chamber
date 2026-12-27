@@ -893,8 +893,6 @@ async def _launch(
         stream.seek(max(0, log.stat().st_size - LOG_TAIL_BYTES))
         tail = stream.read().decode(errors="replace")
         episode.harness_log = tail.replace(bridge.token, "***").replace(endpoint, "***")
-    if episode.stop_reason == "complete" and episode.turns >= cfg.max_turns:
-        episode.stop_reason = "max_turns"
 
 
 async def run_open_rua_episode(
@@ -902,9 +900,15 @@ async def run_open_rua_episode(
 ):
     from chamber.rollout.chamber_session import connect
     from chamber.rollout.episode import EpisodeResult
-    from chamber.rollout.harness import HarnessError, HarnessStart, _now
+    from chamber.rollout.harness import (
+        HarnessCallbackTimeoutError,
+        HarnessError,
+        HarnessExitError,
+        HarnessModelError,
+        HarnessStart,
+        _now,
+    )
     from chamber.rollout.harnesses.session import finish_session
-    from chamber.rollout.protocol import PolicyError
     from chamber.rollout.session_bridge import WarmWorldBridge, agent_options
     from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
@@ -960,10 +964,31 @@ async def run_open_rua_episode(
     if bridge.crash:
         raise WorkerCrashedError(str(bridge.crash)) from bridge.crash
     if episode.stop_reason == "callback_timeout":
-        raise TimeoutError("Open-RUA callback timed out")
+        raise HarnessCallbackTimeoutError("Open-RUA callback timed out", episode)
     if episode.stop_reason == "model_error":
-        raise PolicyError("Open-RUA model request failed")
-    if not episode.turns and episode.stop_reason != "context_length":
+        raise HarnessModelError("Open-RUA model request failed", episode)
+    # Only the gateway or host timer may justify interrupting a running child.
+    # Reaching the last turn alone cannot explain a non-zero exit.
+    host_stop = episode.stop_reason in (
+        "max_turns",
+        "max_tokens",
+        "agent_timeout",
+        "context_length",
+    )
+    if episode.harness_exit_code not in (None, 0) and not host_stop:
+        episode.stop_reason = "harness_crash"
+    elif episode.stop_reason == "complete" and episode.turns >= cfg.max_turns:
+        episode.stop_reason = "max_turns"
+    if episode.stop_reason == "harness_crash":
+        message = f"Open-RUA exited unexpectedly (exit code {episode.harness_exit_code})"
+        if not episode.turns:
+            raise HarnessExitError(message, episode)
+        try:
+            await finish_session(episode, bridge, worker, cfg, start)
+        except Exception as exc:
+            raise HarnessExitError(message, episode) from exc
+        raise HarnessExitError(message, episode, verified=True)
+    if not episode.turns and episode.stop_reason not in ("context_length", "agent_timeout"):
         raise HarnessError("Open-RUA produced no model calls")
     return await finish_session(episode, bridge, worker, cfg, start)
 

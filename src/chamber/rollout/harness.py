@@ -149,7 +149,46 @@ MULTIMODAL_REGEX = (
 
 
 class HarnessError(PolicyError):
-    """The coding harness failed (install, launch): the warm world is intact."""
+    """The coding harness failed during installation, launch or execution."""
+
+
+class HarnessFailure(Exception):
+    """Public process diagnostics, without the agent log, messages or credentials."""
+
+    error_kind = "infra_error"
+
+    def __init__(self, message: str, episode: EpisodeResult, *, verified: bool = False):
+        super().__init__(message)
+        self.exit_code = episode.harness_exit_code
+        self.stop_reason = episode.stop_reason
+        self.verifier = None
+        if verified:
+            self.verifier = {
+                "success": episode.success,
+                "reward": episode.reward,
+                "breakdown": episode.breakdown,
+                "native_scores": episode.native_scores,
+            }
+
+    def diagnostics(self) -> dict[str, Any]:
+        return {
+            "error_kind": self.error_kind,
+            "stop_reason": self.stop_reason,
+            "exit_code": self.exit_code,
+            **({"verifier": self.verifier} if self.verifier is not None else {}),
+        }
+
+
+class HarnessExitError(HarnessFailure, HarnessError):
+    """The child exited unexpectedly, possibly after a verified submission."""
+
+
+class HarnessModelError(HarnessFailure, PolicyError):
+    """The host rejected or failed a model request."""
+
+
+class HarnessCallbackTimeoutError(HarnessFailure, TimeoutError):
+    """The model callback timed out before grading."""
 
 
 # --------------------------------------------------------------------------- install

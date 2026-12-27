@@ -61,25 +61,7 @@ from chamber.rollout.protocol import (
     is_batched,
 )
 from chamber.rollout.warm_pool import MultiTaskWorldPool, WarmWorldPool, WorkerSlot, task_key
-from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
-
-# Episode failures that leave the world healthy and in sync: it stays warm.
-_WORLD_INTACT = (PolicyError, ValueError)
-
-
-def breaks_world(exc: BaseException) -> bool:
-    """Whether a failed episode's world must be torn down and replaced.
-
-    A crashed / desynced worker (`WorkerCrashedError`), a timeout, an OS error and any
-    interruption (cancellation) do; a policy error, an op the live worker rejected
-    (`WorkerCallError`) or a bad value (`ValueError`) do not. Anything else does, to be
-    safe."""
-    if isinstance(exc, WorkerCallError):
-        return not exc.retryable
-    if isinstance(exc, WorkerCrashedError | TimeoutError | OSError):
-        return True
-    return not isinstance(exc, _WORLD_INTACT)
-
+from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, breaks_world
 
 # --------------------------------------------------------------------------- micro-batcher
 
@@ -644,7 +626,7 @@ class AsyncRolloutPool:
             )
         except PolicyError:
             raise
-        except Exception as exc:  # The world is fine; only this turn's policy call failed.
+        except Exception as exc:
             raise PolicyError(f"{type(exc).__name__}: {exc}") from exc
         return resp, time.monotonic() - t0
 

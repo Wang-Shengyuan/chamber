@@ -427,9 +427,13 @@ def _episode_requests(task_dirs: list[str], opts: dict[str, Any]) -> list[Any]:
 def _record_result(opts, request, episode, error: BaseException | None, started):
     result = {"request": request, "episode": episode, "error": None}
     if error is not None:
+        from chamber.rollout.harness import HarnessFailure
+
         kind, message = type(error).__name__, str(error)
         result["error"] = f"{kind}: {message}"
         result["error_info"] = {"type": kind, "message": message}
+        if isinstance(error, HarnessFailure):
+            result["error_info"].update(error.diagnostics())
     if checkpoint := opts.get("checkpoint"):
         checkpoint.record(request, episode, error, time.monotonic() - started)
     return result
@@ -578,9 +582,8 @@ async def run_world_harness_rollout(
     task_dirs: list[Path], opts: dict[str, Any], *, install: Any = None
 ) -> dict[str, Any]:
     """Run one agent or direct VLM session per worker lease."""
-    from chamber.rollout.episode import run_episode
+    from chamber.rollout.episode import run_episode, world_broken
     from chamber.rollout.scheduler import execution_order
-    from chamber.rollout.wire import WorkerCrashedError
 
     cfg = _harness_cfg(opts)
     base_url = _harness_endpoint(opts, f"-a {cfg.harness} world episodes")
@@ -632,10 +635,8 @@ async def run_world_harness_rollout(
                             slot.worker, request, cfg=cfg, harness_install=install, **endpoint
                         )
             broken = False
-        except WorkerCrashedError as exc:  # The world died: the pool replaces the worker.
-            error = exc
-        except Exception as exc:  # noqa: BLE001 - a harness failure leaves the world intact
-            broken, error = False, exc
+        except Exception as exc:  # noqa: BLE001 - report one failed episode and keep running
+            broken, error = world_broken(exc), exc
         except BaseException as exc:
             if slot is not None:
                 await worlds.release(slot, broken=True)

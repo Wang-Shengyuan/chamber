@@ -4,11 +4,14 @@ import asyncio
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -55,6 +58,7 @@ from chamber.rollout.wire import (
     WorkerCrashedError,
     decode,
     encode,
+    pack_frame,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -811,8 +815,7 @@ def test_stream_raises_when_every_lane_dies_before_all_trajectories_arrive() -> 
     asyncio.run(main())
 
 
-def test_policy_errors_and_rejected_ops_keep_the_warm_world() -> None:
-    """P1-1: only crash-class failures reboot a simulator."""
+def test_only_confirmed_action_rejections_keep_the_warm_world() -> None:
 
     class Picky(FakeWorld):
         async def reset(self, seed: int, options: Any = None) -> dict[str, Any]:
@@ -821,7 +824,7 @@ def test_policy_errors_and_rejected_ops_keep_the_warm_world() -> None:
 
         async def step_chunk(self, actions: Any) -> StepResult:
             if self.seed == 1:
-                raise WorkerCallError(f"{self.worker_id}: ValueError: bad action dim")
+                raise WorkerCallError("bad action dim", error_kind="invalid_action")
             if self.seed == 2:
                 raise ValueError("action out of range")
             return await super().step_chunk(actions)
@@ -845,17 +848,106 @@ def test_policy_errors_and_rejected_ops_keep_the_warm_world() -> None:
         assert errors[3].startswith("PolicyError: ConnectionError")
         for i, traj in enumerate(trajs):
             assert traj.reset_info == {"requested_seed": i, "scene_seed": i + 1}
-        assert stats.worker_restarts == 0 and pool.counters.boots == 1
-        assert {t.worker_id for t in trajs if t.error is None} == {"fake-w1"}
+        assert stats.worker_restarts == 2 and pool.counters.boots == 3
+        assert {t.worker_id for t in trajs if t.error is None} == {"fake-w1", "fake-w3"}
 
     asyncio.run(main())
 
 
 def test_breaks_world_classifies_failures() -> None:
-    for exc in (WorkerCrashedError("x"), TimeoutError(), OSError(), asyncio.CancelledError()):
+    for exc in (
+        WorkerCrashedError("x"),
+        TimeoutError(),
+        OSError(),
+        asyncio.CancelledError(),
+        PolicyError("x"),
+        WorkerCallError("x"),
+        ValueError("x"),
+    ):
         assert breaks_world(exc), exc
-    for exc in (PolicyError("x"), WorkerCallError("x"), ValueError("x")):
-        assert not breaks_world(exc), exc
+    assert not breaks_world(WorkerCallError("x", error_kind="invalid_action"))
+
+
+def test_direct_checkout_applies_the_same_reuse_rule():
+    async def run():
+        async with make_pool(size=1) as pool:
+            with pytest.raises(WorkerCallError):
+                async with pool.checkout() as first:
+                    raise WorkerCallError("bad action", error_kind="invalid_action")
+            with pytest.raises(WorkerCallError):
+                async with pool.checkout() as second:
+                    assert first is second
+                    raise WorkerCallError(
+                        "interrupted", error_kind="invalid_action", applied_steps=1
+                    )
+            async with pool.checkout() as third:
+                assert third is not first and first.retired
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"ok": 0},
+        {"applied_steps": False},
+        {"applied_steps": "0"},
+        {"applied_steps": -1},
+        {"applied_steps_by_env": None},
+        {"applied_steps_by_env": [0]},
+        {"applied_steps_by_env": [0, False]},
+    ],
+)
+def test_wire_rejects_unconfirmed_batch_progress(fields):
+    async def run():
+        worker = SubprocessWorldWorker("batch", [])
+        stream = asyncio.StreamReader()
+        reply = dict(
+            ok=False, error_kind="invalid_action", applied_steps=0, applied_steps_by_env=[0, 0]
+        )
+        stream.feed_data(pack_frame(reply | fields))
+        worker._proc = SimpleNamespace(
+            returncode=None,
+            stdin=SimpleNamespace(write=lambda data: None, drain=AsyncMock()),
+            stdout=stream,
+        )
+        worker.kill = AsyncMock()
+        with pytest.raises(WorkerCrashedError) as caught:
+            await worker.step_batch([[1], [2]])
+        assert breaks_world(caught.value)
+        worker.kill.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_batch_preflight_rejection_confirms_every_lane_and_keeps_process():
+    script = """
+import time
+from chamber.rollout.wire import InvalidActionError, serve_worker
+class World:
+    def step_batch(self, actions):
+        raise InvalidActionError("bad shape")
+    def close(self):
+        pass
+caps = {"vectorized": True, "num_envs": 2}
+serve_worker(World(), capabilities=caps, boot_started=time.monotonic())
+"""
+
+    async def run():
+        worker = SubprocessWorldWorker(
+            "batch", [sys.executable, "-c", script], env={"PYTHONPATH": str(REPO / "src")}
+        )
+        await worker.start()
+        try:
+            for _ in range(2):
+                with pytest.raises(WorkerCallError) as caught:
+                    await worker.step_batch([[1], [2]])
+                assert caught.value.applied_steps_by_env == [0, 0]
+                assert not breaks_world(caught.value) and worker.alive
+        finally:
+            await worker.close()
+
+    asyncio.run(run())
 
 
 def test_cancelled_lane_releases_its_world_as_broken() -> None:
@@ -902,6 +994,33 @@ def _slow_worker(wid: str, log_dir: Path) -> SubprocessWorldWorker:
     env = {**os.environ, "PYTHONPATH": str(REPO / "src")}
     cmd = [sys.executable, "-c", SLOW_WORKER]
     return SubprocessWorldWorker(wid, cmd, env=env, log_path=log_dir / f"{wid}.log")
+
+
+def test_worker_teardown_retries_transient_group_permission_errors(monkeypatch):
+    signals = []
+
+    def killpg(pid, sig):
+        assert pid == 123
+        signals.append(sig)
+        if len(signals) in (1, 3):
+            raise PermissionError
+        if len(signals) == 4:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", killpg)
+
+    async def run():
+        worker = SubprocessWorldWorker("exiting", [])
+        proc = SimpleNamespace(
+            pid=123, returncode=-signal.SIGTERM, stdin=None, stdout=None, wait=AsyncMock()
+        )
+        worker._proc = proc
+        await worker.kill()
+        assert signals == [signal.SIGTERM, signal.SIGTERM, 0, 0]
+        proc.wait.assert_awaited_once()
+        assert worker._proc is None
+
+    asyncio.run(run())
 
 
 def test_cancel_mid_step_kills_the_worker_so_no_reply_goes_stale(tmp_path: Path) -> None:
@@ -984,12 +1103,12 @@ def test_poisoned_world_recycles_on_reset_error_and_repeated_call_errors() -> No
     class StickyStepBrokenWorld(FakeWorld):
         async def step(self, action: Any) -> StepResult:
             if self.worker_id.endswith("-w1"):
-                raise WorkerCallError("CUDA illegal memory access on step")
+                raise WorkerCallError("bad action", error_kind="invalid_action")
             return await super().step(action)
 
         async def step_chunk(self, actions: Any) -> StepResult:
             if self.worker_id.endswith("-w1"):
-                raise WorkerCallError("CUDA illegal memory access on step")
+                raise WorkerCallError("bad action", error_kind="invalid_action")
             return await super().step_chunk(actions)
 
     async def main() -> None:

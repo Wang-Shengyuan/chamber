@@ -2,22 +2,37 @@
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
 
+from chamber.cli import rollout
 from chamber.cli.checkpoint import Checkpoint
 from chamber.cli.rollout import _harness_cfg
 from chamber.cli.run_config import RolloutJobConfig
 from chamber.rollout.adapters.worker import AdapterHandler
-from chamber.rollout.episode import EpisodeConfig, count_images
+from chamber.rollout.episode import EpisodeConfig, count_images, world_broken
 from chamber.rollout.geometry import calibrated_cameras, inspect_depth
 from chamber.rollout.harnesses import run_agent_episode, vlm_tools
 from chamber.rollout.harnesses.vlm_tools import ToolCall, ToolTurnResponse, tool_set
-from chamber.rollout.protocol import RolloutRequest, StepResult, VerifyResult
-from chamber.rollout.wire import InvalidActionError
+from chamber.rollout.protocol import (
+    PolicyError,
+    RolloutRequest,
+    StepResult,
+    VerifyResult,
+    WorkerCapabilities,
+)
+from chamber.rollout.scheduler import breaks_world
+from chamber.rollout.wire import (
+    InvalidActionError,
+    SubprocessWorldWorker,
+    WorkerCallError,
+    WorkerCrashedError,
+)
 from chamber.scoring import read_records, score_runs
 from tests.unit.test_native_adapter import make_slider_suite
+from tests.unit.test_rollout_pool import make_pool
 from tests.unit.test_scoring import dataset, invoke
 
 
@@ -236,7 +251,108 @@ def test_chat_transport_and_malformed_retry(monkeypatch):
     assert ep.rejected_actions == 1 and ep.sim_steps == 0 and ep.completion_tokens == 14
 
 
-def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
+def _scripted(worker, *turns):
+    client = AsyncMock()
+    client.turn.side_effect = [ToolTurnResponse(calls) for calls in turns]
+    return asyncio.run(
+        run_agent_episode(
+            worker, RolloutRequest("task", 0), cfg=EpisodeConfig(harness="vlm-tools"), client=client
+        )
+    )
+
+
+def test_chat_replay_uses_canonical_arguments_and_cached_reply():
+    worker = Worker()
+    args = {"position": [1, 2, 3], "quaternion": [1, 0, 0, 0]}
+    first = ToolCall("motion", "move_eef", args)
+    replay = ToolCall("motion", "move_eef", json.dumps(dict(reversed(args.items())), indent=2))
+    episode = _scripted(worker, [first, replay], [replay, ToolCall("end", "finish", {})])
+    replies = [m["content"] for m in episode.messages if m.get("tool_call_id") == "motion"]
+    assert replies == [json.dumps({"applied_steps": 1})] * 2
+    assert episode.sim_steps == 1 and len(worker.handler.adapter.calls) == 1
+
+
+@pytest.mark.parametrize("cross_turn", [False, True])
+@pytest.mark.parametrize(
+    "conflict", [ToolCall("a", "wait_steps", {"steps": 2}), ToolCall("a", "finish", {"steps": 1})]
+)
+def test_conflicts_reject_whole_turn_before_it_moves(cross_turn, conflict):
+    worker = Worker()
+    original = ToolCall("a", "wait_steps", {"steps": 1})
+    other = ToolCall("b", "wait_steps", {"steps": 4})
+    turns = [[original], [other, conflict]] if cross_turn else [[other, original, conflict]]
+    with pytest.raises(PolicyError, match="Conflicting reuse"):
+        _scripted(worker, *turns)
+    assert len(worker.handler.adapter.calls) == int(cross_turn)
+    assert worker.handler.steps == int(cross_turn)
+
+
+@pytest.mark.parametrize(
+    ("error", "broken"),
+    [
+        (InvalidActionError("unreachable"), False),
+        (WorkerCallError("zero", error_kind="invalid_action", applied_steps_by_env=[0, 0]), False),
+        (WorkerCallError("unstable", error_kind="env_unstable"), True),
+        (WorkerCallError("partial", error_kind="invalid_action", applied_steps=1), True),
+        (WorkerCallError("lane", error_kind="invalid_action", applied_steps_by_env=[0, 1]), True),
+        (WorkerCallError("unknown"), True),
+        (WorkerCrashedError("desync"), True),
+        (TimeoutError("interrupted motion"), True),
+        (RuntimeError("unknown state"), True),
+    ],
+)
+def test_cli_tool_worker_health_and_replacement(tmp_path, monkeypatch, error, broken):
+    assert breaks_world(error) is world_broken(error) is broken
+    used = []
+
+    class MotionWorker(Worker):
+        capabilities = WorkerCapabilities()
+        boot_sec = 0.0
+
+        def __init__(self, spec, lease, worker_id):
+            super().__init__()
+            self.worker_id = worker_id
+
+        async def start(self):
+            pass
+
+        async def close(self):
+            pass
+
+        async def step(self, action):
+            used.append(self.worker_id)
+            if len(used) == 1:
+                raise error
+            return await super().step(action)
+
+    async def motion(self, **kwargs):
+        return ToolTurnResponse([ToolCall("a", "wait_steps", {"steps": 1})])
+
+    task = make_slider_suite(tmp_path) / "slide-a"
+    pool = make_pool(size=1, factory=MotionWorker)
+    release = AsyncMock(wraps=pool.release)
+    monkeypatch.setattr(pool, "release", release)
+    monkeypatch.setattr(rollout, "_world_pool", lambda *_: pool)
+    monkeypatch.setattr(vlm_tools.ChatTools, "turn", motion)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("CHAMBER_POLICY_API_KEY", raising=False)
+    opts = RolloutJobConfig(
+        agent="vlm-tools",
+        policy_url="http://offline/v1",
+        max_turns=1,
+        export_atif=False,
+        sandbox="local",
+        eval_lifecycle="warm",
+        episodes=2,
+    ).rollout_opts(tmp_path, world_mode="eval")
+    result = asyncio.run(rollout.run_world_harness_rollout([task], opts))
+    assert [call.kwargs["broken"] for call in release.await_args_list] == [broken, False]
+    assert result["failed_count"] == int(broken)
+    assert result["pool"]["restarts"] == int(broken)
+    assert len(used) == 2 and (used[0] != used[1]) is broken
+
+
+def _tool_suite(tmp_path):
     suite = dataset(tmp_path)
     with (suite / "adapter.py").open("a") as stream:
         stream.write("""
@@ -248,6 +364,10 @@ class ToolSlider(Slider):
         return ["move_eef","wait_steps"]
 
     def execute_command(self,name,args,limit):
+        if name == "wait_steps":
+            if args["steps"] == 1:
+                return  # The adapter made no motion and rejects the request.
+            raise RuntimeError("simulator failed")
         assert name == "move_eef"
         self.x = args["arms"]["arm"]["position"][0]
         yield {"proprio":[self.x]}, 0, False, False, {}
@@ -255,6 +375,47 @@ class ToolSlider(Slider):
 def make_world(**kwargs):
     return ToolSlider(**kwargs)
 """)
+    return suite
+
+
+def test_cli_warm_process_survives_rejection_but_not_unstable_motion(tmp_path, monkeypatch):
+    suite = _tool_suite(tmp_path)
+    commands = iter(
+        [
+            ToolCall("reject", "wait_steps", {"steps": 1}),
+            ToolCall("end", "finish", {}),
+            ToolCall("fail", "wait_steps", {"steps": 2}),
+            ToolCall("move", "move_eef", {"position": [0.5, 0, 0], "quaternion": [1, 0, 0, 0]}),
+            ToolCall("end", "finish", {}),
+        ]
+    )
+    step = SubprocessWorldWorker.step
+    pids = []
+
+    async def capture(self, action):
+        pids.append(self.pid)
+        return await step(self, action)
+
+    async def scripted(self, **kwargs):
+        return ToolTurnResponse([next(commands)])
+
+    monkeypatch.setattr(SubprocessWorldWorker, "step", capture)
+    monkeypatch.setattr(vlm_tools.ChatTools, "turn", scripted)
+    out = tmp_path / "warm"
+    invoke(
+        "run", "-p", suite / "slide-a", "--env", "local", "--eval-lifecycle", "warm",
+        "--workers", "1", "-k", "3", "-a", "vlm-tools", "--policy-url", "http://offline/v1",
+        "--out", out,
+    )  # fmt: skip
+    rows = list(read_records(out / "episodes.jsonl"))
+    assert [row["status"] for row in rows] == ["ok", "error", "ok"]
+    assert rows[0]["sim_steps"] == 0 and rows[1]["error_kind"] == "env_unstable"
+    assert rows[2]["success"] and rows[2]["sim_steps"] == 1
+    assert len(pids) == 3 and pids[0] == pids[1] != pids[2]
+
+
+def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
+    suite = _tool_suite(tmp_path)
     script = iter(
         [
             ToolCall("move", "move_eef", {"position": [0.5, 0, 0], "quaternion": [1, 0, 0, 0]}),
