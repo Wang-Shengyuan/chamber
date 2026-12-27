@@ -125,7 +125,8 @@ def _capture_error_usage(payload: bytes, progress: RequestProgress) -> None:
         progress.capture_usage(json.loads(text))
         return
     data: list[str] = []
-    for line in [*text.splitlines(), ""]:
+    # WHATWG EventSource splits only on CRLF, CR, or LF (never Unicode U+2028/U+2029).
+    for line in [*re.split(r"\r\n|\r|\n", text), ""]:
         if line == "":
             if data:
                 chunk = "\n".join(data).strip()
