@@ -76,8 +76,13 @@ def shard_tasks(tasks: list[Path], shard: str | None) -> list[Path]:
     """Stripe the resolved inventory before scheduling or sampling."""
     if shard is None:
         return tasks
+    from chamber.cli.task_sources import TaskSelection, unique_tasks
+
     index, total = parse_shard(shard)
-    return sorted(tasks, key=lambda path: path.resolve().as_posix())[index::total]
+    if isinstance(tasks, TaskSelection) or all((t / "task.toml").is_file() for t in tasks):
+        return unique_tasks(tasks).shard(index, total)
+    # Also support callers striping an inventory of names before materialization.
+    return sorted(tasks)[index::total]
 
 
 @dataclass

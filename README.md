@@ -79,6 +79,20 @@ requested benchmark and shared files under `~/.cache/chamber/` (override with
 A dataset version selects a manifest. New downloads follow the Hub's default
 branch unless the registry pins `git_commit_id`.
 
+Overlapping Hub suites run each task once. Chamber uses the first selected
+copy and sorts by repository, checked-out commit, repository-relative path
+and effective settings before sharding. Reordering suites or moving the cache
+keeps shard membership unchanged. Conflicting settings for the same task at
+the same commit stop the run. Use `-k` or GRPO groups for repeated samples.
+
+Inspect `plan.task_sources` in `chamber run --print-config` or `task_sources`
+in a native rollout's `manifest.json` and `stats.json`. For a cached Hub task,
+`selected_by` lists the matching suites, `dataset` identifies the effective
+dataset, and `checkout` names the suite that supplied the copy. `path` is
+relative to the checkout. `requested_revision` records a registry pin and
+`commit` records the observed revision, if known. `task_variant` keeps
+same-named tasks distinct across shards without changing `task_id`.
+
 ### Resuming and scoring runs
 
 For native evaluation and warm-pool jobs, `--out DIR` selects the run
@@ -92,8 +106,9 @@ GRPO siblings retain their own sample indices.
 coverage, duplicate counts and the completed-only success rate.
 `metric.json` contains the summary's `official_score`. To merge shards
 offline, use `chamber score DIR1 DIR2 --dataset PATH --out merged.json --json`.
-Later directories take precedence. Use a local dataset directory, manifest
-or installed name with an optional version. Only use trusted datasets.
+Later directories take precedence. Score different dataset commits separately.
+Use a trusted local dataset directory, manifest or installed name with
+an optional version.
 Declaring `metric_script = "metric.py"` in `[dataset]` runs that file
 with the host Python interpreter and `-i INPUT.jsonl -o OUTPUT.json`.
 The input contains one normalized record per trial. The script must write

@@ -17,12 +17,17 @@ from typer.testing import CliRunner
 from chamber import __version__
 from chamber import registry as hub
 from chamber.cli.checkpoint import Checkpoint
-from chamber.cli.main import app
+from chamber.cli.main import app, resolve_tasks
+from chamber.cli.rollout import _episode_requests
+from chamber.cli.run_config import shard_tasks
+from chamber.cli.task_sources import task_sources
 from chamber.datasets import DatasetError, DatasetRegistry, load_dataset, resolve_dataset
 from chamber.registry import HubClient, HubError, HubRegistry
 from chamber.rollout.adapters import adapter_file
 from chamber.rollout.adapters.task import native_world_config
+from chamber.rollout.episode import EpisodeResult
 from chamber.rollout.protocol import RolloutRequest
+from chamber.scoring import score_runs
 from tests.unit.test_native_adapter import SUITE_ADAPTER, make_slider_suite, write_native_task
 
 runner = CliRunner()
@@ -91,7 +96,9 @@ def test_release_catalog_pinning_and_manifest_resume(tmp_path):
     requests = [RolloutRequest(suite / "slide-a", 1)]
     Checkpoint(opts, requests)
     plan = json.loads((tmp_path / "manifest.json").read_text())
-    assert plan["chamber_version"] == __version__ and plan["dataset_commit"] == first
+    assert plan["chamber_version"] == __version__ and plan["dataset_commit"] is None
+    (source,) = plan["task_sources"].values()
+    assert source["requested_revision"] == first and source["commit"] is None
     Checkpoint(dict(opts, resume=True), requests)
     (root / "registry.toml").write_text(url + f'commit = "{second}"\n')
     assert runner.invoke(app, args).exit_code == 0
@@ -303,6 +310,164 @@ def test_remote_catalog_sparse_suite_and_standalone(tmp_path: Path, monkeypatch)
         adapter = adapter_file(cfg["adapter"], Path(cfg["task_dir"]), Path(cfg["root"]))
         assert adapter.is_file() and adapter.read_text() == SUITE_ADAPTER
 
+    # Use the two real checkouts directly. A bundled libero-spatial takes
+    # precedence over registry names in an editable install.
+    full, subset = client.resolve("libero"), client.resolve("libero-spatial")
+    selected = resolve_tasks([full, subset])
+    assert [task.name for task in selected] == ["goal", "spatial"]
+    (task,) = resolve_tasks([subset, full], task_names=["spatial"])
+    assert task_sources([task])[str(task)]["path"] == "libero/tasks/spatial/spatial"
+
+
+@needs_git
+def test_overlapping_checkouts_before_sharding_and_sampling(tmp_path):
+    bare, first, second = hub_git_repo(tmp_path)
+    entry = dict(git_url=bare.as_uri(), path="benchmarks/slider-suite")
+    reg = write_registry(
+        tmp_path / "catalog",
+        [
+            dict(entry, name="full", git_commit_id="main"),
+            dict(entry, name="copy", git_commit_id=second),
+            dict(entry, name="older", git_commit_id=first),
+        ],
+    )
+
+    def select(*names):
+        return resolve_tasks(datasets=list(names), registry=str(reg))
+
+    full, copy = select("full"), select("copy")
+    assert full != copy
+    assert select("full", "copy") == full
+    assert select("copy", "full") == copy
+    assert select("full", "older") == full + select("older")
+    tasks = select("full", "copy")
+    assert [len(shard_tasks(tasks, f"{i}/2")) for i in range(2)] == [1, 1]
+    opts = dict(seed=0, episodes=2, groups=1, group_size=3)
+    assert len(_episode_requests(list(map(str, tasks)), opts)) == 2 * (2 + 3)
+
+    # A local change to one effective task must not silently disappear.
+    path = copy[0] / "task.toml"
+    path.write_text(path.read_text().replace("max_steps = 8", "max_steps = 9"))
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "-d",
+            "full",
+            "-d",
+            "copy",
+            "--registry",
+            str(reg),
+            "--shard",
+            "1/2",
+            "--print-config",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "conflicting effective task configuration" in result.output
+    assert "benchmarks/slider-suite/slide-a" in result.output
+
+
+@needs_git
+def test_two_commits_resume_independently_but_cannot_be_scored_together(tmp_path):
+    bare, first, second = hub_git_repo(tmp_path)
+    entry = dict(git_url=bare.as_uri(), path="benchmarks/slider-suite")
+    reg = write_registry(
+        tmp_path / "catalog",
+        [
+            dict(entry, name="old", git_commit_id=first),
+            dict(entry, name="current", git_commit_id="main"),
+        ],
+    )
+    tasks = resolve_tasks(datasets=["old", "current"], registry=str(reg), task_names=["slide-a"])
+    requests = [RolloutRequest(task, 0) for task in tasks]
+    a, b = requests
+    journal = Checkpoint({"out": tmp_path}, requests)
+    journal.record(a, EpisodeResult(success=True), None, 1)
+    journal.record(b, None, "stopped", 1)
+    with pytest.raises(ValueError, match="different dataset commits"):
+        score_runs([tmp_path])
+    retry = Checkpoint({"out": tmp_path, "resume": True}, requests)
+    assert not retry.pending(a) and retry.pending(b)
+    retry.record(b, EpisodeResult(success=True), None, 1)
+    assert {item["task_id"] for item in journal.tasks.values()} == {"hub/slide-a"}
+    assert len({item["task_variant"] for item in journal.tasks.values()}) == 2
+    sources = list(journal.task_sources.values())
+    assert [s["commit"] for s in sources] == [first, second]
+    assert [s["requested_revision"] for s in sources] == [first, "main"]
+
+    # Each shard may see just one version. Re-reading one shard is still a retry.
+    shards = []
+    for index, req in enumerate(requests):
+        out = tmp_path / str(index)
+        out.mkdir()
+        shard = Checkpoint({"out": out}, [req])
+        shard.record(req, EpisodeResult(success=index == 0), None, 1)
+        shards.append(out)
+    with pytest.raises(ValueError, match="Score each dataset commit separately"):
+        score_runs(shards)
+    merged = score_runs([shards[0], shards[0]])
+    assert merged["total_episodes"] == 1 and merged["success_rate"] == 1
+    assert merged["coverage"]["duplicates"] == 1
+
+
+def test_task_sources_require_valid_markers_and_omit_credentials(tmp_path):
+    def cached(name, url):
+        entry = hub.RegistryDatasetEntry(name=name, git_url=url)
+        root = hub.default_cache_dir() / "datasets" / entry.cache_key()
+        root.mkdir(parents=True)
+        marker = root / hub.MARKER_FILE
+        marker.write_text(json.dumps(dict(entry.model_dump(), commit="a" * 40)))
+        return make_slider_suite(root) / "slide-a", marker
+
+    a, _ = cached("a", "https://user:secret@example.org/one.git?token=secret#secret")
+    copy, _ = cached("again", "https://example.org/one.git")
+    b, marker = cached("b", "https://example.org/two.git")
+    local = make_slider_suite(tmp_path) / "slide-a"
+    shutil.copy(marker, local.parent / hub.MARKER_FILE)
+    assert resolve_tasks([a, b, copy, local, local]) == [a, b, local]
+    sources = task_sources([a, b, local])
+    assert sources[str(a)]["repository"] == "https://example.org/one.git"
+    assert sources[str(a)]["task_variant"] == task_sources([copy])[str(copy)]["task_variant"]
+    assert "secret" not in json.dumps(sources)
+    assert sources[str(local)]["kind"] == "local"
+    marker.write_text('{"commit": "main"}')
+    assert task_sources([b])[str(b)] == {"kind": "unknown", "commit": None}
+
+
+@needs_git
+def test_stats_use_prelaunch_revision_even_if_cache_changes(tmp_path, monkeypatch):
+    bare, first, second = hub_git_repo(tmp_path)
+    reg = write_registry(
+        tmp_path / "catalog",
+        [dict(name="slider-suite", git_url=bare.as_uri(), path="benchmarks/slider-suite")],
+    )
+    client = HubClient(reg)
+    marker = client.cache_path(client.entry("slider-suite")) / hub.MARKER_FILE
+    out = tmp_path / "out"
+    args = [
+        "run", "-d", "slider-suite", "--registry", str(reg), "--out", str(out),
+        "--mode", "eval", "--env", "local", "-a", "random", "--gpu-vram-gb", "8",
+    ]  # fmt: skip
+    plan = runner.invoke(app, [*args, "--print-config"])
+    assert plan.exit_code == 0, plan.output
+    sources = json.loads(plan.output)["plan"]["task_sources"]
+    assert len(sources) == 2
+    assert all(s["commit"] == second and s["requested_revision"] is None for s in sources.values())
+
+    async def refresh_during_run(tasks, opts):
+        marker.write_text(json.dumps(dict(json.loads(marker.read_text()), commit=first)))
+        for task in tasks:
+            req = RolloutRequest(task, opts["seed"])
+            opts["checkpoint"].record(req, EpisodeResult(success=True), None, 1)
+        return {"stats": {}}
+
+    monkeypatch.setattr("chamber.cli.rollout.run_world_rollout", refresh_during_run)
+    run = runner.invoke(app, args)
+    assert run.exit_code == 0, run.output
+    assert json.loads((out / "stats.json").read_text())["task_sources"] == sources
+    assert {s["commit"] for s in task_sources(map(Path, sources)).values()} == {first}
+
 
 @needs_git
 def test_git_entry_pinned_sparse_checkout_and_cache_reuse(tmp_path: Path, monkeypatch) -> None:
@@ -337,6 +502,22 @@ def test_git_entry_pinned_sparse_checkout_and_cache_reuse(tmp_path: Path, monkey
     assert HubClient(reg).resolve("slider-suite@1.0") == v1  # Cache hit, zero git calls.
     config = resolve_dataset("slider-suite@1.0", registry=str(reg))
     assert [d.name for d in config.all_task_dirs()] == ["slide-a", "slide-b"]
+
+    # A pre-variant checkpoint must remain resumable with its original journal keys.
+    req = RolloutRequest(v1 / "slide-a", 0)
+    journal = Checkpoint({"out": tmp_path}, [req])
+    journal.record(req, EpisodeResult(success=True), None, 1)
+    manifest = tmp_path / "manifest.json"
+    plan = json.loads(manifest.read_text())
+    row = json.loads(journal.path.read_text())
+    assert plan["episodes"][0].pop("task_variant") == row.pop("task_variant")
+    plan.pop("task_sources")
+    row.pop("dataset_commit")
+    manifest.write_text(json.dumps(plan))
+    journal.path.write_text(json.dumps(row) + "\n")
+    resumed = Checkpoint({"out": tmp_path, "resume": True}, [req])
+    assert not resumed.pending(req)
+    assert score_runs([tmp_path])["total_episodes"] == 1
 
 
 # --------------------------------------------------------------------------- CLI
@@ -383,6 +564,12 @@ def test_cli_datasets_list_pull_info_and_run_print_config(tmp_path: Path) -> Non
     assert payload["config"]["registry"] == str(reg)
     tasks = payload["plan"]["tasks"]
     assert [Path(t["task"]).name for t in tasks] == ["slide-a", "slide-b"]
+    sources = payload["plan"]["task_sources"]
+    assert list(sources) == [t["task"] for t in tasks]
+    source = sources[tasks[0]["task"]]
+    assert source["dataset"] == "slider-suite@1.0"
+    assert source["requested_revision"] == source["commit"] == first
+    assert source["path"] == "benchmarks/slider-suite/slide-a"
     assert all(t["external"] == "native" and t["warm_reset"] for t in tasks)
     assert tasks[0]["command"][1:3] == ["-m", "chamber.rollout.adapters.worker"]
     missing = runner.invoke(app, ["datasets", "pull", "nope", "--registry", str(reg)])

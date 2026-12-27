@@ -127,10 +127,13 @@ async def run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, 
 
 async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str, Any]:
     from chamber.cli.checkpoint import Checkpoint
+    from chamber.cli.task_sources import unique_tasks
+    from chamber.registry import public_metadata
     from chamber.rollout.task_env import load_task_launch
     from chamber.scoring import score_runs
 
     # Validate the entire selection before starting any worker or building images.
+    task_dirs = unique_tasks(task_dirs, registry=opts.get("registry"))
     if opts.get("all_episodes"):
         for task in task_dirs:
             _episode_count(task, opts)
@@ -139,7 +142,7 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     launches = {task: load_task_launch(task) for task in task_dirs}
     opts = {"seed": 0, "episodes": None, "groups": None, **opts}
     planned = _episode_requests([str(t) for t in task_dirs], opts)
-    checkpoint = opts["checkpoint"] = Checkpoint(opts, planned)
+    checkpoint = opts["checkpoint"] = Checkpoint({**opts, "selection": task_dirs}, planned)
     pending = {Path(req.task_dir) for req in planned if checkpoint.pending(req)}
     task_dirs = [t for t in task_dirs if t in pending]
     for task, launch in launches.items():
@@ -177,9 +180,13 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
         (out / f"{name}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     if not pending and (out / "stats.json").is_file():
         payload = json.loads((out / "stats.json").read_text())
+    payload["task_sources"] = checkpoint.task_sources
+    payload["dataset"] = checkpoint.context["dataset"]
+    payload["dataset_commit"] = checkpoint.dataset_commit
     payload["official_score"] = summary["official_score"]
     payload["coverage"] = summary["coverage"]
     payload["warnings"] = summary["warnings"]
+    payload = public_metadata(payload)
     (out / "stats.json").write_text(json.dumps(payload, indent=2, default=str) + "\n")
     return payload
 

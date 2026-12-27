@@ -50,6 +50,14 @@ class DatasetError(LookupError):
     """A dataset is unknown, malformed or selects no task."""
 
 
+def check_suite_directory(path: Path) -> None:
+    if path.is_file():
+        raise DatasetError(
+            f"{path}: expected a directory, found a regular file. "
+            "Check out the suite with POSIX symlinks enabled on Linux, macOS or WSL2."
+        )
+
+
 class DatasetConfig(BaseModel):
     """The `[dataset]` table of one `dataset.toml` (plus where it was found)."""
 
@@ -116,6 +124,12 @@ class DatasetConfig(BaseModel):
         """Every task dir the `tasks` patterns select, in pattern order (deduplicated)."""
         out: list[Path] = []
         for pattern in self.tasks:
+            prefix = self.dir
+            for part in Path(pattern).parts:
+                if any(char in part for char in "*?["):
+                    break
+                prefix /= part
+                check_suite_directory(prefix)
             matches = sorted(self.dir.glob(pattern))
             for match in matches:
                 if (match / "task.toml").is_file() and match not in out:

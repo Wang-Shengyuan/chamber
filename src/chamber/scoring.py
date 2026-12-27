@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -14,9 +15,9 @@ from chamber.spec.dataset import DatasetConfig, DatasetError, load_dataset
 Row = dict[str, Any]
 
 
-def episode_key(row: Row) -> tuple[str, int, int | None]:
+def episode_key(row: Row) -> tuple[str, int, int | None, str | None]:
     # Intentional GRPO siblings share a scene, but are distinct samples.
-    return row["task_id"], row["seed"], row.get("group_index")
+    return row["task_id"], row["seed"], row.get("group_index"), row.get("task_variant")
 
 
 def read_records(path: Path) -> Iterable[Row]:
@@ -107,34 +108,73 @@ def _dataset(value: str | Path) -> DatasetConfig:
     return _local_dataset(str(value))
 
 
+def _index_episodes(plans: list[Row], records: list[Row]) -> tuple[dict, dict]:
+    """Resolve legacy keys before applying last-record-wins, in either merge order."""
+    variants = defaultdict(set)
+    for row in chain(plans, records):
+        if variant := row.get("task_variant"):
+            variants[row["task_id"]].add(variant)
+
+    def index(rows):
+        result = {}
+        for row in rows:
+            task_id = row["task_id"]
+            if row.get("task_variant") is None and (matches := variants.get(task_id)):
+                if len(matches) > 1:
+                    raise ValueError(
+                        f"ambiguous legacy episode for {task_id!r}: multiple task variants. "
+                        "Score the legacy run separately."
+                    )
+                row = {**row, "task_variant": next(iter(matches))}
+            result[episode_key(row)] = row
+        return result
+
+    return index(plans), index(records)
+
+
 def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | None = None) -> Row:
     """Merge in argument and file order. Count unrecorded planned trials as zeros."""
-    plans, records = {}, {}
+    planned, recorded = [], []
     warnings = []
-    duplicates = 0
     identities = defaultdict(set)
     refs = set()
+    commits = set()
+
+    def check_commit(row):
+        if commit := row.get("dataset_commit") or row.get("commit"):
+            commits.add(commit)
+            if len(commits) > 1:
+                raise ValueError(
+                    f"cannot merge runs with different dataset commits: {sorted(commits)}. "
+                    "Score each dataset commit separately."
+                )
+
     for root in map(Path, run_dirs):
         manifest, journal = root / "manifest.json", root / "episodes.jsonl"
         if manifest.exists():
             doc = json.loads(manifest.read_text())
+            check_commit(doc)
+            for source in doc.get("task_sources", {}).values():
+                check_commit(source)
             for field in ("dataset", "model", "harness", "protocol_version"):
                 if doc.get(field):
                     identities[field].add(doc[field])
             for item in doc.get("episodes", doc.get("items", [])):
-                plans[episode_key(item)] = item
+                check_commit(item)
+                planned.append(item)
         if not journal.exists() and manifest.exists():
             continue
         for row in read_records(journal):
             if row.get("dataset"):
                 refs.add(row["dataset"])
-            key = episode_key(row)
-            duplicates += key in records
-            records[key] = row
+            check_commit(row)
+            recorded.append(row)
     for field, values in identities.items():
         if len(values) > 1:
             raise ValueError(f"cannot merge runs with different {field}: {sorted(values)}")
 
+    plans, records = _index_episodes(planned, recorded)
+    duplicates = len(recorded) - len(records)
     if dataset is not None and not isinstance(dataset, DatasetConfig):
         dataset = _dataset(dataset)
     if not identities["dataset"] and len(refs) == 1:
@@ -185,7 +225,7 @@ def score_runs(run_dirs: Iterable[Path], dataset: DatasetConfig | str | Path | N
         "failed": failed,
         "missing": missing,
         "duplicates": duplicates,
-        "unique_tasks": len(counts),
+        "unique_tasks": len({(r["task_id"], r.get("task_variant")) for r in rows}),
         "episodes_per_task": dict(counts),
     }
     return {**summary, "coverage": coverage, "warnings": warnings, "official_score": official}

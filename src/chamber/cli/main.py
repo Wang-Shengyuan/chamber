@@ -37,6 +37,7 @@ from chamber.cli.run_config import (
 )
 from chamber.cli.tunnel import tunnel_app
 from chamber.generate.cli import generate_app, validate_scene_command
+from chamber.registry import public_metadata
 from chamber.spec.resolve import AdapterWorld, resolution_scope, resolve_task
 
 app = typer.Typer(
@@ -336,16 +337,25 @@ def resolve_tasks(
     dataset's tasks. A `-d` name not found locally falls back to the hub `registry`
     (else `$CHAMBER_REGISTRY`, then the public Hub).
     """
+    from chamber.cli.task_sources import unique_tasks
     from chamber.datasets import DATASET_FILE, DatasetError, DatasetRegistry, load_dataset
     from chamber.spec.dataset import _matches, filter_tags
 
     out: list[Path] = []
+    selectors: dict[Path, list[str]] = {}
+
+    def add_suite(dirs: list[Path], ref: str) -> None:
+        for task in map(Path.resolve, dirs):
+            selectors.setdefault(task, []).append(ref)
+            out.append(task)
+
     explicit = [*(paths or []), *(path_opts or [])]
     for path in map(Path, explicit):
         suite = path if path.name == DATASET_FILE else path / DATASET_FILE
         if suite.is_file() and not (path / "task.toml").is_file():
             try:
-                out += load_dataset(suite).task_dirs(task_names)
+                config = load_dataset(suite)
+                add_suite(config.task_dirs(task_names), config.ref)
             except DatasetError as exc:
                 _fail(str(exc))
             continue
@@ -357,16 +367,16 @@ def resolve_tasks(
         found = DatasetRegistry(registry=registry)
         for ref in datasets:
             try:
-                out += found.task_dirs(ref, task_names)
+                add_suite(found.task_dirs(ref, task_names), ref)
             except DatasetError as exc:
                 _fail(str(exc))
-    out = filter_tags(out, tags or ())
-    if not out:
-        _fail("no task selected: pass task paths, -p <task> or -d <dataset> (and check -t)")
-    unique: dict[Path, Path] = {}
-    for task in out:
-        unique.setdefault(task.resolve(), task)
-    return list(unique.values())
+    try:
+        out = filter_tags(out, tags or ())
+        if not out:
+            _fail("no task selected: pass task paths, -p <task> or -d <dataset> (and check -t)")
+        return unique_tasks(out, selectors=selectors, registry=registry)
+    except (DatasetError, ValueError, OSError) as exc:
+        _fail(str(exc))
 
 
 @tasks_app.command("check")
@@ -972,7 +982,8 @@ def _print_run_config(ctx: typer.Context, cfg: RolloutJobConfig) -> None:
         plan = rollout_plan(tasks, config=cfg) if tasks or cfg.shard else None
     except (ValueError, RuntimeError, OSError) as exc:
         _fail(f"rollout plan failed: {exc}")
-    typer.echo(json.dumps({"config": cfg.to_dict(), "plan": plan}, indent=2, default=str))
+    report = public_metadata({"config": cfg.to_dict(), "plan": plan})
+    typer.echo(json.dumps(report, indent=2, default=str))
 
 
 def _run_rl(
@@ -1923,9 +1934,9 @@ def _dataset_info(name: str, registry: str | None, tags: list[str] | None) -> No
 
     try:
         config = DatasetRegistry(registry=registry).resolve(name)
+        dirs = config.task_dirs(tags=tags or ())
     except DatasetError as exc:
         _fail(str(exc))
-    dirs = config.task_dirs(tags=tags or ())
     data = config.summary() | {"n_tasks": len(dirs), "task_dirs": [str(d) for d in dirs]}
     typer.echo(json.dumps(data, indent=2))
 
@@ -1973,9 +1984,10 @@ def datasets_pull(
         entry = hub.entry(name)
         path = hub.pull(entry, force=force)
         config = hub_dataset(hub, name)
+        count = len(config.all_task_dirs())
     except (HubError, DatasetError) as exc:
         _fail(str(exc))
-    typer.echo(f"{entry.ref}\t{path}\ttasks={len(config.all_task_dirs())}")
+    typer.echo(f"{entry.ref}\t{path}\ttasks={count}")
     if assets:
         from chamber.assets import AssetError, dataset_assets, pull
 
@@ -2119,6 +2131,7 @@ def export_cmd(
 def rollout_plan(task_dirs: list[Path], *, config: RolloutJobConfig) -> dict:
     """Resolve the same worker recipes, devices and admission limits as execution."""
     from chamber.cli.rollout import _episode_count, _job_gpu_pool, _world_pool, _world_specs
+    from chamber.cli.task_sources import task_sources
     from chamber.format.build import load_runtime_spec
     from chamber.rollout.task_env import load_task_launch
     from chamber.rollout.warm_pool import MultiTaskWorldPool
@@ -2179,6 +2192,7 @@ def rollout_plan(task_dirs: list[Path], *, config: RolloutJobConfig) -> dict:
         rows.append(row)
     plan = {
         "tasks": rows,
+        "task_sources": task_sources(task_dirs),
         "total_tasks": len(rows),
         "max_resident_workers": 0,
         "will_evict": False,

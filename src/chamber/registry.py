@@ -41,10 +41,11 @@ from collections.abc import Mapping, Sequence
 from itertools import islice
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from chamber.spec.dataset import DATASET_FILE, DatasetError, load_dataset
+from chamber.spec.dataset import DATASET_FILE, DatasetError, check_suite_directory, load_dataset
 
 REGISTRY_ENV = "CHAMBER_REGISTRY"
 DEFAULT_REGISTRY = (
@@ -56,10 +57,40 @@ REGISTRY_FILE = "registry.json"
 MARKER_FILE = ".chamber-hub.json"
 GIT_TIMEOUT_S = 600.0
 HTTP_TIMEOUT_S = 30.0
+# Explicit clients may materialize tasks outside $CHAMBER_CACHE_DIR. Never discover
+# trusted caches by walking upwards looking for an arbitrary task-supplied marker.
+_client_caches: set[Path] = set()
 
 
 class HubError(LookupError):
     """A registry is unreadable, or a dataset is unknown or cannot be materialized."""
+
+
+def public_url(value: str) -> str:
+    """Remove URL credentials and signed parameters without changing the transport input."""
+    if "://" not in value:
+        return value
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        if url.port is not None:
+            host += f":{url.port}"
+        return urlunsplit((url.scheme, host, url.path, "", ""))
+    except ValueError:
+        return "<invalid URL>"
+
+
+def public_metadata(value: Any) -> Any:
+    """Sanitize URL fields and URLs embedded in diagnostics before display or persistence."""
+    if isinstance(value, str) and "://" in value:
+        return re.sub(r"""[\w+.-]+://[^\s"<>]+""", lambda m: public_url(m.group()), value)
+    if isinstance(value, dict):
+        return {k: public_metadata(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [public_metadata(v) for v in value]
+    return value
 
 
 def build_registry(hub_root: Path, *, commit: str | None = None) -> list[dict[str, Any]]:
@@ -78,7 +109,7 @@ def build_registry(hub_root: Path, *, commit: str | None = None) -> list[dict[st
             raise HubError(f"{config}: {exc}") from exc
         if not isinstance(url, str) or not url.strip():
             raise HubError(f"{config}: expected a non-empty git_url")
-        origin = {"git_url": url}
+        origin = {"git_url": public_url(url)}
     if commit is not None:
         if not isinstance(commit, str) or not re.fullmatch(
             r"[0-9a-fA-F]{7,40}|[0-9a-fA-F]{64}", commit
@@ -111,7 +142,7 @@ def build_registry(hub_root: Path, *, commit: str | None = None) -> list[dict[st
         )
     if not entries:
         raise HubError(f"{root}: no {DATASET_FILE} manifests found")
-    return entries
+    return public_metadata(entries)
 
 
 def write_registry(
@@ -126,7 +157,7 @@ def write_registry(
         except (ValueError, OSError) as exc:
             raise HubError(f"cannot check {target}: {exc}") from exc
         if old != entries:
-            before = json.dumps(old, indent=2, ensure_ascii=False).splitlines()
+            before = json.dumps(public_metadata(old), indent=2, ensure_ascii=False).splitlines()
             diff = difflib.unified_diff(
                 before, rendered.splitlines(), str(target), "generated", n=1
             )
@@ -144,8 +175,12 @@ def default_cache_dir(environ: Mapping[str, str] | None = None) -> Path:
     return Path(raw).expanduser() if raw else Path.home() / ".cache" / "chamber"
 
 
+def dataset_cache_dirs() -> set[Path]:
+    return _client_caches | {(default_cache_dir() / "datasets").resolve()}
+
+
 def _is_url(source: str) -> bool:
-    return source.startswith(("http://", "https://"))
+    return source.lower().startswith(("http://", "https://"))
 
 
 def _version_key(version: str) -> tuple[Any, ...]:
@@ -177,6 +212,29 @@ class RegistryDatasetEntry(BaseModel):
         raw = json.dumps([self.git_url, self.git_commit_id, self.path])
         return f"{self.ref}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}"
 
+    def cache_metadata(self, *, marker: bool = False) -> dict:
+        """Preserve the original checkout lookup even when the stored URL is redacted."""
+        omit = {"tasks", "description"} if marker else None
+        data = public_metadata(self.model_dump(exclude=omit))
+        public_key = RegistryDatasetEntry.model_validate(data).cache_key()
+        if public_key != self.cache_key():
+            data["cache_alias"] = [public_key, self.cache_key().rsplit("-", 1)[1]]
+        return data
+
+
+class CachedDatasetEntry(RegistryDatasetEntry):
+    """Only on-disk cache records may refer to a pre-redaction cache key."""
+
+    cache_alias: tuple[str, str] | None = Field(default=None, exclude=True)
+
+    def cache_key(self) -> str:
+        key = super().cache_key()
+        if self.cache_alias:
+            public_key, suffix = self.cache_alias
+            if public_key == key and re.fullmatch("[0-9a-f]{12}", suffix):
+                return f"{self.ref}-{suffix}"
+        return key
+
 
 class HubRegistry:
     """The datasets of one `registry.json` and where it came from."""
@@ -185,20 +243,24 @@ class HubRegistry:
         self, entries: Sequence[RegistryDatasetEntry], *, source: str, root: Path | None
     ) -> None:
         self.entries = list(entries)
-        self.source = source
+        self.source = public_url(source)
         #: The dir of a local `registry.json` (None for a URL registry).
         self.root = root
 
     @classmethod
-    def parse(cls, data: Any, *, source: str, root: Path | None = None) -> "HubRegistry":
+    def parse(
+        cls, data: Any, *, source: str, root: Path | None = None, cached: bool = False
+    ) -> "HubRegistry":
         """A Harbor top-level list, or `{"datasets": [...]}`."""
+        source = public_url(source)
         items = data.get("datasets") if isinstance(data, dict) else data
         if not isinstance(items, list):
             raise HubError(f"{source}: expected a list of datasets or {{'datasets': [...]}}")
         try:
-            entries = [RegistryDatasetEntry.model_validate(item) for item in items]
+            model = CachedDatasetEntry if cached else RegistryDatasetEntry
+            entries = [model.model_validate(item) for item in items]
         except ValidationError as exc:
-            raise HubError(f"{source}: {exc}") from None
+            raise HubError(f"{source}: {exc.errors(include_input=False)}") from None
         return cls(entries, source=source, root=root)
 
     @classmethod
@@ -250,17 +312,21 @@ def _fetch_json(url: str, cache_dir: Path) -> Any:
         data = json.loads(body)
     except (OSError, ValueError) as exc:
         try:
-            return json.loads(cached.read_text())
+            return HubRegistry.parse(
+                json.loads(cached.read_text()), source=url, cached=True
+            ).entries
         except (OSError, ValueError):
             hint = (
                 f"\nFor offline use, export {REGISTRY_ENV}=/path/to/local/chamber-hub"
                 if url == DEFAULT_REGISTRY
                 else ""
             )
-            raise HubError(f"cannot fetch registry {url}: {exc}{hint}") from None
+            detail = type(exc).__name__ if public_url(url) != url else public_metadata(str(exc))
+            raise HubError(f"cannot fetch registry {public_url(url)}: {detail}{hint}") from None
     cached.parent.mkdir(parents=True, exist_ok=True)
-    cached.write_bytes(body)
-    return data
+    entries = HubRegistry.parse(data, source=url).entries
+    cached.write_text(json.dumps([e.cache_metadata() for e in entries]))
+    return entries
 
 
 def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -276,13 +342,14 @@ def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise HubError(f"git {' '.join(args)}: {exc}") from None
+        raise HubError(public_metadata(f"git {' '.join(args)}: {exc}")) from None
 
 
 def _git_ok(args: Sequence[str], cwd: Path) -> str:
     out = _git(args, cwd)
     if out.returncode != 0:
-        raise HubError(f"git {' '.join(args)} failed: {out.stderr.strip() or out.stdout.strip()}")
+        message = f"git {' '.join(args)} failed: {out.stderr.strip() or out.stdout.strip()}"
+        raise HubError(public_metadata(message))
     return out.stdout.strip()
 
 
@@ -295,6 +362,15 @@ def _safe_subpath(path: str | None, where: str) -> str | None:
     if Path(path).is_absolute() or ".." in parts:
         raise HubError(f"{where}: path {path!r} must be relative, without '..'")
     return Path(path).as_posix()
+
+
+def _suite_path(root: Path, subpath: str | None) -> Path:
+    path = root / subpath if subpath else root
+    try:
+        check_suite_directory(path)
+    except DatasetError as exc:
+        raise HubError(str(exc)) from None
+    return path
 
 
 def git_checkout(entry: RegistryDatasetEntry, dest: Path) -> str:
@@ -315,7 +391,10 @@ def git_checkout(entry: RegistryDatasetEntry, dest: Path) -> str:
             path = _safe_subpath(task.get("path"), entry.ref)
             if path and not Path(path).is_relative_to(sub):
                 paths.add(path)
-        _git_ok(["sparse-checkout", "set", "--cone", "--", *sorted(paths)], dest)
+        # `sparse-checkout set --cone` was added in Git 2.37; `init --cone` works on
+        # Ubuntu 22.04 (Git 2.34) and newer Git versions alike.
+        _git_ok(["sparse-checkout", "init", "--cone"], dest)
+        _git_ok(["sparse-checkout", "set", "--", *sorted(paths)], dest)
     want = entry.git_commit_id or "HEAD"
     fetch = ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", want]
     if _git(fetch, dest).returncode == 0:
@@ -342,6 +421,8 @@ class HubClient:
             if isinstance(registry, HubRegistry)
             else HubRegistry.load(registry, cache_dir=self.cache_dir)
         )
+        if cache_dir is not None:
+            _client_caches.add((self.cache_dir / "datasets").resolve())
 
     @classmethod
     def from_env(
@@ -361,7 +442,9 @@ class HubClient:
             if not path.is_file():
                 return None
             try:
-                cached = HubRegistry.parse(json.loads(path.read_text()), source=os.fspath(source))
+                cached = HubRegistry.parse(
+                    json.loads(path.read_text()), source=os.fspath(source), cached=True
+                )
             except (OSError, ValueError) as exc:
                 raise HubError(f"cannot read cached registry {path}: {exc}") from exc
             return cls(cached, cache_dir=default_cache_dir(env))
@@ -378,7 +461,7 @@ class HubClient:
         root = self.registry.root
         if root is None or (entry.path is None and entry.git_url):
             return None
-        path = root / (_safe_subpath(entry.path, entry.ref) or ".")
+        path = _suite_path(root, _safe_subpath(entry.path, entry.ref))
         return path if path.is_dir() else None
 
     def local_path(self, entry: RegistryDatasetEntry) -> Path | None:
@@ -390,7 +473,7 @@ class HubClient:
         if not (checkout / MARKER_FILE).is_file():
             return None
         sub = _safe_subpath(entry.path, entry.ref)
-        return checkout / sub if sub else checkout
+        return _suite_path(checkout, sub)
 
     def resolve(self, ref: str) -> Path:
         """The local dir of dataset `ref`, fetching a git entry into the cache once."""
@@ -415,18 +498,13 @@ class HubClient:
         try:
             work = staging / "repo"
             commit = git_checkout(entry, work)
-            dataset = work / sub if sub else work
+            dataset = _suite_path(work, sub)
             if not dataset.is_dir():
-                raise HubError(f"{entry.ref}: {entry.git_url} has no dir {entry.path!r}")
+                raise HubError(
+                    f"{entry.ref}: {public_url(entry.git_url)} has no dir {entry.path!r}"
+                )
             shutil.rmtree(work / ".git", ignore_errors=True)
-            marker = {
-                "name": entry.name,
-                "version": entry.version,
-                "git_url": entry.git_url,
-                "git_commit_id": entry.git_commit_id,
-                "commit": commit,
-                "path": entry.path,
-            }
+            marker = {**entry.cache_metadata(marker=True), "commit": commit}
             (work / MARKER_FILE).write_text(json.dumps(marker, indent=2) + "\n")
             if checkout.exists():
                 shutil.rmtree(checkout)
@@ -454,7 +532,7 @@ class HubClient:
                     "available": local is not None,
                 }
             )
-        return out
+        return public_metadata(out)
 
 
 __all__ = [
