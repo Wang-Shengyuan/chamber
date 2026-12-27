@@ -165,11 +165,9 @@ def test_legacy_subset_resume_and_merge_with_new_full_suite(catalog, tmp_path, v
 
     new = tmp_path / "new"
     _checkpoint(new, resolve_tasks(datasets=[FULL], registry=catalog, task_names=[name]))
-    for dirs, wins in (([old, new], 1), ([new, old], 0)):
-        score = score_runs(dirs)
-        assert score["total_episodes"] == score["coverage"]["planned"] == 1
-        assert score["coverage"]["duplicates"] == 1
-        assert score["coverage"]["missing"] == 0 and score["successful_episodes"] == wins
+    for dirs in ([old, new], [new, old]):
+        with pytest.raises(ValueError, match="conflicting records"):
+            score_runs(dirs)
 
     path.write_text(json.dumps(dict(manifest, dataset_commit="b" * 40)))
     with pytest.raises(ValueError, match="original manifest"):

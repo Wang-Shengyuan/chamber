@@ -52,7 +52,7 @@ def dataset(root):
 def test_harness_denominator_and_checkpoint_before_next_episode(tmp_path):
     suite = make_slider_suite(tmp_path)
     a, b = [RolloutRequest(suite / "slide-a", i) for i in range(2)]
-    ep = EpisodeResult(reset_info={"scene_seed": 7, "layout": 3})
+    ep = EpisodeResult(reset_info={"scene_seed": 7, "layout": 3, "layout_index": 0})
     native = {"nested": [{"points": 5}]}
     apply_verdict(ep, VerifyResult(1, True, {"raw_score": 0.4}, native), EpisodeConfig())
     journal = Checkpoint({"out": tmp_path}, [a, b])
@@ -60,6 +60,7 @@ def test_harness_denominator_and_checkpoint_before_next_episode(tmp_path):
     journal.record(a, ep, None, 0.25)
     (first,) = read_records(journal.path)
     assert first["actual_seed"] == 7 and first["layout"] == 3
+    assert first["scene_seed"] == 7 and first["layout_index"] == 0
     assert first["raw_score"] == 0.4 and first["native_scores"] == native
     interrupted = score_runs([tmp_path])
     assert interrupted["success_rate"] == 0.5 and interrupted["coverage"]["missing"] == 1
@@ -214,6 +215,26 @@ def test_harness_does_not_count_a_partial_result_after_error(tmp_path):
     assert failed["status"] == "error" and failed["error"] == "interrupted"
 
 
+def test_rollout_keeps_diagnostics_when_metric_rejects_missing_budget(tmp_path, monkeypatch):
+    suite = dataset(tmp_path)
+    (suite / "metric.py").write_text('raise ValueError("missing POLICY_BUDGET_WEIGHTED")\n')
+    _stub_rollout_episodes(monkeypatch, wins=1, completed=1)
+    out = tmp_path / "run"
+    opts = RolloutJobConfig(policy="random", sandbox="local", episodes=1).rollout_opts(out)
+    result = asyncio.run(rollout.run_rollout([suite / "slide-a"], opts))
+    assert result["stats"]["success_rate"] == 1
+    assert json.loads((out / "metric.json").read_text()) is None
+    for name in ("stats", "summary"):
+        data = json.loads((out / f"{name}.json").read_text())
+        assert data["official_score"] is None
+        assert "POLICY_BUDGET_WEIGHTED" in data["official_score_error"]
+        assert any("Official score unavailable" in warning for warning in data["warnings"])
+        assert data["coverage"]["completed"] == 1
+    assert list(read_records(out / "episodes.jsonl"))[0]["success"]
+    with pytest.raises(ValueError, match="POLICY_BUDGET_WEIGHTED"):
+        score_runs([out], suite)
+
+
 def test_run_and_resume_real_worker(tmp_path):
     suite = dataset(tmp_path)
     out = tmp_path / "eval"
@@ -230,7 +251,9 @@ class GradedSlider(Slider):
         if self.seed == 1 and not (Path(__file__).parent.parent / "worker-ready").exists():
             raise RuntimeError("intentional grade failure")
         return {"success":True, "reward":0.2, "raw_score":37.5,
-                "native_scores":{"stages":[{"points": 12}]}}
+                "native_scores":{"STEPS":[{"name":"pick", "points":12, "valid":False}],
+                                 "budget_evidence":{"source":"SDK", "remaining":None},
+                                 "weighted_scoring_metric":"POLICY_BUDGET_WEIGHTED"}}
 
 def make_world(**kwargs):
     return GradedSlider(**kwargs)
@@ -256,7 +279,11 @@ def make_world(**kwargs):
     rows = sorted(read_records(path), key=lambda r: r["seed"])
     ok, failed = rows
     assert ok["status"] == "ok" and ok["reward"] == 1 and ok["raw_score"] == 37.5
-    assert ok["native_scores"] == {"stages": [{"points": 12}]}
+    assert ok["native_scores"] == {
+        "STEPS": [{"name": "pick", "points": 12, "valid": False}],
+        "budget_evidence": {"source": "SDK", "remaining": None},
+        "weighted_scoring_metric": "POLICY_BUDGET_WEIGHTED",
+    }
     assert failed["status"] == "error" and not failed["success"] and failed["reward"] == 0
     assert failed["error_type"] == "RuntimeError" and failed["error_kind"] == "env_unstable"
     assert ok["attempt_index"] == failed["attempt_index"] == 0
@@ -280,6 +307,7 @@ def make_world(**kwargs):
     retried = list(read_records(path))
     assert len(retried) == 3 and retried[-1]["seed"] == 1
     assert retried[-1]["attempt_index"] == 1 and retried[-1]["error_type"] is None
+    assert retried[-1]["native_scores"] == ok["native_scores"]
     final = json.loads((out / "summary.json").read_text())
     assert final["successful_episodes"] == 2
     assert final["coverage"]["duplicates"] == 1
@@ -408,6 +436,27 @@ def test_finite_episode_plan_coverage(tmp_path):
     assert not report["warnings"]
 
 
+@pytest.mark.parametrize("scope", ['official_tasks = ["hub/slide-a"]', 'official_tags = ["main"]'])
+def test_official_scope_and_catalog_coverage(tmp_path, scope):
+    suite = make_slider_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(f'\n{scope}\n[defaults.chamber.episode_space]\nkind="finite"\ncount=2\n')
+    path = suite / "slide-a/task.toml"
+    path.write_text(path.read_text().replace("max_steps", 'tags = ["main"]\nmax_steps'))
+    rows = [dict(task_id="hub/slide-a", seed=i, success=True) for i in range(2)]
+    (tmp_path / "episodes.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    report = score_runs([tmp_path], suite)
+    space = report["coverage"]["episode_space"]
+    assert space["status"] == "full" and space["planned"] == space["declared"] == 2
+    assert not report["warnings"]
+    assert space["full_catalog"] == {
+        "status": "partial",
+        "planned": 2,
+        "declared": 4,
+        "incomplete_tasks": {"hub/slide-b": {"planned": 0, "declared": 2}},
+    }
+
+
 def test_repeated_initial_states_do_not_fill_finite_space(tmp_path):
     suite = make_slider_suite(tmp_path)
     with (suite / "slide-a/task.toml").open("a") as stream:
@@ -456,7 +505,7 @@ def test_score_merge_and_default(tmp_path, monkeypatch):
     (root / "manifest.json").write_text(json.dumps({"episodes": plan}))
     (root / "episodes.jsonl").write_text(json.dumps(row) + "\n")
     (other / "episodes.jsonl").write_text(
-        json.dumps(dict(row, status="error")) + "\n" + json.dumps(dict(row, seed=1)) + "\n"
+        json.dumps(dict(row, seed=1)) + "\n" + json.dumps(dict(row, seed=1, status="error")) + "\n"
     )
     single = invoke("score", root, "--json")
     assert single["successful_episodes"] == single["by_tag"]["shared"]["successful_episodes"] == 1

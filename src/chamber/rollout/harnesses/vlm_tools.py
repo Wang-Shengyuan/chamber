@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol
 
@@ -20,12 +21,24 @@ from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 MAX_IDLE_TURNS = 5
 
 
-class ProviderTimeoutError(PolicyError):
-    """A model request timed out before yielding a usable response."""
+class _MeteredFailure(PolicyError):
+    """Failed model attempt with counters for the checkpoint journal."""
 
     turns: int = 0
     sim_steps: int = 0
     token_usage: dict[str, int] | None = None
+
+
+class ProviderTimeoutError(_MeteredFailure):
+    """A model request timed out before yielding a usable response."""
+
+
+class IncompleteResponse(_MeteredFailure):
+    def __init__(self, response):
+        self.usage = response.get("usage") or {}
+        reason = (response.get("incomplete_details") or {}).get("reason")
+        self.truncated = reason == "max_output_tokens"
+        super().__init__("Responses output truncated" if self.truncated else "Incomplete response")
 
 
 @dataclass
@@ -100,6 +113,7 @@ class ChatTools:
     temperature: float
     timeout: float
     cache_salt: str | None = None
+    semaphore: asyncio.Semaphore | None = None
 
     async def turn(self, *, messages, tools, max_tokens):
         body = dict(
@@ -114,9 +128,10 @@ class ChatTools:
             body["cache_salt"] = self.cache_salt
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         try:
-            status, raw = await post_json(
-                self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
-            )
+            async with self.semaphore or nullcontext():
+                status, raw = await post_json(
+                    self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
+                )
             if status in (408, 504):
                 raise ProviderTimeoutError("Chat request timed out")
             if status != 200:
@@ -124,6 +139,8 @@ class ChatTools:
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
             choice = raw["choices"][0]
+            if choice.get("finish_reason") == "length":
+                return ToolTurnResponse(usage=raw.get("usage") or {}, truncated=True)
             message = choice["message"]
             reasoning = message.get("reasoning_content") or message.get("reasoning")
             return ToolTurnResponse(
@@ -135,9 +152,10 @@ class ChatTools:
                 text=message.get("content") or "",
                 usage=raw.get("usage") or {},
                 raw=raw,
-                truncated=choice.get("finish_reason") == "length",
             )
-        except (TimeoutError, PolicyError):
+        except TimeoutError:
+            raise ProviderTimeoutError("Chat request timed out") from None
+        except PolicyError:
             raise
         except Exception:
             raise PolicyError("tool request failed or malformed response") from None
@@ -258,18 +276,21 @@ def _instructions(arms):
 def _reached(obs, targets):
     """Use only measured poses, never a simulator task predicate. q and -q are equivalent."""
     arms = obs.get("robot_state", {}).get("arms", {})
+    measured = True
     for name, target in targets.items():
         pose = np.asarray(arms.get(name, {}).get("ee_pose"), dtype=float)
         if pose.shape != (7,) or not np.isfinite(pose).all():
-            return None
+            measured = False
+            continue
         norm = np.linalg.norm(pose[3:])
         if norm < 1e-8:
-            return None
+            measured = False
+            continue
         if np.linalg.norm(pose[:3] - target["position"]) > 0.003 or abs(
             np.dot(pose[3:] / norm, target["quaternion"])
         ) < np.cos(0.02 / 2):
             return False
-    return True
+    return True if measured else None
 
 
 def _visual(obs, cameras, remaining_steps):
@@ -333,8 +354,15 @@ async def _execute(call, tools, arms, obs, worker, episode):
     return reply, res.observation, "world_done" if res.done else None
 
 
-def _record_usage(episode, usage):
-    """Normalize Responses and Chat counters without retaining provider payloads."""
+def _record_turn(episode, turn, start):
+    """Meter a complete or partial reply before deciding whether any call may run."""
+    episode.policy_sec += time.monotonic() - start
+    episode.turns += 1
+    episode.texts.append(turn.text)
+    episode.reasoning.extend(
+        item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
+    )
+    usage = turn.usage
     inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
     outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details") or {}
     counters = {
@@ -354,6 +382,12 @@ def _record_usage(episode, usage):
         episode.completion_tokens = None
     elif episode.turns == 1 or episode.completion_tokens is not None:
         episode.completion_tokens = episode.token_usage["output_tokens"]
+    # Cached input and reasoning are subsets of the two primary counters.
+    prompt = counters["input_tokens"]
+    if type(prompt) is int and prompt >= 0 and type(tokens) is int and tokens >= 0:
+        return prompt + tokens
+    total = usage.get("total_tokens")
+    return total if type(total) is int and total >= 0 else None
 
 
 async def _loop(worker, obs, client, episode, cfg, budget):
@@ -379,33 +413,44 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         max_steps = worker.capabilities.extra.get("max_steps")
     idle_turns = 0
     refresh = True
+    tokens_left = cfg.max_episode_tokens
     for _ in range(budget):
+        max_tokens = cfg.max_tokens
+        if cfg.max_episode_tokens is not None:
+            if tokens_left is None:
+                return "token_usage_unavailable"
+            if tokens_left <= 0:
+                return "max_episode_tokens"
+            max_tokens = min(max_tokens, tokens_left)
         if idle_turns >= MAX_IDLE_TURNS:
             return "no_progress"
         before = episode.sim_steps
-        timer = asyncio.timeout_at(deadline)
+        start = None
         try:
-            async with timer:
+            async with asyncio.timeout_at(deadline):
                 if refresh:
                     remaining = max_steps - before if max_steps is not None else None
                     history.append(await asyncio.to_thread(_visual, obs, cameras, remaining))
                     bound_history_images(history, cfg.max_history_images)
                     refresh = False
+                if loop.time() >= deadline:
+                    raise TimeoutError
                 start = time.monotonic()
                 turn = await client.turn(
-                    messages=list(history), tools=schemas, max_tokens=cfg.max_tokens
+                    messages=list(history), tools=schemas, max_tokens=max_tokens
                 )
+        except IncompleteResponse as exc:
+            _record_turn(episode, ToolTurnResponse(usage=exc.usage), start)
+            if exc.truncated:
+                return "max_tokens"
+            raise
         except TimeoutError:
-            if timer.expired() and episode.sim_steps:
+            if start is None and episode.sim_steps:
                 return "agent_timeout"
-            raise ProviderTimeoutError("Model request timed out") from None
-        episode.policy_sec += time.monotonic() - start
-        episode.turns += 1
-        episode.texts.append(turn.text)
-        episode.reasoning.extend(
-            item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
-        )
-        _record_usage(episode, turn.usage)
+            raise ProviderTimeoutError("Model queue or request timed out") from None
+        used = _record_turn(episode, turn, start)
+        if tokens_left is not None:
+            tokens_left = tokens_left - used if used is not None else None
         if turn.truncated:
             return "max_tokens"
         calls = _validated_calls(turn.tool_calls, seen)
@@ -458,7 +503,13 @@ async def run_vlm_tools_episode(
     if client is None:
         if cfg.harness_runtime in (None, "chat"):
             client = ChatTools(
-                base_url, api_key, model, cfg.temperature, cfg.request_timeout_s, cache_salt
+                base_url,
+                api_key,
+                model,
+                cfg.temperature,
+                cfg.request_timeout_s,
+                cache_salt,
+                semaphore,
             )
         else:
             from chamber.rollout.harnesses.responses_client import ResponsesTools
@@ -487,7 +538,7 @@ async def run_vlm_tools_episode(
         episode.stop_reason = await _loop(
             worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
         )
-    except ProviderTimeoutError as exc:
+    except _MeteredFailure as exc:
         # A failed attempt still consumed the previous turns' tokens and control steps.
         exc.turns = episode.turns
         exc.sim_steps = episode.sim_steps

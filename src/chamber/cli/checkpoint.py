@@ -30,6 +30,9 @@ _RUN_DIRS = ("trajectories", "workers", *_LEROBOT)
 
 def _settings(opts: dict) -> dict:
     settings = {key: opts.get(key) for key in SETTINGS}
+    # Preserve the manifest identity of runs with no episode token limit.
+    if opts.get("max_episode_tokens") is not None:
+        settings["max_episode_tokens"] = opts["max_episode_tokens"]
     if binary := settings["harness_bin"]:
         # Match the harness installer's PATH lookup. The same command can resolve differently.
         found = Path(shutil.which(binary) or binary)
@@ -377,6 +380,7 @@ class Checkpoint:
             "actual_seed": info.get("actual_seed", info.get("scene_seed", info.get("seed"))),
             "scene_seed": info.get("scene_seed"),
             "layout": info.get("layout", info.get("layout_id", info.get("init_state_idx"))),
+            "layout_index": info.get("layout_index"),
             **episode_metadata(item, info),
             "status": "ok" if ok else "error",
             **_outcome(episode, error),

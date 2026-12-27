@@ -182,7 +182,7 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     finally:
         if install is not None:
             install.close()
-    summary = score_runs([out], checkpoint.dataset)
+    summary = public_metadata(score_runs([out], checkpoint.dataset, allow_metric_rejection=True))
     for name, data in (("summary", summary), ("metric", summary["official_score"])):
         (out / f"{name}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     if not pending and (out / "stats.json").is_file():
@@ -191,6 +191,9 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     payload["dataset"] = checkpoint.context["dataset"]
     payload["dataset_commit"] = checkpoint.dataset_commit
     payload["official_score"] = summary["official_score"]
+    payload.pop("official_score_error", None)
+    if "official_score_error" in summary:
+        payload["official_score_error"] = summary["official_score_error"]
     payload["coverage"] = summary["coverage"]
     payload["warnings"] = summary["warnings"]
     payload = public_metadata(payload)
@@ -221,6 +224,7 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         reasoning_effort=opts.get("reasoning_effort"),
         guard_host_processes=opts.get("guard_host_processes", True),
         max_turns=opts["max_turns"],
+        max_episode_tokens=opts.get("max_episode_tokens"),
         max_history_images=opts.get("max_history_images", 4),
         harness_version=opts.get("harness_version") or EpisodeConfig.harness_version,
         harness_bin=opts.get("harness_bin"),
@@ -959,6 +963,7 @@ def rollout_cmd(
     provider_concurrency: Annotated[int | None, typer.Option(min=1)] = None,
     request_timeout_s: RequestTimeoutOpt = None,
     max_output_tokens: Annotated[int | None, typer.Option(min=1)] = None,
+    max_episode_tokens: Annotated[int | None, typer.Option(min=1)] = None,
     policy_url: Annotated[str | None, typer.Option(help="Policy server URL.")] = None,
     policy_model: Annotated[str | None, typer.Option(help="Policy model id / path.")] = None,
     chunk: Annotated[int, typer.Option(min=1, help="Random policy action-chunk length.")] = 1,
@@ -999,6 +1004,7 @@ def rollout_cmd(
             harness_runtime=harness_runtime, reasoning_effort=reasoning_effort,
             api_key_file=api_key_file, provider_concurrency=provider_concurrency,
             request_timeout_s=request_timeout_s, max_output_tokens=max_output_tokens,
+            max_episode_tokens=max_episode_tokens,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             filter_error_types=filter_error_types,

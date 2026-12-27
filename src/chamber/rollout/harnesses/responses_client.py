@@ -14,10 +14,16 @@ from urllib.parse import urlparse
 
 import httpx
 
-from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, ToolCall, ToolTurnResponse
+from chamber.rollout.episode import DEFAULT_TOOL_OUTPUT_TOKENS
+from chamber.rollout.harnesses.vlm_tools import (
+    IncompleteResponse,
+    ProviderTimeoutError,
+    ToolCall,
+    ToolTurnResponse,
+)
 from chamber.rollout.protocol import PolicyError
 
-_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+_RETRYABLE_STATUSES = {429, 502, 503}
 _MODEL_ALIASES = {"k3.2-flash": "kimi-k3.2-flash"}
 
 
@@ -36,14 +42,6 @@ def resolve_api_key(path: str | None = None) -> str | None:
     if key and (not key.isascii() or not key.isprintable() or " " in key):
         raise ValueError("Invalid API key format")
     return key or None
-
-
-class IncompleteResponse(PolicyError):
-    def __init__(self, response):
-        self.truncated = (response.get("incomplete_details") or {}).get("reason") == (
-            "max_output_tokens"
-        )
-        super().__init__("Responses output truncated" if self.truncated else "Incomplete response")
 
 
 def _inputs(messages, outputs):
@@ -98,7 +96,7 @@ async def _stream(response):
         if kind in ("response.failed", "error"):
             raise PolicyError("Responses stream failed")
         if kind == "response.incomplete":
-            raise IncompleteResponse(event["response"])
+            return {**event["response"], "status": "incomplete"}
         if kind == "response.output_item.done":
             index = event.get("output_index", len(done))
             if type(index) is not int or index < 0 or index in done:
@@ -142,6 +140,8 @@ def _verify(response, model, names, seen):
         raise PolicyError("Responses model mismatch")
     turn = ToolTurnResponse(usage=response.get("usage") or {}, raw=response)
     for item in response["output"]:
+        if item.get("status") == "incomplete":
+            raise IncompleteResponse(response)
         if item.get("status", "completed") != "completed":
             raise PolicyError("Incomplete Responses output item")
         if item["type"] == "reasoning":
@@ -238,10 +238,12 @@ class ResponsesTools:
             )
             if self.reasoning_effort is not None:
                 body["reasoning"] = {"effort": self.reasoning_effort}
-            if max_tokens is not None and max_tokens > 0:
-                body["max_output_tokens"] = max_tokens
-            async with asyncio.timeout(self.timeout):
-                response = await self._request(body)
+            if max_tokens is None:
+                max_tokens = DEFAULT_TOOL_OUTPUT_TOKENS
+            if type(max_tokens) is not int or max_tokens <= 0:
+                raise PolicyError("max_output_tokens must be a positive integer")
+            body["max_output_tokens"] = max_tokens
+            response = await self._request(body)
             if self.api_key and self.api_key in json.dumps(response, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
             seen = {i["call_id"] for i in items if i.get("type") == "function_call"}
@@ -250,7 +252,9 @@ class ResponsesTools:
             return turn
         except PolicyError:
             raise
-        except (TimeoutError, httpx.TimeoutException):
+        except httpx.TimeoutException:
+            raise ProviderTimeoutError("Responses network phase timed out") from None
+        except TimeoutError:
             raise ProviderTimeoutError("Responses request timed out") from None
         except Exception:
             # Provider bodies and transport exceptions can contain request credentials.
@@ -261,6 +265,7 @@ class ResponsesTools:
         for attempt in range(self.max_retries + 1):
             async with (
                 self.semaphore or nullcontext(),
+                asyncio.timeout(self.timeout),
                 self._client.stream(
                     "POST", self.base_url.rstrip("/") + "/responses", json=body, headers=headers
                 ) as response,

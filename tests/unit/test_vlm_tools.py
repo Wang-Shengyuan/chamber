@@ -232,6 +232,83 @@ def test_cli_config_and_overrides(tmp_path):
     assert EpisodeConfig().max_tokens == 256 and EpisodeConfig().max_turns == 10
 
 
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5])
+def test_episode_token_budget_requires_positive_integer(bad):
+    with pytest.raises(ValueError, match="max_episode_tokens"):
+        EpisodeConfig(harness="vlm-tools", max_episode_tokens=bad)
+    with pytest.raises(ValueError, match="max-episode-tokens"):
+        RolloutJobConfig(agent="vlm-tools", max_episode_tokens=bad).validate()
+
+
+@pytest.mark.parametrize("runtime", ["chat", "responses-sync", "responses"])
+def test_episode_token_budget_caps_next_turn_and_blocks_extra_requests(tmp_path, runtime):
+    job = RolloutJobConfig(
+        agent="vlm-tools", harness_runtime=runtime, max_episode_tokens=200, max_output_tokens=100
+    )
+    opts = job.validate().rollout_opts(tmp_path)
+    cfg = _harness_cfg(opts)
+    assert cfg.max_episode_tokens == 200
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    Checkpoint(opts, [req])
+    with pytest.raises(ValueError, match="max_episode_tokens"):
+        Checkpoint(dict(opts, resume=True, max_episode_tokens=300), [req])
+    client = AsyncMock()
+    client.turn.side_effect = [
+        ToolTurnResponse(
+            [ToolCall("1", "wait_steps", {"steps": 1})],
+            usage=dict(
+                input_tokens=100, output_tokens=50, cached_input_tokens=70, reasoning_tokens=30
+            ),
+        ),
+        ToolTurnResponse(
+            [ToolCall("2", "wait_steps", {"steps": 1})],
+            usage=dict(prompt_tokens=30, completion_tokens=20),
+        ),
+    ]
+    result = asyncio.run(run_agent_episode(Worker(), req, cfg=cfg, client=client))
+    assert result.turns == result.sim_steps == 2
+    assert [c.kwargs["max_tokens"] for c in client.turn.await_args_list] == [100, 50]
+    assert result.stop_reason == "max_episode_tokens"
+
+
+@pytest.mark.parametrize("limit", [None, 512])
+def test_episode_token_budget_survives_remote_options(limit):
+    from chamber.rollout.remote import RemoteClient
+    from chamber.rollout.v1 import EpisodeOptions
+
+    cfg = EpisodeConfig(
+        harness="vlm-tools", max_episode_tokens=limit, remote_rollout_urls=("http://offline",)
+    )
+    options = RemoteClient(cfg)._episode_options()
+    assert ("max_episode_tokens" in options) == (limit is not None)
+    assert EpisodeOptions(**options).max_episode_tokens == limit
+
+
+def test_unmetered_turn_stops_budgeted_run():
+    client = AsyncMock()
+    client.turn.return_value = ToolTurnResponse([ToolCall("a", "wait_steps", {"steps": 1})])
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=64)
+    result = asyncio.run(
+        run_agent_episode(Worker(), RolloutRequest("none", 0), cfg=cfg, client=client)
+    )
+    assert result.stop_reason == "token_usage_unavailable"
+    assert client.turn.await_count == result.sim_steps == 1
+    assert client.turn.await_args.kwargs["max_tokens"] == 64
+
+
+@pytest.mark.parametrize("other", [None, [0] * 7, [float("nan")] * 7])
+@pytest.mark.parametrize("miss", [True, False])
+def test_dual_reached_miss_takes_precedence_over_unknown(other, miss):
+    target = dict(position=[0, 0, 0], quaternion=[1, 0, 0, 0])
+    left = {"ee_pose": [0.01 if miss else 0, 0, 0, 1, 0, 0, 0]}
+    arms = {"left": left, "right": {"ee_pose": other}}
+    obs = {"robot_state": {"arms": arms}}
+    for names in (["left", "right"], ["right", "left"]):
+        assert vlm_tools._reached(obs, dict.fromkeys(names, target)) is (False if miss else None)
+    arms["left"] = arms["right"] = {"ee_pose": [0, 0, 0, -1, 0, 0, 0]}
+    assert vlm_tools._reached(obs, dict.fromkeys(arms, target)) is True
+
+
 def test_chat_transport_and_malformed_retry(monkeypatch):
     calls = []
 
@@ -318,7 +395,7 @@ def test_coding_agent_can_replay_past_a_native_success():
         [(snapshot(), 0, won, False, {"success": won}) for won in (True, False)]
     )
     result = worker.step({"_chamber_tool": "wait_steps", "arguments": {"steps": 2}})
-    assert result["applied_steps"] == 2 and not result["done"]
+    assert result["applied_steps"] == 1 and result["steps"] == 2 and not result["done"]
     assert not worker.success_latched
 
 
@@ -582,6 +659,7 @@ def test_cli_responses_timeout_and_selective_resume(tmp_path, monkeypatch):
         "run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools", "--out", out,
         "--policy-url", "http://offline/v1", "--harness-runtime", "responses-sync",
         "--max-output-tokens", "512",
+        "--max-episode-tokens", "256",
     )  # fmt: skip
     invoke(*args)
     (row,) = read_records(out / "episodes.jsonl")
@@ -591,4 +669,4 @@ def test_cli_responses_timeout_and_selective_resume(tmp_path, monkeypatch):
     invoke(*args, "--resume", "-f", "ProviderTimeoutError")
     _, retry = read_records(out / "episodes.jsonl")
     assert retry["status"] == "ok" and retry["attempt_index"] == 1
-    assert [body["max_output_tokens"] for body in requests] == [512, 512]
+    assert [body["max_output_tokens"] for body in requests] == [256, 256]

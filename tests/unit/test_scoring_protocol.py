@@ -294,7 +294,7 @@ def test_provider_timeout_is_resumable(tmp_path, after_motion):
     assert Checkpoint(retry, [req]).pending(req)
 
 
-def test_verified_episode_budget_is_never_retried(tmp_path):
+def test_episode_deadline_during_second_request_is_resumable(tmp_path):
     class Client:
         async def turn(self, **kwargs):
             if not worker.handler.steps:
@@ -304,17 +304,19 @@ def test_verified_episode_budget_is_never_retried(tmp_path):
     req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
     worker = Worker()
     cfg = EpisodeConfig(harness="vlm-tools", episode_timeout_s=0.5)
-    episode = asyncio.run(run_agent_episode(worker, req, client=Client(), cfg=cfg))
+    with pytest.raises(ProviderTimeoutError) as caught:
+        asyncio.run(run_agent_episode(worker, req, client=Client(), cfg=cfg))
     opts = {"out": tmp_path, "policy": "vlm-tools"}
     checkpoint = Checkpoint(opts, [req])
-    checkpoint.record(req, episode, None, 1)
+    checkpoint.record(req, None, caught.value, 1)
     (row,) = read_records(checkpoint.path)
-    assert worker.handler.adapter.grades == 1
-    assert row["status"] == "ok" and row["stop_reason"] == "agent_timeout"
-    assert row["error_kind"] is row["error_type"] is None
-    for filters in (None, ["TimeoutError", "ProviderTimeoutError"]):
-        resumed = Checkpoint(dict(opts, resume=True, filter_error_types=filters), [req])
-        assert not resumed.pending(req)
+    assert worker.handler.adapter.grades == 0
+    assert row["status"] == "error" and row["stop_reason"] == "timeout"
+    assert row["turns"] == row["sim_steps"] == 1
+    assert row["error_type"] == "ProviderTimeoutError"
+    assert not Checkpoint(dict(opts, resume=True), [req]).pending(req)
+    retry = dict(opts, resume=True, filter_error_types=["ProviderTimeoutError"])
+    assert Checkpoint(retry, [req]).pending(req)
 
 
 _OK = dict(task_id="sample", seed=0, success=True, status="ok", reward=1.0)
@@ -335,13 +337,12 @@ _OK = dict(task_id="sample", seed=0, success=True, status="ok", reward=1.0)
         ("status", None),
         ("status", "unknown"),
         ("native_scores", []),
-        ("native_scores", {"steps": [{"score": True}]}),
         ("attempt_index", True),
         ("attempt_index", -1),
     ]
     + [
-        (field, {"points": value} if field == "native_scores" else value)
-        for field in ("reward", "raw_score", "native_scores")
+        (field, value)
+        for field in ("reward", "raw_score")
         for value in (True, "1", float("nan"), float("inf"), -float("inf"))
     ],
 )
@@ -350,6 +351,14 @@ def test_invalid_scores_are_rejected_before_deduplication(tmp_path, field, value
     bad = {**_OK, field: value}
     journal.write_text("\n" + json.dumps(bad) + "\n" + json.dumps(_OK) + "\n")
     with pytest.raises(ValueError, match=rf"episodes.jsonl:2:.*{field}"):
+        score_runs([tmp_path])
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_nested_native_score_must_be_finite(tmp_path, value):
+    bad = dict(_OK, native_scores={"STEPS": [{"name": "pick", "values": [None, value]}]})
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(bad) + "\n" + json.dumps(_OK))
+    with pytest.raises(ValueError, match=r"native_scores.STEPS\[0\].values\[1\].*finite"):
         score_runs([tmp_path])
 
 
@@ -399,6 +408,58 @@ def test_incompatible_experiments_cannot_merge(tmp_path, field, first, second):
     b = _shard(tmp_path / "b", [_OK], **{field: second})
     with pytest.raises(ValueError, match=f"different {field}"):
         score_runs([a, b])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"layout": 4},
+        {"layout_index": 2},
+        {"scene_seed": 0},
+        {"attempt_index": 2},
+        {"success": False},
+        {"native_scores": {"valid": 1}},
+        {"status": "error"},
+    ],
+)
+def test_shard_conflict_is_order_independent_after_local_retries(tmp_path, change):
+    row = dict(
+        _OK,
+        layout=3,
+        layout_index=0,
+        scene_seed=7,
+        attempt_index=1,
+        group_index=0,
+        native_scores={"valid": True},
+    )
+    a, b = [_shard(tmp_path / name, [row]) for name in ("a", "b")]
+    first = dict(row, status="error", attempt_index=0, success=False)
+    (a / "episodes.jsonl").write_text(json.dumps(first) + "\n" + json.dumps(row))
+    (b / "episodes.jsonl").write_text(json.dumps(row))
+    assert score_runs([a, b])["success_rate"] == 1
+    (b / "episodes.jsonl").write_text(json.dumps({**row, **change}))
+    for dirs in ([a, b], [b, a]):
+        with pytest.raises(ValueError, match="conflicting records.*across shards"):
+            score_runs(dirs)
+
+
+def test_distinct_task_variants_coexist_order_independently_across_shards(tmp_path):
+    shards = []
+    for variant in ("a", "b"):
+        row = dict(_OK, task_variant=variant, success=variant == "a")
+        shard = _shard(tmp_path / variant, [row])
+        (shard / "episodes.jsonl").write_text(json.dumps(row))
+        shards.append(shard)
+    for order in (shards, list(reversed(shards))):
+        summary = score_runs(order)
+        assert summary["total_episodes"] == 2
+        assert summary["success_rate"] == pytest.approx(0.5)
+
+
+def test_overlapping_plans_cannot_change_metadata_of_missing_episodes(tmp_path):
+    shards = [_shard(tmp_path / mode, [dict(_OK, mode=mode)]) for mode in ("one", "two")]
+    with pytest.raises(ValueError, match="conflicting plans"):
+        score_runs(shards)
 
 
 def test_overlapping_shards_cannot_hide_a_local_edit(tmp_path):
@@ -491,8 +552,9 @@ def test_planned_groups_survive_reset_failure_and_missing_episode(tmp_path):
     items = json.loads((tmp_path / "manifest.json").read_text())["episodes"]
     assert [r["config_name"] for r in items] == ["demo_randomized"] * 3 + ["demo_clean"]
     assert all(r["mode"] == "test" for r in items)
-    with pytest.raises(ValueError, match="config_name.*conflicts"):
-        checkpoint.record(hard[0], EpisodeResult(reset_info={"config_name": "demo_clean"}), None, 0)
+    for key in ("config_name", "split", "mode"):
+        with pytest.raises(ValueError, match=f"{key}.*conflicts"):
+            checkpoint.record(hard[0], EpisodeResult(reset_info={key: "different"}), None, 0)
     assert not checkpoint.path.read_bytes()
     checkpoint.record(hard[0], EpisodeResult(success=True), None, 1)
     checkpoint.record(hard[1], None, RuntimeError("reset failed"), 1)
@@ -508,7 +570,8 @@ def test_planned_groups_survive_reset_failure_and_missing_episode(tmp_path):
         assert row["config_name"] == "demo_randomized"
         assert row["mode"] == "test" and row["split"] == "held-out"
     assert normalized[-1]["config_name"] == "demo_clean"
-    rows[1]["reset_info"] = {"config_name": "demo_clean"}
-    checkpoint.path.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    with pytest.raises(ValueError, match="episodes.jsonl:2:.*config_name.*conflicts"):
-        score_runs([tmp_path], suite)
+    for key in ("config_name", "split", "mode"):
+        rows[1]["reset_info"] = {key: "different"}
+        checkpoint.path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        with pytest.raises(ValueError, match=f"episodes.jsonl:2:.*{key}.*conflicts"):
+            score_runs([tmp_path], suite)

@@ -23,15 +23,17 @@ PLAN_FIELDS = ("config_name", "mode", "split")
 
 def episode_metadata(plan: Row, info: Row) -> Row:
     """Fill undeclared fields from reset, keeping planned groups even on failed resets."""
-    planned, actual = plan.get("config_name"), info.get("config_name")
-    if planned is not None and actual is not None and planned != actual:
-        raise ValueError(
-            f"{plan.get('task_id')}: runtime config_name {actual!r} conflicts with "
-            f"planned config_name {planned!r}"
-        )
-    return {
-        key: value for key in PLAN_FIELDS if (value := plan.get(key, info.get(key))) is not None
-    }
+    metadata = {}
+    for key in PLAN_FIELDS:
+        planned, actual = plan.get(key), info.get(key)
+        if planned is not None and actual is not None and planned != actual:
+            raise ValueError(
+                f"{plan.get('task_id')}: runtime {key} {actual!r} conflicts with "
+                f"planned {key} {planned!r}"
+            )
+        if planned is not None or actual is not None:
+            metadata[key] = planned if planned is not None else actual
+    return metadata
 
 
 def episode_key(row: Row) -> tuple[str, int, int | None, str | None]:
@@ -52,15 +54,19 @@ def _number(value: Any, name: str) -> None:
 
 
 def _native_scores(value: Any, name: str) -> None:
-    # Some adapters report a list of per-stage dictionaries.
+    """Native grading evidence is a JSON tree, including names and optional metrics."""
     if isinstance(value, dict):
         for key, score in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"invalid {name}: expected string keys")
             _native_scores(score, f"{name}.{key}")
     elif isinstance(value, list):
         for index, score in enumerate(value):
             _native_scores(score, f"{name}[{index}]")
-    else:
+    elif type(value) is float:
         _number(value, name)
+    elif value is not None and type(value) not in (str, bool, int):
+        raise ValueError(f"invalid {name}: expected a JSON value")
 
 
 def validate_record(row: Row, *, plan: dict | None = None, require_status: bool = True) -> tuple:
@@ -142,6 +148,10 @@ def _summary(rows: list[Row]) -> Row:
     )
 
 
+class MetricRejected(ValueError):
+    """The official metric ran but refused to produce a score."""
+
+
 def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
     script = (config.dir / config.metric_script).resolve()
     if not script.is_relative_to(config.dir.resolve()) or not script.is_file():
@@ -163,7 +173,7 @@ def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
         except subprocess.TimeoutExpired as exc:
             raise ValueError(f"{script} timed out after {timeout_s:g}s") from exc
         if proc.returncode:
-            raise ValueError(
+            raise MetricRejected(
                 f"{script} failed with exit code {proc.returncode}: {proc.stderr[-2000:]}"
             )
         if not output.is_file():
@@ -202,15 +212,14 @@ def _dataset(value: str | Path) -> DatasetConfig:
     return _local_dataset(str(value))
 
 
-def _index_episodes(plans: list[Row], records: list[Row]) -> tuple[dict, dict]:
-    """Resolve legacy keys before applying last-record-wins, in either merge order."""
+def _index_episodes(plans: list[Row], journals: dict[Path, list[Row]]) -> tuple[dict, dict]:
+    """Only entries within the same append-only journal have a retry order."""
     variants = defaultdict(set)
-    for row in chain(plans, records):
+    for row in chain(plans, *journals.values()):
         if variant := row.get("task_variant"):
             variants[row["task_id"]].add(variant)
 
-    def index(rows):
-        result = {}
+    def normalized(rows):
         for row in rows:
             task_id = row["task_id"]
             if row.get("task_variant") is None and (matches := variants.get(task_id)):
@@ -220,10 +229,31 @@ def _index_episodes(plans: list[Row], records: list[Row]) -> tuple[dict, dict]:
                         "Score the legacy run separately."
                     )
                 row = {**row, "task_variant": next(iter(matches))}
-            result[episode_key(row)] = row
-        return result
+            yield episode_key(row), row
 
-    return index(plans), index(records)
+    def identical(left, right):
+        # Python equality alone equates a boolean validity flag and a numeric score.
+        return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+    records, owners = {}, {}
+    for path, rows in journals.items():
+        # Resolve ordered retries within one journal before checking cross-shard ownership.
+        local = dict(normalized(rows))
+        for key, row in local.items():
+            owner, previous = owners.setdefault(key, (path, row))
+            if owner != path and not identical(previous, row):
+                raise ValueError(
+                    f"conflicting records for {key!r} across shards {owner} and {path}"
+                )
+            records[key] = row
+
+    # Plans have no retry order, including for missing episodes.
+    planned = {}
+    for key, row in normalized(plans):
+        if key in planned and not identical(planned[key], row):
+            raise ValueError(f"conflicting plans for {key!r} across shards")
+        planned[key] = row
+    return planned, records
 
 
 def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
@@ -262,6 +292,13 @@ def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
 def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row | None:
     """Compare distinct planned initial states with the local dataset's finite spaces."""
     counts = {}
+    scoped = bool(dataset.official_tasks or dataset.official_tags)
+    selected = (
+        set(dataset.task_dirs(dataset.official_tasks, tags=dataset.official_tags))
+        if scoped
+        else None
+    )
+    official = {}
     for path in dataset.all_task_dirs():
         task = read_task(path)
         meta = task.get("metadata", {}).get("chamber", {})
@@ -273,6 +310,8 @@ def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row 
             if task_id in counts:
                 raise ValueError(f"ambiguous finite task ID {task_id!r}")
             counts[task_id] = space.count
+            if selected is not None and path in selected:
+                official[task_id] = space.count
     if not counts:
         return None
 
@@ -282,6 +321,15 @@ def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row 
         task_id = item["task_id"]
         if task_id in counts:
             states[task_id].add(item["seed"] % counts[task_id])
+    catalog = _space_summary(counts, states)
+    if not scoped:
+        return catalog
+    if not official:
+        raise ValueError("official selection matches no finite evaluatable tasks")
+    return {**_space_summary(official, states), "full_catalog": catalog}
+
+
+def _space_summary(counts: dict[str, int], states: dict[str, set[int]]) -> Row:
     partial = {
         task_id: {"planned": len(states[task_id]), "declared": count}
         for task_id, count in counts.items()
@@ -289,7 +337,7 @@ def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row 
     }
     return {
         "status": "partial" if partial else "full",
-        "planned": sum(map(len, states.values())),
+        "planned": sum(len(states[task_id]) for task_id in counts),
         "declared": sum(counts.values()),
         "incomplete_tasks": partial,
     }
@@ -300,12 +348,14 @@ def score_runs(
     dataset: DatasetConfig | str | Path | None = None,
     *,
     metric_timeout_s: float = 120.0,
+    allow_metric_rejection: bool = False,
 ) -> Row:
-    """Merge in argument and file order. Count unrecorded planned trials as zeros."""
+    """Merge shard journals. Count unrecorded planned trials as zeros."""
     _number(metric_timeout_s, "metric_timeout_s")
     if metric_timeout_s <= 0:
         raise ValueError("metric_timeout_s must be positive")
-    planned, recorded = [], []
+    planned = []
+    journals = defaultdict(list)
     warnings = []
     identity = {}
     has_manifest = False
@@ -350,13 +400,14 @@ def score_runs(
                 planned.append(item)
             if not journal.exists():
                 continue
+        recorded = journals[journal.resolve()]
         for row in read_records(journal, plan=shard, require_status=require_status):
             if row.get("dataset"):
                 refs.add(row["dataset"])
             check_commit(row)
             recorded.append(row)
-    plans, records = _index_episodes(planned, recorded)
-    duplicates = len(recorded) - len(records)
+    plans, records = _index_episodes(planned, journals)
+    duplicates = sum(map(len, journals.values())) - len(records)
     if dataset is not None and not isinstance(dataset, DatasetConfig):
         dataset = _dataset(dataset)
     ref = identity.get("dataset") or (next(iter(refs)) if len(refs) == 1 else None)
@@ -379,7 +430,7 @@ def score_runs(
         warnings.append(f"{unplanned} recorded episodes outside the available plans")
     failed = sum(r.get("status") == "error" for r in records.values())
     for count, label in (
-        (duplicates, "duplicate (latest wins)"),
+        (duplicates, "duplicate"),
         (missing, "missing"),
         (failed, "failed"),
     ):
@@ -408,7 +459,14 @@ def score_runs(
         warnings.append("No planned episodes: no data to score")
         official = {"status": "no_data"}
     elif dataset and dataset.metric_script:
-        official = _metric(dataset, rows, metric_timeout_s)
+        try:
+            official = _metric(dataset, rows, metric_timeout_s)
+        except MetricRejected as exc:
+            if not allow_metric_rejection:
+                raise
+            official = None
+            summary["official_score_error"] = str(exc)
+            warnings.append(f"Official score unavailable: {exc}")
     else:
         official = dict(summary)
     coverage = {

@@ -924,6 +924,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "provider_concurrency",
             "request_timeout_s",
             "max_output_tokens",
+            "max_episode_tokens",
             "sandbox",
             "all_episodes",
             "resume",
@@ -1383,11 +1384,14 @@ def run_cmd(
         str | None, typer.Option("--api-key-file", help="Host API key file for vlm-tools.")
     ] = None,
     provider_concurrency: Annotated[
-        int | None, typer.Option("--provider-concurrency", min=1, help="Responses concurrency.")
+        int | None, typer.Option("--provider-concurrency", min=1, help="Model request concurrency.")
     ] = None,
     request_timeout_s: RequestTimeoutOpt = None,
     max_output_tokens: Annotated[
-        int | None, typer.Option(min=1, help="Maximum output tokens per vlm-tools request.")
+        int | None, typer.Option(min=1, help="Output tokens per vlm-tools request (default 16384).")
+    ] = None,
+    max_episode_tokens: Annotated[
+        int | None, typer.Option(min=1, help="Stop at this input + output total between turns.")
     ] = None,
     sandbox: Annotated[
         str | None, typer.Option("--sandbox", help="Native worker isolation.")

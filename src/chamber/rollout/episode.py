@@ -36,6 +36,7 @@ DEFAULT_SYSTEM_PROMPT = (
 
 REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 RESPONSES_RUNTIMES = ("responses", "responses-sync")
+DEFAULT_TOOL_OUTPUT_TOKENS = 16384
 
 OnMalformed = Literal["retry", "noop"]
 
@@ -125,6 +126,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     temperature: float = 1.0
     max_tokens: int | None = None
     max_output_tokens: int | None = None
+    max_episode_tokens: int | None = None
     allow_shared_proc: bool = False
     dense_reward_key: str | None = None
     format_penalty: float = 0.0
@@ -166,8 +168,18 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
             if self.max_tokens not in (None, self.max_output_tokens):
                 raise ValueError("Conflicting max_tokens and max_output_tokens")
             self.max_tokens = self.max_output_tokens
-        if self.max_tokens is None and not responses:
-            self.max_tokens = 16384 if self.harness == "vlm-tools" else 256
+        if self.max_episode_tokens is not None and (
+            self.harness != "vlm-tools"
+            or type(self.max_episode_tokens) is not int
+            or self.max_episode_tokens < 1
+        ):
+            raise ValueError("max_episode_tokens requires vlm-tools and a positive limit")
+        if self.max_tokens is None:
+            self.max_tokens = DEFAULT_TOOL_OUTPUT_TOKENS if self.harness == "vlm-tools" else 256
+        if self.harness == "vlm-tools" and (
+            type(self.max_tokens) is not int or self.max_tokens < 1
+        ):
+            raise ValueError("max_tokens must be a positive integer for vlm-tools")
         if self.max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {self.max_turns}")
         if self.chunk < 1:

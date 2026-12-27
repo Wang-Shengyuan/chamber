@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import call, patch
 
+import httpx
 import pytest
 from aiohttp import web
 
@@ -20,6 +21,7 @@ from chamber.rollout.harnesses.responses_client import (
 )
 from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, run_vlm_tools_episode
 from chamber.rollout.protocol import PolicyError, RolloutRequest
+from chamber.rollout.transport import JsonHttp
 from chamber.scoring import read_records, score_runs
 from tests.unit.test_scoring import dataset, invoke
 from tests.unit.test_vlm_tools import Worker
@@ -34,6 +36,7 @@ REASON = dict(type="reasoning", id="r", summary=[], encrypted_content="opaque")
 async def server(handler):
     app = web.Application()
     app.router.add_post("/v1/responses", handler)
+    app.router.add_post("/v1/chat/completions", handler)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 0).start()
@@ -142,7 +145,7 @@ def test_round_trip_and_window(tmp_path):
     for body in requests:
         assert body["stream"] and body["store"] is False
         assert body["instructions"] and body["reasoning"] == {"effort": "high"}
-        assert "max_output_tokens" not in body
+        assert body["max_output_tokens"] == 16384
         assert all(t["type"] == "function" and t["parameters"] and t["name"] for t in body["tools"])
         assert json.dumps(body).count("data:image/png;base64,") == 1
     assert "omitted" in str(b["input"][1])
@@ -159,7 +162,7 @@ def test_round_trip_and_window(tmp_path):
         (None, [], {}),
         ("error", [], {}),
         ("response.failed", [], {}),
-        ("response.incomplete", [], {"incomplete_details": {"reason": "max_output_tokens"}}),
+        ("response.incomplete", [], {"incomplete_details": {"reason": "content_filter"}}),
         ("response.completed", [], {"status": "failed"}),
         ("response.completed", [], {"model": MODEL + "-other"}),
         ("response.completed", [dict(CALL, name="unknown", call_id="other")], {}),
@@ -187,14 +190,139 @@ def test_reject_entire_turn(terminal, extra, fields):
                     client=client,
                     cfg=EpisodeConfig(harness="vlm-tools"),
                 )
-            assert getattr(exc.value, "truncated", False) == (terminal == "response.incomplete")
+            if terminal == "response.incomplete":
+                assert exc.value.turns == 1 and not exc.value.truncated
             assert not worker.handler.adapter.calls and client._client.is_closed
 
     asyncio.run(run())
     assert requests == 1
 
 
-@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@pytest.mark.parametrize("runtime", ["chat", "responses-sync", "responses"])
+def test_truncated_turn_is_metered_but_never_executed(tmp_path, runtime):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        partial = len(requests) == 2
+        inputs, outputs = (100, 128) if partial else (50, 10)
+        item = dict(CALL, call_id="partial", arguments="{") if partial else CALL
+        if runtime == "chat":
+            msg = {"tool_calls": [{"id": item["call_id"], "function": item}]}
+            choice = dict(message=msg, finish_reason="length" if partial else "tool_calls")
+            usage = dict(prompt_tokens=inputs, completion_tokens=outputs)
+            return web.json_response(dict(choices=[choice], usage=usage))
+        fields = dict(model=MODEL, usage=dict(input_tokens=inputs, output_tokens=outputs))
+        fields["status"] = "incomplete" if partial else "completed"
+        if partial:
+            fields["incomplete_details"] = {"reason": "max_output_tokens"}
+        if runtime == "responses":
+            return await sse(request, [item], "response." + fields["status"], **fields)
+        return web.json_response(dict(output=[item], **fields))
+
+    worker = Worker()
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+
+    async def run():
+        async with server(handler) as url:
+            return await run_vlm_tools_episode(
+                worker,
+                req,
+                cfg=EpisodeConfig(harness="vlm-tools", harness_runtime=runtime),
+                base_url=url,
+                model=MODEL,
+            )
+
+    result = asyncio.run(run())
+    assert len(requests) == result.turns == 2 and result.stop_reason == "max_tokens"
+    assert (
+        result.sim_steps == worker.handler.adapter.grades == len(worker.handler.adapter.calls) == 1
+    )
+    journal = Checkpoint({"out": tmp_path}, [req])
+    journal.record(req, result, None, 1)
+    (row,) = read_records(journal.path)
+    assert row["turns"] == 2 and row["sim_steps"] == 1
+    assert row["token_usage"] == {"input_tokens": 150, "output_tokens": 138}
+
+
+def test_semaphore_wait_is_outside_request_timeout():
+    async def run():
+        sem = asyncio.Semaphore(0)
+        client = ResponsesTools(
+            "http://localhost/v1", None, MODEL, timeout=0.02, stream=False, semaphore=sem
+        )
+
+        async def reply(request):
+            return httpx.Response(200, json=dict(model=MODEL, status="completed", output=[CALL]))
+
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+        try:
+            asyncio.get_running_loop().call_later(0.06, sem.release)
+            turn = await client.turn(messages=[], tools=TOOLS)
+            assert len(turn.tool_calls) == 1
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("runtime", ["chat", "responses-sync", "responses"])
+def test_deadline_in_provider_queue_after_motion(runtime):
+    calls = 0
+    sem = asyncio.Semaphore(1)
+    worker = Worker()
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        usage = dict(input_tokens=10, output_tokens=8)
+        if runtime == "chat":
+            msg = {"tool_calls": [{"id": "one", "function": CALL}]}
+            return web.json_response(dict(choices=[dict(message=msg)], usage=usage))
+        if runtime == "responses":
+            return await sse(request, [CALL], usage=usage)
+        return web.json_response(dict(model=MODEL, status="completed", usage=usage, output=[CALL]))
+
+    async def step(action):
+        await sem.acquire()
+        return await Worker.step(worker, action)
+
+    async def run():
+        worker.step = step
+        cfg = EpisodeConfig(harness="vlm-tools", harness_runtime=runtime, episode_timeout_s=0.5)
+        async with server(handler) as url:
+            with pytest.raises(ProviderTimeoutError) as caught:
+                await run_vlm_tools_episode(
+                    worker,
+                    RolloutRequest("none", 0),
+                    cfg=cfg,
+                    model=MODEL,
+                    semaphore=sem,
+                    base_url=url,
+                )
+        assert calls == caught.value.turns == caught.value.sim_steps == 1
+        assert caught.value.token_usage == {"input_tokens": 10, "output_tokens": 8}
+        assert worker.handler.adapter.grades == 0
+
+    asyncio.run(run())
+
+
+def test_json_http_enforces_total_deadline_across_phases():
+    async def send_request(self, request, **kwargs):
+        for _ in range(3):
+            await asyncio.sleep(0.025)
+        return httpx.Response(200, json={})
+
+    async def run():
+        async with JsonHttp(timeout_s=0.05) as client:
+            with patch.object(httpx.AsyncClient, "send", send_request), pytest.raises(TimeoutError):
+                await client.exchange("http://localhost/v1", {})
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [429, 502, 503])
 def test_transient_http_errors_retry_before_streaming(status):
     requests = []
 
@@ -219,7 +347,9 @@ def test_transient_http_errors_retry_before_streaming(status):
     assert requests == [requests[0]] * 4
 
 
-@pytest.mark.parametrize("status,attempts", [(400, 1), (401, 1), (503, 4), (504, 4)])
+@pytest.mark.parametrize(
+    "status,attempts", [(400, 1), (401, 1), (408, 1), (500, 1), (503, 4), (504, 1)]
+)
 def test_http_retry_limit(status, attempts):
     requests = 0
 
@@ -232,8 +362,11 @@ def test_http_retry_limit(status, attempts):
         async with server(handler) as url:
             client = ResponsesTools(url, None, MODEL)
             try:
-                with pytest.raises(ProviderTimeoutError if status == 504 else PolicyError):
+                with pytest.raises(PolicyError) as caught:
                     await client.turn(messages=[], tools=TOOLS)
+                assert type(caught.value) is (
+                    ProviderTimeoutError if status in (408, 504) else PolicyError
+                )
             finally:
                 await client.close()
 

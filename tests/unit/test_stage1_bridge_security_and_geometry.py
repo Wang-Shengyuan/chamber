@@ -47,9 +47,12 @@ class World:
         self.t=0
         return self.observe(), dict(actual_seed=seed+2,layout="hidden",object_model="secret")
 
+    def set_agent_session(self, blind):
+        self.blind = blind
+
     def step(self, action):
         self.t+=1
-        return self.observe(), 1, True, False, {"success":True,"reward":1}
+        return self.observe(), 1, not self.blind or self.t==3, False, {"success":True,"reward":1}
 
     def grade(self):
         return {"success": self.t==3}
@@ -110,10 +113,10 @@ def test_public_snapshot_round_trip(tmp_path):
 
 
 def test_frozen_success_is_private_until_step_budget(tmp_path):
-    # The simulator freezes after one tick and repeats both Gym flags on later calls.
+    # A finished simulator must never receive another action.
     frozen = (
-        WORKER.replace("self.t+=1", "self.t=1")
-        .replace("1, True, False,", "1, True, True,")
+        WORKER.replace("self.t+=1", "assert self.t == 0; self.t+=1")
+        .replace("1, not self.blind or self.t==3, False,", "1, True, True,")
         .replace("self.t==3", "self.t==1")
     )
 

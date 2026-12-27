@@ -21,6 +21,7 @@ OPTIONS = (
     "stop_on_length",
     "temperature",
     "max_tokens",
+    "max_episode_tokens",
     "dense_reward_key",
     "format_penalty",
     "on_malformed",

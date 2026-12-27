@@ -337,10 +337,11 @@ class WarmWorldBridge:
                 res = self._world(lambda part=part: self.worker.step(part[0]), applied=applied)
             else:
                 res = self._world(lambda part=part: self.worker.step_chunk(part), applied=applied)
-            steps = int(getattr(res, "applied_steps", res.steps))
+            # Blind sessions can spend public replay steps after the SDK has stopped.
+            steps = int(res.steps)
             self.executed += part[:steps]
             applied += steps
-            self.stats.sim_steps += steps
+            self.stats.sim_steps += int(getattr(res, "applied_steps", steps))
             self._observe(
                 res.observation,
                 done=res.done,
@@ -359,9 +360,9 @@ class WarmWorldBridge:
             res = await (
                 self.worker.step(part[0]) if len(part) == 1 else self.worker.step_chunk(part)
             )
-            self.executed += part[: int(getattr(res, "applied_steps", res.steps))]
+            self.executed += part[: int(res.steps)]
             self._observe(res.observation, done=res.done, steps=len(self.executed))
-            if res.done or int(getattr(res, "applied_steps", res.steps)) < len(part):
+            if res.done or int(res.steps) < len(part):
                 break
 
     # ------------------------------------------------------------------ endpoints

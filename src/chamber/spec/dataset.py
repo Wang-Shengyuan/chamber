@@ -73,6 +73,9 @@ class DatasetConfig(BaseModel):
     primary_metric: str = "success"
     metric_script: str | None = None
     tasks: tuple[str, ...] = ("*",)
+    # Optional scoring scope, using the same name globs and required tags as task_dirs.
+    official_tasks: tuple[str, ...] = ()
+    official_tags: tuple[str, ...] = ()
     assets: tuple[AssetRef, ...] = ()  # Top-level `[[assets]]` of the dataset.toml.
     path: Path = Field(exclude=True)
 

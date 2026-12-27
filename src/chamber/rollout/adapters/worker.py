@@ -23,6 +23,7 @@ import argparse
 import inspect
 import json
 import math
+import operator
 import struct
 import sys
 import time
@@ -390,6 +391,9 @@ class AdapterHandler:
         self._refresh_specs()
         self.seed = 0
         self.steps = 0
+        self._sealed = False
+        self._frozen_obs = None
+        self._virtual_steps = 0
         self.episode_return = 0.0
         self.last_info: dict[str, Any] = {}
         self.success: bool | None = None
@@ -471,7 +475,7 @@ class AdapterHandler:
         if refresh or not images:
             if spans is not None:
                 started = time.monotonic()
-            if refresh or (self.lane is None and callable(getattr(self.adapter, "render", None))):
+            if self.lane is None and callable(getattr(self.adapter, "render", None)):
                 images = frames(self.adapter.render(), self.cameras)
             elif self.lane is not None and callable(getattr(self.adapter, "render_lane", None)):
                 images = frames(self.adapter.render_lane(self.lane), self.cameras)
@@ -534,6 +538,7 @@ class AdapterHandler:
                         "truncated",
                         "reward",
                         "layout",
+                        "layout_index",
                         "layout_id",
                         "seed",
                         "actual_seed",
@@ -608,8 +613,16 @@ class AdapterHandler:
         """A coding agent may replay and inspect a trajectory before submitting it."""
         return self.agent_session and not self.stop_on_success
 
+    @property
+    def _stopped(self) -> bool:
+        """Physics can end before the public session is done."""
+        return self.terminal or self._sealed
+
     def _begin(self, seed, raw):
         self.seed, self.steps, self.episode_return = int(seed or 0), 0, 0.0
+        self._sealed = False
+        self._frozen_obs = None
+        self._virtual_steps = 0
         self.last_info, self.success, self.terminal = {}, None, False
         self.success_latched = False
         self.terminated = self.truncated = False
@@ -636,29 +649,38 @@ class AdapterHandler:
             or name not in getattr(self.adapter, "tool_capabilities", lambda: ())()
         ):
             raise InvalidActionError("unsupported tool command")
+        requested = args.get("steps", 1) if name == "wait_steps" else 1
+        if type(requested) is not int or requested < 1:
+            raise InvalidActionError("invalid requested step count")
+        if self._sealed:
+            return self._result(self._frozen_obs, 0.0, 0, requested)
         applied, reward = 0, 0.0
         try:
             self.pace()
-            for result in self.adapter.execute_command(name, args, self.max_steps - self.steps):
-                count = int(result[-1].get("applied_steps", 1))
-                if not 1 <= count <= self.max_steps - self.steps:
-                    raise ValueError("invalid tool step count")
+            execute = self.adapter.execute_command
+            params = (name, args, self.max_steps - self.steps)
+            try:
+                inspect.signature(execute).bind(*params, stop_on_success=self.stop_on_success)
+            except (TypeError, ValueError):
+                results = execute(*params)
+            else:
+                results = execute(*params, stop_on_success=self.stop_on_success)
+            for result in results:
+                raw, r, count = self._apply(result, limit=self.max_steps - self.steps)
                 applied += count
-                self.steps += count
-                raw, r = self._apply(result)
                 reward += r
-                if self.terminal:
+                if self._stopped:
                     break
-            if not applied:
+            if not applied and not self._stopped:
                 raise InvalidActionError("command produced no motion")
-            obs = self._obs(raw, refresh="images" not in raw)
+            obs = self._obs(raw, refresh=not isinstance(raw, Mapping) or "images" not in raw)
         except Exception as exc:
             if not applied and isinstance(exc, InvalidActionError):
                 raise
             raise WorkerCallError(
                 str(exc), error_kind="env_unstable", applied_steps=applied
             ) from exc
-        return self._result(obs, reward, applied)
+        return self._result(obs, reward, applied, requested)
 
     def step_chunk(self, actions: Sequence[Any], *, spans=None) -> dict[str, Any]:
         if (
@@ -680,6 +702,8 @@ class AdapterHandler:
         reward, applied, raw = 0.0, 0, None
         refresh = False
         chunk = [] if self.terminal else chunk[: max(0, self.max_steps - self.steps)]
+        if self._sealed:
+            return self._result(self._frozen_obs, 0.0, 0, len(chunk))
         use_commands = bool(chunk) and (self.controller is not None or callable(self.commands))
         if spans is not None:
             started = time.monotonic()
@@ -703,15 +727,14 @@ class AdapterHandler:
                         else:
                             self.pace()
                             result = self.adapter.step(command)
-                        self.steps += 1
-                        applied += 1
-                        raw, r = self._apply(result)
+                        raw, r, count = self._apply(result)
+                        applied += count
                         reward += r
-                        if self.terminal:
+                        if self._stopped:
                             break
-                    if self.terminal:
+                    if self._stopped:
                         break
-                if applied == before:
+                if applied == before and not self._stopped:
                     # Keep the last sensors but never replay a previous tick's info.
                     if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], Mapping):
                         raw = raw[0]
@@ -725,15 +748,7 @@ class AdapterHandler:
                 # Native aggregate follows step's contract plus applied_steps for early exits.
                 self.pace()
                 result = self.native_chunk(chunk, stop_on_success=self.stop_on_success)
-                info = result.get("info") if isinstance(result, Mapping) else result[-1]
-                meta = result if isinstance(result, Mapping) else {}
-                applied = int(
-                    meta.get("applied_steps", (info or {}).get("applied_steps", len(chunk)))
-                )
-                if not 1 <= applied <= len(chunk):
-                    raise ValueError("invalid applied_steps")
-                self.steps += applied
-                raw, reward = self._apply(result)
+                raw, reward, applied = self._apply(result, limit=len(chunk), default=len(chunk))
             else:
                 for index, action in enumerate(chunk):
                     render = not self.render_flag or index == len(chunk) - 1
@@ -745,11 +760,10 @@ class AdapterHandler:
                         result = self.adapter.step(action, render=render)
                     else:
                         result = self.adapter.step(action)
-                    self.steps += 1
-                    applied += 1
-                    raw, r = self._apply(result)
+                    raw, r, count = self._apply(result)
+                    applied += count
                     reward += r
-                    if self.terminal:
+                    if self._stopped:
                         if not render:
                             self.pace()
                             refresh = True
@@ -769,10 +783,18 @@ class AdapterHandler:
             raise WorkerCallError(
                 f"{type(exc).__name__}: {exc}", error_kind="env_unstable", applied_steps=applied
             ) from exc
-        return self._result(obs, reward, applied)
+        return self._result(obs, reward, applied, len(chunk))
 
-    def _apply(self, result):
+    def _apply(self, result, *, limit=1, default=1):
         raw, r, terminated, truncated, info = split_step(result)
+        meta = result if isinstance(result, Mapping) else {}
+        count = meta.get("applied_steps", info.get("applied_steps", default))
+        count = meta.get("executed_actions", info.get("executed_actions", count))
+        minimum = 0 if terminated or truncated else 1
+        if isinstance(count, bool) or not minimum <= operator.index(count) <= limit:
+            raise ValueError("invalid applied_steps")
+        count = operator.index(count)
+        self.steps += count
         self.episode_return += r
         flag = self._note_info(info)
         reason = info.get("end_reason")
@@ -782,9 +804,10 @@ class AdapterHandler:
         succeeded = flag or (reason == "success" and (terminated or truncated))
         if self.agent_session and self.stop_on_success and succeeded:
             self.success_latched = self.success = True
-        # Frozen simulators may repeat a success terminal on every subsequent tick.
-        # Keep counting accepted actions until the public budget, even if frames repeat.
+        # A hidden SDK terminal freezes physics. Later blind requests only spend
+        # public budget, without invoking another step or changing the verdict.
         if self.suppress_success and succeeded:
+            self._sealed = terminated or truncated
             terminated = truncated = False
         if self.agent_session:
             self.terminated = terminated or self.success_latched
@@ -805,9 +828,20 @@ class AdapterHandler:
             "error",
         ):
             self.end_reason = reason
-        return raw, r
+        return raw, r, count
 
-    def _result(self, obs, reward, applied):
+    def _result(self, obs, reward, applied, requested):
+        public = applied
+        if self._sealed:
+            self._frozen_obs = obs
+            remaining = self.max_steps - self.steps - self._virtual_steps
+            extra = min(remaining, max(0, requested - applied))
+            self._virtual_steps += extra
+            public += extra
+            if extra == remaining:
+                self.truncated = self.terminal = True
+                self.end_reason = "max_steps"
+            obs = {**obs, "step": self.steps + self._virtual_steps, "done": self.terminal}
         return {
             "observation": obs,
             "terminated": self.terminated,
@@ -816,7 +850,7 @@ class AdapterHandler:
             "applied_steps": applied,
             "reward": reward,
             "done": self.terminal,
-            "steps": applied,
+            "steps": public,
             "info": {"success": bool(self.success), **_small(self.last_info)},
         }
 
@@ -913,7 +947,8 @@ class AdapterHandler:
         chunks = [[] if a is None else list(a) if _is_chunk(a) else [a] for a in actions]
         try:
             for i, chunk in enumerate(chunks):
-                if chunk and i not in self.active:
+                row = self.rows[i]
+                if chunk and i not in self.active and (row.terminal or not row._sealed):
                     raise ValueError("cannot resume an inactive lane")
                 for a in chunk:
                     self.rows[i]._check(a)
@@ -943,22 +978,23 @@ class AdapterHandler:
                     else self.adapter.step_batch(batch)
                 )
                 for i in self.active:
-                    self.rows[i].steps += 1
-                    applied[i] += 1
-                for i in self.active:
-                    raw[i], r = self.rows[i]._apply(results[i])
+                    raw[i], r, count = self.rows[i]._apply(results[i])
+                    applied[i] += count
                     rewards[i] += r
-                finished = {i for i in self.active if self.rows[i].terminal}
+                finished = {i for i in self.active if self.rows[i]._stopped}
                 if finished and not render:
                     self.pace()
                     images = self.adapter.render_batch()
                     for i in finished:
                         raw[i] = dict(raw[i] or {}, images=images[i])
                 self._freeze(finished)
-            return [
-                row._result(row._obs(raw[i]) if applied[i] else {}, rewards[i], applied[i])
-                for i, row in enumerate(self.rows)
-            ]
+            replies = []
+            for i, row in enumerate(self.rows):
+                obs = row._frozen_obs
+                if obs is None:
+                    obs = row._obs(raw[i]) if chunks[i] else {}
+                replies.append(row._result(obs, rewards[i], applied[i], len(chunks[i])))
+            return replies
         except Exception as exc:
             raise WorkerCallError(
                 str(exc),

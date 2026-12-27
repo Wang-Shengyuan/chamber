@@ -126,12 +126,11 @@ class RemoteClient:
         # Older v1 nodes reject unknown options. Only send explicit opt-ins.
         if options["codex_multi_agent"] is False:
             del options["codex_multi_agent"]
-        if options["reasoning_effort"] is None:
-            del options["reasoning_effort"]
+        for key in ("reasoning_effort", "max_episode_tokens", "harness_options"):
+            if options[key] is None:
+                del options[key]
         if options["profile_steps"] is False:
             del options["profile_steps"]
-        if options["harness_options"] is None:
-            del options["harness_options"]
         return options
 
     def group_tasks(self, tasks):

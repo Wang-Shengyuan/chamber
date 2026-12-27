@@ -167,6 +167,7 @@ class RolloutJobConfig:
     temperature: float | None = None
     max_tokens: int | None = None
     max_output_tokens: int | None = None
+    max_episode_tokens: int | None = None
     max_history_images: int = 4
     export_atif: bool = True
     export_verl: bool = False
@@ -281,10 +282,10 @@ class RolloutJobConfig:
             raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
         if self.max_tokens is not None and int(self.max_tokens) < 1:
             raise RunConfigError(f"max_tokens must be >= 1, got {self.max_tokens}")
-        if self.max_output_tokens is not None and (
-            type(self.max_output_tokens) is not int or self.max_output_tokens < 1
-        ):
-            raise RunConfigError("--max-output-tokens must be >= 1")
+        for key in ("max_output_tokens", "max_episode_tokens"):
+            limit = getattr(self, key)
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise RunConfigError(f"--{key.replace('_', '-')} must be >= 1")
         if self.max_history_images < 0:
             raise RunConfigError("max_history_images must be >= 0")
         return self
@@ -307,8 +308,8 @@ class RolloutJobConfig:
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
                 "episode_timeout_s", "request_timeout_s", "calibrate_vram",
-                "temperature", "max_tokens", "harness_runtime", "codex_multi_agent",
-                "reasoning_effort", "api_key_file",
+                "temperature", "max_tokens", "max_episode_tokens", "harness_runtime",
+                "codex_multi_agent", "reasoning_effort", "api_key_file",
                 "provider_concurrency", "resume", "filter_error_types", "max_history_images",
                 "registry",
                 "world_python", "world_python_map", "eval_lifecycle", "guard_host_processes",
@@ -320,9 +321,11 @@ class RolloutJobConfig:
             opts["policy"] = self.agent
         if opts["policy"] in RUNNERS:
             opts["stop_on_success"] = opts["policy"] == "vlm-tools"
+        if opts["policy"] != "vlm-tools":
+            for key in ("max_output_tokens", "max_episode_tokens"):
+                if getattr(self, key) is not None:
+                    raise RunConfigError(f"--{key.replace('_', '-')} requires vlm-tools")
         if self.max_output_tokens is not None:
-            if opts["policy"] != "vlm-tools":
-                raise RunConfigError("--max-output-tokens requires vlm-tools")
             if self.max_tokens not in (None, self.max_output_tokens):
                 raise RunConfigError("Conflicting max_tokens and max_output_tokens")
             opts["max_tokens"] = self.max_output_tokens

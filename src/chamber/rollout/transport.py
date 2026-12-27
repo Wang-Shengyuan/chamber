@@ -90,6 +90,11 @@ class JsonHttp:
         await self.aclose()
 
     async def exchange(self, url, payload, headers=None):
+        # Phase timeouts alone allow a slow stream or a reconnect to run indefinitely.
+        async with asyncio.timeout(self.timeout_s):
+            return await self._exchange(url, payload, headers)
+
+    async def _exchange(self, url, payload, headers):
         hdrs = {"Content-Type": "application/json", **self.headers, **(headers or {})}
         try:
             import httpx

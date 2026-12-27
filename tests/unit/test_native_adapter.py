@@ -497,6 +497,122 @@ def test_command_failures_only_retry_explicit_preflight_errors(tool, count, erro
     assert world_broken(failed.value) != retry
 
 
+@pytest.mark.parametrize("name", ["move_eef", "wait_steps"])
+@pytest.mark.parametrize("stop", [True, False])
+def test_aggregate_tool_receives_session_stop_policy(name, stop):
+    class Aggregate:
+        def reset(self, seed, options):
+            self.ticks = 0
+            return {}
+
+        def tool_capabilities(self):
+            return [name]
+
+        def execute_command(self, tool, args, limit, *, stop_on_success=False):
+            for _ in range(limit):
+                self.ticks += 1
+                if self.ticks == 1 and stop_on_success:
+                    break
+            yield {}, 0, False, False, {"applied_steps": self.ticks, "success": self.ticks == 1}
+
+        def grade(self):
+            return {"success": False, "native_scores": {"E2E": int(self.ticks == 1)}}
+
+    worker = AdapterHandler(Aggregate(), max_steps=20)
+    worker.reset(0, {"_chamber_agent_session": True, "_chamber_stop_on_success": stop})
+    result = worker.step({"_chamber_tool": name, "arguments": {"steps": 20}})
+    assert result["applied_steps"] == (1 if stop else 20)
+    assert result["done"] and result["terminated"] is stop
+    verdict = worker.verify()
+    assert verdict["success"] is stop and verdict["native_scores"]["E2E"] == int(stop)
+
+
+@pytest.mark.parametrize("path", ["step", "tool", "chunk", "commands"])
+@pytest.mark.parametrize("blind", [False, True])
+def test_online_terminal_counts_no_new_action_and_never_resubmits(path, blind):
+    class Online:
+        def reset(self, seed, options):
+            self.finished = False
+            return {}
+
+        def tool_capabilities(self):
+            return ["wait_steps"]
+
+        def step(self, action):
+            assert not self.finished, "episode already finished"
+            self.finished = True
+            return {"proprio": [42]}, 1, True, {"executed_actions": 0, "success": True}
+
+        def execute_command(self, name, args, limit):
+            yield self.step(None)
+            pytest.fail("tool iterator resumed after SDK terminal")
+
+    world = Online()
+    if path == "chunk":
+
+        def chunk(actions, *, stop_on_success):
+            obs, reward, done, info = world.step(None)
+            return dict(observation=obs, done=done, reward=reward, info=info, applied_steps=0)
+
+        world.step_chunk = chunk
+    if path == "commands":
+        world.commands = lambda action: [action, action]
+    worker = AdapterHandler(world, max_steps=3)
+    options = {"_chamber_agent_session": True, "_chamber_stop_on_success": not blind}
+    action = {"_chamber_tool": "wait_steps", "arguments": {"steps": 1}} if path == "tool" else [0]
+    for seed in [0, 1]:
+        worker.reset(seed, options)
+        result = worker.step(action)
+        assert world.finished and result["done"] is not blind
+        assert result["applied_steps"] == worker.steps == 0
+        assert result["observation"]["step"] == result["steps"] == int(blind)
+        if blind:
+            later = worker.step(action)
+            assert not later["done"] and later["observation"]["step"] == 2
+            last = worker.step_chunk([[0], [0]])
+            assert last["done"] and last["end_reason"] == "max_steps"
+            assert last["steps"] == 1 and last["observation"]["step"] == 3
+            assert last["observation"]["proprio"].tolist() == [42]
+            assert worker.steps == last["applied_steps"] == later["applied_steps"] == 0
+        assert worker.verify()["success"]
+
+
+def test_blind_batch_stops_dispatching_a_finished_lane():
+    class Pair:
+        calls = 0
+
+        def reset_batch(self, seeds, options):
+            return [{}, {}]
+
+        def step_batch(self, actions):
+            if self.calls:
+                assert actions[0] is None
+            self.calls += 1
+            return [
+                ({"proprio": [self.calls]}, 1, True, {"success": True, "executed_actions": 0}),
+                ({}, 0, False, {}),
+            ]
+
+        def verify_batch(self):
+            return [True, False]
+
+    handler = AdapterHandler(Pair(), max_steps=3, num_envs=2)
+    handler.reset_batch([0, 1], {"_chamber_agent_session": True})
+    for tick in range(1, 4):
+        frozen, active = handler.step_batch([[0], [0]])
+        assert frozen["observation"]["proprio"].tolist() == [1]
+        assert frozen["applied_steps"] == 0 and active["applied_steps"] == 1
+        assert frozen["steps"] == active["steps"] == 1
+        assert frozen["done"] == active["done"] == (tick == 3)
+    assert handler.verify_batch()[0]["success"]
+
+
+def test_zero_count_without_terminal_is_invalid():
+    world = types.SimpleNamespace(step=lambda action: ({}, 0, False, {"applied_steps": 0}))
+    with pytest.raises(WorkerCallError, match="invalid applied_steps"):
+        AdapterHandler(world, max_steps=2).step([0])
+
+
 def test_zero_tick_receipts_are_per_action_and_keep_success():
     class World:
         fresh = False
