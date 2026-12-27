@@ -16,8 +16,9 @@ from chamber.cli.checkpoint import SETTINGS, Checkpoint
 from chamber.cli.main import app
 from chamber.cli.rollout import _harness_summary
 from chamber.cli.run_config import RolloutJobConfig
+from chamber.rollout.adapters.worker import AdapterHandler
 from chamber.rollout.episode import EpisodeConfig, EpisodeResult, apply_verdict
-from chamber.rollout.protocol import RolloutRequest, VerifyResult
+from chamber.rollout.protocol import RolloutRequest, RolloutTrajectory, VerifyResult
 from chamber.scoring import read_records, score_runs
 from chamber.spec.dataset import DatasetError, load_dataset
 from tests.unit.test_native_adapter import make_slider_suite
@@ -689,6 +690,29 @@ def test_conflicting_reset_evidence_precedes_diagnostic_filter(tmp_path, field):
         score_runs([tmp_path], suite)
 
 
+@pytest.mark.parametrize(
+    "info",
+    [
+        {"requested_seed": 50},
+        {"requested_seed": False},
+        {"requested_seed": "0"},
+        {"seed": 50, "actual_seed": 0, "trial_index": 0},
+        {"seed": 50, "actual_seed": 0},
+    ],
+)
+def test_reset_seed_conflicts_are_rejected_before_overwrite(tmp_path, info):
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    adapter = SimpleNamespace(reset=lambda seed, options: ({}, info))
+    with pytest.raises(ValueError, match="reset_info"):
+        AdapterHandler(adapter, max_steps=1).reset(req.seed)
+    with pytest.raises(ValueError, match="reset_info"):
+        RolloutTrajectory(req, reset_info=info)
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    with pytest.raises(ValueError, match="reset_info"):
+        checkpoint.record(req, EpisodeResult(reset_info=info), None, 1)
+    assert not checkpoint.path.read_bytes()
+
+
 def test_requested_seed_conflict_is_rejected_before_checkpoint_flattening(tmp_path):
     req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
     checkpoint = Checkpoint({"out": tmp_path}, [req])
@@ -804,6 +828,34 @@ def test_nested_protocol_fields_override_defaults_and_detect_conflicts(tmp_path,
         journal.write_text(json.dumps(dict(row, **{key: value})))
         with pytest.raises(ValueError, match=f"{key}.*conflicts"):
             score_runs([tmp_path], suite)
+
+
+@pytest.mark.parametrize(
+    "path", [(), ("reset_info",), ("protocol_fields",), ("plan", "adapter_kwargs")]
+)
+def test_trial_space_ignores_repeated_layouts_and_preserves_explicit_null(tmp_path, path):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write('\n[defaults.chamber.world.adapter_kwargs]\nsplit="pretrain"\n')
+    with (suite / "slide-a/task.toml").open("a") as stream:
+        stream.write(
+            '\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n'
+            'state_field="trial_index"\nofficial_fields={split="pretrain"}\n'
+        )
+    journal = tmp_path / "episodes.jsonl"
+    rows = [dict(task_id="hub/slide-a", seed=i, layout=i % 5, success=True) for i in range(50)]
+    journal.write_text("\n".join(map(json.dumps, rows)))
+    space = score_runs([tmp_path], suite)["coverage"]["episode_space"]
+    assert space["planned"] == space["declared"] == 50
+
+    evidence = {"split": None}
+    for key in reversed(path):
+        evidence = {key: evidence}
+    journal.write_text("\n".join(json.dumps({**row, **evidence}) for row in rows))
+    report = score_runs([tmp_path], suite)
+    space = report["coverage"]["episode_space"]
+    assert space["planned"] == 0 and space["diagnostic_episodes"] == space["declared"] == 50
+    assert report["official_score"]["status"] == "diagnostic_only"
 
 
 def test_target_only_plan_has_zero_leaderboard_coverage(tmp_path):

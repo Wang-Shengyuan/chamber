@@ -68,11 +68,15 @@ def episode_metadata(
 ) -> Row:
     """Resolve protocol evidence before flattening. Identity fields stay at their own level."""
     metadata = {}
+    nulls = set()
     fields = tuple(fields)
     sources = chain(_protocol_sources(plan), _protocol_sources(info)) if nested else (plan, info)
     for source in sources:
         for key in fields:
             if (actual := source.get(key)) is None:
+                # A protocol null is evidence. Flat reset identities use null for missing data.
+                if nested and key in source:
+                    nulls.add(key)
                 continue
             planned = metadata.setdefault(key, actual)
             if type(planned) is not type(actual) or planned != actual:
@@ -80,6 +84,7 @@ def episode_metadata(
                     f"{plan.get('task_id')}: runtime {key} {actual!r} conflicts with "
                     f"planned {key} {planned!r}"
                 )
+    metadata.update(dict.fromkeys(nulls))
     return metadata
 
 
@@ -448,9 +453,19 @@ def _matches_protocol(row: Row, space: EpisodeSpace, defaults: Row) -> bool:
 
 def _state_index(row: Row, space: EpisodeSpace) -> int | None:
     """Validate state evidence even for episodes outside the official protocol."""
-    if space.allow_diagnostic_out_of_range or row.get("trial_index") is not None:
+    field = space.state_field
+    if (
+        field == "trial_index"
+        or space.allow_diagnostic_out_of_range
+        or row.get("trial_index") is not None
+    ):
         _validate_trial(row)
-    field = next((k for k in (*STATE_FIELDS, "layout") if row.get(k) is not None), "seed")
+    if field is None:
+        field = next((k for k in (*STATE_FIELDS, "layout") if row.get(k) is not None), "seed")
+    elif field == "trial_index" and row.get(field) is None:
+        field = "actual_seed" if row.get("actual_seed") is not None else "seed"
+    elif row.get(field) is None:
+        return None
     index = row[field]
     if type(index) is not int:
         raise ValueError(f"{row['task_id']}: invalid {field}: expected an integer")

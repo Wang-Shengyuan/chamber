@@ -332,8 +332,19 @@ def test_http_error_journals_only_confirmed_usage(tmp_path, runtime, status):
     assert "private body" not in checkpoint.path.read_text()
 
 
-@pytest.mark.parametrize("early", [{"total_tokens": 18000}, {"input_tokens": 18000}])
-def test_stream_usage_cannot_regress_before_tool_dispatch(early):
+@pytest.mark.parametrize(
+    "early,expected,reason",
+    [
+        ({"total_tokens": 18000}, {"total_tokens": 18000}, "token_budget"),
+        ({"input_tokens": 18000}, {"input_tokens": 18000}, "token_budget"),
+        (
+            {"output_tokens": 5, "completion_tokens": 15},
+            {"output_tokens": 15},
+            "token_usage_inconsistent",
+        ),
+    ],
+)
+def test_stream_usage_cannot_regress_before_tool_dispatch(early, expected, reason):
     requests = []
 
     async def handler(request):
@@ -367,9 +378,9 @@ def test_stream_usage_cannot_regress_before_tool_dispatch(early):
             )
 
     result = asyncio.run(run())
-    assert result.stop_reason == "token_budget" and result.sim_steps == 0
+    assert result.stop_reason == reason and result.sim_steps == 0
     assert len(requests) == result.turns == 1 and not worker.handler.adapter.calls
-    assert result.token_usage == {"input_tokens": 100, "output_tokens": 10, **early}
+    assert result.token_usage == {"input_tokens": 100, "output_tokens": 10, **expected}
 
 
 @pytest.mark.parametrize("failure", ["malformed", "response.failed", "error"])
@@ -552,13 +563,13 @@ def test_json_http_enforces_total_deadline_across_phases():
 
 
 @pytest.mark.parametrize("status", [429, 502, 503])
-def test_transient_http_errors_retry_before_streaming(status):
+def test_unbilled_transient_http_errors_retry_before_streaming(status):
     requests = []
 
     async def handler(request):
         requests.append(await request.json())
         if len(requests) <= 3:
-            return web.json_response({"usage": {"total_tokens": 50}}, status=status)
+            return web.json_response({"usage": {"total_tokens": 0}}, status=status)
         return await sse(request, [CALL], usage={"total_tokens": 40})
 
     async def run():
@@ -569,12 +580,37 @@ def test_transient_http_errors_retry_before_streaming(status):
                     turn = await client.turn(messages=[], tools=TOOLS)
                 assert sleep.await_args_list == [call(1), call(2), call(4)]
                 assert len(turn.tool_calls) == 1
-                assert turn.usage == {"total_tokens": 50}
+                assert turn.usage == {"total_tokens": 40}
             finally:
                 await client.close()
 
     asyncio.run(run())
     assert requests == [requests[0]] * 4
+
+
+@pytest.mark.parametrize("status", [429, 502, 503])
+def test_billed_transient_http_errors_never_retry(status):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        usage = dict(input_tokens=None, prompt_tokens=18000, output_tokens=False)
+        return web.json_response({"error": {"usage": usage}}, status=status)
+
+    async def run():
+        async with server(handler) as url:
+            client = ResponsesTools(url, None, MODEL)
+            try:
+                with patch("asyncio.sleep") as sleep, pytest.raises(PolicyError) as caught:
+                    await client.turn(messages=[], tools=TOOLS)
+                sleep.assert_not_awaited()
+                assert caught.value.request_dispatched is True
+                assert caught.value.usage == {"input_tokens": 18000}
+            finally:
+                await client.close()
+
+    asyncio.run(run())
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize(

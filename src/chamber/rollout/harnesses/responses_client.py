@@ -256,6 +256,7 @@ class ResponsesTools:
                 response["usage"] = self.progress.usage
             seen = {i["call_id"] for i in items if i.get("type") == "function_call"}
             turn = _verify(response, self.model, {t["name"] for t in definitions}, seen)
+            turn.usage_inconsistent = self.progress.usage_inconsistent
             self._outputs.append(response["output"])
             return turn
         except (PolicyError, asyncio.CancelledError) as exc:
@@ -293,7 +294,11 @@ class ResponsesTools:
                         self.progress.capture_usage(json.loads(await response.aread()))
                     if status in (408, 504):
                         raise ProviderTimeoutError("Responses request timed out", self.progress)
-                    if status not in _RETRYABLE_STATUSES or attempt == self.max_retries:
+                    if (
+                        status not in _RETRYABLE_STATUSES
+                        or attempt == self.max_retries
+                        or any((self.progress.usage or {}).values())
+                    ):
                         raise PolicyError(f"Responses request failed (HTTP {status})")
                     delay = _retry_delay(response.headers.get("Retry-After"), attempt)
             self.progress.phase = "backoff"

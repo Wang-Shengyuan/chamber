@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from chamber.rollout.action_spec import ActionSpec, ObservationSpec
+from chamber.rollout.protocol import reset_metadata
 from chamber.rollout.wire import WorkerCallError
 
 #: The client module copied into each episode's workspace.
@@ -296,7 +297,7 @@ class WarmWorldBridge:
         extra = getattr(getattr(self.worker, "capabilities", None), "extra", {}) or {}
         self.action = ActionSpec.from_info({**extra, **observation})
         cameras = list(_images(observation))
-        self.reset_info = {**(observation.get("info") or {}), "requested_seed": self.seed}
+        self.reset_info = reset_metadata(observation.get("info"), self.seed)
         public = observation.get("public_info") or {}
         self.meta = {
             "instruction": str(observation.get("instruction") or "complete the task"),

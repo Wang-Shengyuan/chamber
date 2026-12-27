@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from chamber.rollout.action_spec import ActionSpec
 from chamber.rollout.harnesses import DIRECT_HARNESSES, HARNESSES, Harness, controller_options
 from chamber.rollout.policies import images_of, parse_action_text, png_data_url, split_reasoning
-from chamber.rollout.protocol import PolicyError, RolloutRequest, StepResult
+from chamber.rollout.protocol import PolicyError, RolloutRequest, StepResult, reset_metadata
 from chamber.rollout.transport import PostJson, _is_context_length, post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, breaks_world, step_timings
 from chamber.rollout.worker_group import wait_cleanup
@@ -478,7 +478,7 @@ async def _run_episode(worker, request, episode, cfg, adapter, model, cache_salt
         raise WorkerCrashedError(f"reset failed: {exc}") from exc
     episode.reset_sec = time.monotonic() - t
     episode.reset_done_at = _now()
-    episode.reset_info = {**(obs.get("info") or {}), "requested_seed": request.seed}
+    episode.reset_info = reset_metadata(obs.get("info"), request.seed)
     messages: list[dict[str, Any]] = []
     if adapter is None:
         spec = _action_spec(worker, obs)

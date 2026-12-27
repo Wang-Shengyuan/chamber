@@ -345,6 +345,52 @@ def test_billed_token_cutoff_precedes_tool_execution(monkeypatch, usage, expecte
         assert sum(result.token_usage.values()) == expected
 
 
+@pytest.mark.parametrize(
+    "usage,expected,reason",
+    [
+        (
+            dict(input_tokens=None, prompt_tokens=18000, completion_tokens=10),
+            dict(input_tokens=18000, output_tokens=10),
+            "token_budget",
+        ),
+        (dict(input_tokens=100, prompt_tokens=18000), dict(input_tokens=18000), "token_budget"),
+        (
+            dict(input_tokens=100, prompt_tokens=101, output_tokens=10),
+            dict(input_tokens=101, output_tokens=10),
+            "token_usage_inconsistent",
+        ),
+        (
+            dict(input_tokens=100, output_tokens=5, completion_tokens=10),
+            dict(input_tokens=100, output_tokens=10),
+            "token_usage_inconsistent",
+        ),
+    ],
+)
+def test_usage_aliases_are_metered_before_dispatch(usage, expected, reason):
+    worker = Worker()
+    client = AsyncMock()
+    client.turn.return_value = ToolTurnResponse(
+        [ToolCall("a", "wait_steps", {"steps": 1})], usage=usage
+    )
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=16000)
+    result = asyncio.run(
+        run_agent_episode(worker, RolloutRequest("none", 0), cfg=cfg, client=client)
+    )
+    assert client.turn.await_count == result.turns == 1
+    assert result.stop_reason == reason and result.token_usage == expected
+    assert result.sim_steps == 0 and not worker.handler.adapter.calls
+
+
+def test_custom_worker_seed_conflict_precedes_model_request():
+    worker = AsyncMock()
+    worker.reset.return_value = {"info": {"requested_seed": 50}}
+    client = AsyncMock()
+    cfg = EpisodeConfig(harness="vlm-tools")
+    with pytest.raises(ValueError, match="requested_seed"):
+        asyncio.run(run_agent_episode(worker, RolloutRequest("none", 0), cfg=cfg, client=client))
+    client.turn.assert_not_awaited()
+
+
 @pytest.mark.parametrize("total_first", [True, False])
 def test_mixed_receipts_charge_the_cumulative_budget(monkeypatch, total_first):
     monkeypatch.setattr(vlm_tools, "_estimate_input_tokens", lambda *_: 50)

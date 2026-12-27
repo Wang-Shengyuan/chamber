@@ -59,6 +59,7 @@ from chamber.rollout.protocol import (
     TopologyMode,
     TurnRecord,
     is_batched,
+    reset_metadata,
 )
 from chamber.rollout.warm_pool import MultiTaskWorldPool, WarmWorldPool, WorkerSlot, task_key
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, breaks_world
@@ -710,7 +711,7 @@ class AsyncRolloutPool:
         except WorkerCallError as exc:
             # A simulator that fails reset() itself is poisoned and must be rebooted.
             raise WorkerCrashedError(f"reset failed: {exc}") from exc
-        traj.reset_info = {**(obs.get("info") or {}), "requested_seed": req.seed}
+        traj.reset_info = reset_metadata(obs.get("info"), req.seed)
         tm.reset_sec = time.monotonic() - t
         for turn in range(req.max_turns or self.max_turns):
             resp, dt = await self._policy(req, turn, obs)
@@ -754,7 +755,7 @@ class AsyncRolloutPool:
         except WorkerCallError as exc:
             raise WorkerCrashedError(f"reset_batch failed: {exc}") from exc
         for traj, obs in zip(trajs, observations, strict=False):
-            traj.reset_info = {**(obs.get("info") or {}), "requested_seed": traj.request.seed}
+            traj.reset_info = reset_metadata(obs.get("info"), traj.request.seed)
         reset = time.monotonic() - t
         n_envs = worker.capabilities.num_envs
         live = [True] * len(reqs)

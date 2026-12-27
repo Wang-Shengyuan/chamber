@@ -32,6 +32,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from chamber.rollout.action_spec import ActionSpec, ObservationSpec
+from chamber.rollout.protocol import validate_reset_seeds
 from chamber.rollout.wire import InvalidActionError, WorkerCallError
 
 MODULE = "chamber.rollout.adapters.worker"
@@ -469,6 +470,8 @@ class AdapterHandler:
                 proprio = proprio or more_proprio
                 state = {**more_state, **state}
             if isinstance(raw.get("info"), Mapping):
+                if reset:
+                    validate_reset_seeds(raw["info"], self.seed)
                 self._note_info(raw["info"])
         else:
             images, proprio, state = self._split(raw)

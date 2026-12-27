@@ -8,6 +8,7 @@ from typing import Any
 from chamber import __version__
 from chamber.cli.task_sources import task_sources, unique_tasks
 from chamber.registry import public_metadata
+from chamber.rollout.protocol import validate_reset_seeds
 from chamber.scoring import (
     PLAN_FIELDS,
     STATE_FIELDS,
@@ -378,10 +379,7 @@ class Checkpoint:
         info = getattr(counters, "reset_info", None) or {}
         ok = episode is not None and error is None
         item = self.item(req)
-        if "requested_seed" in info and (
-            type(info["requested_seed"]) is not int or info["requested_seed"] != req.seed
-        ):
-            raise ValueError("reset_info.requested_seed does not match seed")
+        validate_reset_seeds(info, req.seed)
         key = episode_key(item)
         attempt = self.attempts.get(key, 0)
         breakdown = getattr(episode, "breakdown", getattr(episode, "reward_breakdown", {}))

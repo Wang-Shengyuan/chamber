@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from chamber.rollout.episode import EpisodeResult, _now, apply_verdict, bound_history_images
 from chamber.rollout.geometry import calibrated_cameras, inspect_depth
 from chamber.rollout.policies import images_of, png_data_url
-from chamber.rollout.protocol import PolicyError
+from chamber.rollout.protocol import PolicyError, reset_metadata
 from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
 from chamber.rollout.transport import post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
@@ -30,6 +30,7 @@ class RequestProgress:
     phase: Literal["queue", "backoff", "request"] = "queue"
     dispatched: bool = False
     usage: dict[str, int] | None = None
+    usage_inconsistent: bool = False
 
     def dispatch(self):
         self.phase = "request"
@@ -40,11 +41,14 @@ class RequestProgress:
         if not isinstance(payload, dict):
             return
         for source in (payload, payload.get("error"), payload.get("response")):
-            if isinstance(source, dict) and (counts := validated_usage(source.get("usage"))):
+            if not isinstance(source, dict):
+                continue
+            counts, conflict = _parse_usage(source.get("usage"))
+            self.usage_inconsistent |= conflict
+            for key, count in counts.items():
                 if self.usage is None:
                     self.usage = {}
-                for key, count in counts.items():
-                    self.usage[key] = max(self.usage.get(key, 0), count)
+                self.usage[key] = max(self.usage.get(key, 0), count)
 
     def annotate(self, exc, *, include_usage=False):
         if not hasattr(exc, "request_dispatched"):
@@ -54,6 +58,7 @@ class RequestProgress:
             exc.timeout_phase = self.phase
         if include_usage and self.usage is not None:
             exc.usage = self.usage
+            exc.usage_inconsistent = self.usage_inconsistent
 
 
 class ProviderTimeoutError(PolicyError):
@@ -100,6 +105,7 @@ class ToolTurnResponse:
     usage: dict = field(default_factory=dict)
     raw: Any = None
     truncated: bool = False
+    usage_inconsistent: bool = False
 
 
 @dataclass
@@ -402,22 +408,42 @@ async def _execute(call, tools, arms, obs, worker, episode, deadline):
 
 def validated_usage(usage) -> dict[str, int]:
     """Only non-negative, known counters may escape the provider response."""
+    return _parse_usage(usage)[0]
+
+
+def _parse_usage(usage) -> tuple[dict[str, int], bool]:
+    """Keep the largest valid alias and flag disagreements within a single receipt."""
     if not isinstance(usage, dict):
-        return {}
-    inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details")
-    outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
-    inputs = inputs if isinstance(inputs, dict) else {}
-    outputs = outputs if isinstance(outputs, dict) else {}
-    counters = {
-        "input_tokens": usage.get("input_tokens", usage.get("prompt_tokens")),
-        "cached_input_tokens": inputs.get(
-            "cached_tokens", usage.get("cached_input_tokens", usage.get("cache_read_tokens"))
+        return {}, False
+
+    def detail(group, key):
+        details = usage.get(group)
+        return details.get(key) if isinstance(details, dict) else None
+
+    aliases = {
+        "input_tokens": (usage.get("input_tokens"), usage.get("prompt_tokens")),
+        "cached_input_tokens": (
+            detail("input_tokens_details", "cached_tokens"),
+            detail("prompt_tokens_details", "cached_tokens"),
+            usage.get("cached_input_tokens"),
+            usage.get("cache_read_tokens"),
         ),
-        "output_tokens": usage.get("output_tokens", usage.get("completion_tokens")),
-        "reasoning_tokens": outputs.get("reasoning_tokens", usage.get("reasoning_tokens")),
-        "total_tokens": usage.get("total_tokens"),
+        "output_tokens": (usage.get("output_tokens"), usage.get("completion_tokens")),
+        "reasoning_tokens": (
+            detail("output_tokens_details", "reasoning_tokens"),
+            detail("completion_tokens_details", "reasoning_tokens"),
+            usage.get("reasoning_tokens"),
+        ),
+        "total_tokens": (usage.get("total_tokens"),),
     }
-    return {k: v for k, v in counters.items() if type(v) is int and v >= 0}
+    counters = {}
+    conflict = False
+    for key, values in aliases.items():
+        valid = {v for v in values if type(v) is int and v >= 0}
+        if valid:
+            counters[key] = max(valid)
+            conflict |= len(valid) > 1
+    return counters, conflict
 
 
 def _record_turn(episode, turn, start, budget=None):
@@ -428,7 +454,7 @@ def _record_turn(episode, turn, start, budget=None):
     episode.reasoning.extend(
         item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
     )
-    counters = validated_usage(turn.usage)
+    counters, conflict = _parse_usage(turn.usage)
     inputs, tokens = counters.get("input_tokens"), counters.get("output_tokens")
     total = counters.get("total_tokens")
     subtotal = (inputs or 0) + (tokens or 0)
@@ -440,7 +466,7 @@ def _record_turn(episode, turn, start, budget=None):
         max(inputs or 0, counters.get("cached_input_tokens", 0))
         + max(tokens or 0, counters.get("reasoning_tokens", 0)),
     )
-    conflict = total is not None and (total < subtotal or (complete and total != subtotal))
+    conflict |= total is not None and (total < subtotal or (complete and total != subtotal))
     # Preserve a cumulative total even when only some turns supply a breakdown.
     if total is not None or "total_tokens" in episode.token_usage:
         previous = episode.token_usage
@@ -459,7 +485,7 @@ def _record_turn(episode, turn, start, budget=None):
         budget.charge(inputs, billed, metered=complete or total is not None)
         if budget.remaining <= 0:
             return "token_budget"
-    if conflict:
+    if conflict or turn.usage_inconsistent:
         return "token_usage_inconsistent"
     return None
 
@@ -555,7 +581,10 @@ async def _loop(worker, obs, client, episode, cfg, budget):
             receipt = exc.__cause__ if isinstance(exc, TimeoutError) and exc.__cause__ else exc
             stop = None
             if start is not None and (usage := getattr(receipt, "usage", None)) is not None:
-                stop = _record_turn(episode, ToolTurnResponse(usage=usage), start, tokens)
+                turn = ToolTurnResponse(
+                    usage=usage, usage_inconsistent=getattr(receipt, "usage_inconsistent", False)
+                )
+                stop = _record_turn(episode, turn, start, tokens)
             if isinstance(exc, TimeoutError):
                 if start is None and episode.sim_steps:
                     return "agent_timeout"
@@ -665,7 +694,7 @@ async def _run_episode(worker, request, client, cfg, episode, start):
             raise
         episode.reset_sec = time.monotonic() - start
         episode.reset_done_at = _now()
-        episode.reset_info = dict(obs.get("info") or {})
+        episode.reset_info = reset_metadata(obs.get("info"), request.seed)
         episode.stop_reason = await _loop(
             worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
         )

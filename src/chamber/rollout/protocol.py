@@ -74,6 +74,28 @@ def physical_options(options: Mapping[str, Any] | None) -> dict[str, Any]:
     return {k: v for k, v in (options or {}).items() if k != "group_index"}
 
 
+def validate_reset_seeds(info: Mapping[str, Any], seed: int) -> None:
+    """Check raw evidence before stamping the request or flattening seed aliases."""
+    requested = info.get("requested_seed")
+    if requested is not None and (type(requested) is not int or requested != seed):
+        raise ValueError("reset_info.requested_seed does not match seed")
+    # A sampler may realize a different seed, but its own identifiers must agree.
+    actual = None
+    for key in ("seed", "actual_seed", "trial_index"):
+        value = info.get(key)
+        if value is None:
+            continue
+        if type(value) is not int or (actual is not None and value != actual):
+            raise ValueError(f"invalid or conflicting reset_info.{key}={value!r}")
+        actual = value
+
+
+def reset_metadata(info: Mapping[str, Any] | None, seed: int) -> dict[str, Any]:
+    info = info or {}
+    validate_reset_seeds(info, seed)
+    return {**info, "requested_seed": seed}
+
+
 @dataclass(frozen=True)
 class RolloutRequest:
     """One episode: a task at a seed. `group_id` ties GRPO siblings together."""
@@ -236,7 +258,7 @@ class RolloutTrajectory:
             self.end_reason = "policy_budget"
 
     def __post_init__(self) -> None:
-        self.reset_info = {**self.reset_info, "requested_seed": self.request.seed}
+        self.reset_info = reset_metadata(self.reset_info, self.request.seed)
         self.validate()
 
     def validate(self) -> None:
