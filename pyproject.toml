@@ -1,6 +1,6 @@
 [project]
 name = "chamber-framework"
-version = "0.1.0"
+version = "0.1.3"
 description = "Chamber: a physical-world agent evaluation platform built on Harbor."
 readme = "README.md"
 license = "Apache-2.0"

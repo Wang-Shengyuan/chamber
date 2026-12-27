@@ -3,6 +3,26 @@
 All notable changes to **Chamber** are documented here and published on
 [GitHub Releases](https://github.com/tsinghua-fib-lab/chamber/releases).
 
+## [v0.1.3](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.3) — 2026-12-27
+
+### Highlights
+- **Checkpointed Full-Denominator Rollout & `--resume`**: Freezes planned episodes in `manifest.json` (with `chamber_version` & `dataset_commit`), appends per-episode `episodes.jsonl` atomically, counts failed/missing episodes in the denominator, and resumes cleanly with `--resume`.
+- **Harbor-Aligned Official Scoring (`chamber score` & `metric_script`)**: Datasets can declare an optional `metric_script = "metric.py"` in `dataset.toml` executed with Harbor's `-i/-o` CLI contract; `chamber score <run_dir>...` merges shards and computes official benchmark scores offline.
+- **Unified Minimal Tool-Calling Harness (`vlm-tools`) & Calibrated Depth Deprojection**: Added a clean model-agnostic tool loop (`move_eef`, `inspect_depth`, `wait_steps`, `finish`/`give_up`, plus capability-gated `move_base`/`set_hand`) and pure-NumPy calibrated depth deprojection (`geometry.py`).
+- **Standard OpenAI Responses API SSE Client (`responses_client.py`)**: Added `--harness-runtime responses|responses-sync`, `--reasoning-effort`, `--api-key-file`, verbatim multi-turn `reasoning` item round-tripping, bounded 429 `Retry-After` backoff, and loopback proxy bypass.
+- **RL Warm-Pool & Adapter Ergonomics**:
+  - Trusted local `adapter` and `adapter_kwargs` overrides on `WorkerSpec.from_task(...)` and `chamber verify-warm-reset` (strictly local-only, narrowing-only bounds).
+  - Per-target `reset_options` on `MultiTaskWorldPool.prefetch_batch` (accepting `RolloutRequest` or 3-tuples) plus `prefetch(..., queue=...)`.
+  - Fixed action-exception classification (`applied == 0` pre-physics `InvalidActionError` no longer kills healthy warm workers; `applied > 0` stays non-retryable) and per-action stale `receipt` cleanup on zero-tick steps.
+  - Added optional `--commit` / `commit` pinning in `chamber datasets registry` and restored CPU-only lint + unit-test CI (#2).
+
+### Upgrade
+```bash
+uv tool upgrade chamber-framework
+```
+
+---
+
 ## [v0.1.2](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.2) — 2026-12-26
 
 ### Highlights
