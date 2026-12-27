@@ -245,6 +245,57 @@ def test_truncated_turn_is_metered_but_never_executed(tmp_path, runtime):
     assert row["token_usage"] == {"input_tokens": 150, "output_tokens": 138}
 
 
+@pytest.mark.parametrize("failure", ["http", "mismatch"])
+def test_rejected_second_response_preserves_confirmed_usage(tmp_path, failure):
+    requests = []
+    usage = {"input_tokens": 20, "output_tokens": 8}
+
+    async def handler(request):
+        requests.append(await request.json())
+        if len(requests) == 1:
+            return await sse(request, [CALL], usage=usage)
+        if failure == "http":
+            return web.Response(status=500)
+        return await sse(
+            request,
+            [],
+            "response.incomplete",
+            model="other",
+            usage=usage,
+            incomplete_details={"reason": "max_output_tokens"},
+        )
+
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+    worker = Worker()
+
+    async def run():
+        async with server(handler) as url:
+            return await run_vlm_tools_episode(
+                worker,
+                req,
+                cfg=EpisodeConfig(harness="vlm-tools", harness_runtime="responses"),
+                base_url=url,
+                model=MODEL,
+            )
+
+    message = "HTTP 500" if failure == "http" else "model mismatch"
+    with pytest.raises(PolicyError, match=message) as caught:
+        asyncio.run(run())
+    error = caught.value
+    assert type(error) is PolicyError and not worker.handler.adapter.grades
+    assert len(requests) == 2 and error.sim_steps == 1
+    if failure == "mismatch":
+        assert error.usage == usage
+    journal = Checkpoint({"out": tmp_path}, [req])
+    journal.record(req, None, error, 1)
+    (row,) = read_records(journal.path)
+    confirmed = 1 if failure == "http" else 2
+    assert row["status"] == "error" and row["turns"] == confirmed
+    assert row["request_dispatched"] is True
+    assert row["sim_steps"] == 1
+    assert row["token_usage"] == {k: v * confirmed for k, v in usage.items()}
+
+
 def test_semaphore_wait_is_outside_request_timeout():
     async def run():
         sem = asyncio.Semaphore(0)
@@ -302,10 +353,42 @@ def test_deadline_in_provider_queue_after_motion(runtime):
                     base_url=url,
                 )
         assert calls == caught.value.turns == caught.value.sim_steps == 1
+        assert caught.value.timeout_phase == "queue" and caught.value.request_dispatched is False
         assert caught.value.token_usage == {"input_tokens": 10, "output_tokens": 8}
         assert worker.handler.adapter.grades == 0
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("phase", ["queue", "backoff", "request"])
+def test_timeout_phase_and_dispatch_are_journaled(tmp_path, phase):
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+    sent = []
+
+    async def reply(request):
+        sent.append(request)
+        if phase == "backoff":
+            return httpx.Response(429, headers={"Retry-After": "5"})
+        await asyncio.Event().wait()
+
+    async def run():
+        client = ResponsesTools(
+            "http://localhost/v1", None, MODEL, semaphore=asyncio.Semaphore(int(phase != "queue"))
+        )
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+        cfg = EpisodeConfig(harness="vlm-tools", episode_timeout_s=0.5)
+        with pytest.raises(ProviderTimeoutError) as caught:
+            await run_vlm_tools_episode(Worker(), req, client=client, cfg=cfg)
+        return caught.value
+
+    error = asyncio.run(run())
+    journal = Checkpoint({"out": tmp_path}, [req])
+    journal.record(req, None, error, 1)
+    (row,) = read_records(journal.path)
+    assert row["timeout_phase"] == phase
+    assert row["request_dispatched"] is bool(sent) is (phase != "queue")
+    assert row["turns"] == row["sim_steps"] == 0
 
 
 def test_json_http_enforces_total_deadline_across_phases():
@@ -433,6 +516,7 @@ def test_sanitized_failures(case):
                 assert sentinel not in str(exc.value) + repr(client)
                 if case in ("idle", "overall"):
                     assert "timed out" in str(exc.value)
+                    assert exc.value.timeout_phase == "request" and exc.value.request_dispatched
             finally:
                 await client.close()
 

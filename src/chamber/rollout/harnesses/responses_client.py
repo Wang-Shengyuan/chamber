@@ -18,6 +18,7 @@ from chamber.rollout.episode import DEFAULT_TOOL_OUTPUT_TOKENS
 from chamber.rollout.harnesses.vlm_tools import (
     IncompleteResponse,
     ProviderTimeoutError,
+    RequestProgress,
     ToolCall,
     ToolTurnResponse,
 )
@@ -132,13 +133,23 @@ def _model_matches(requested: str, returned: str) -> bool:
 
 
 def _verify(response, model, names, seen):
-    if response.get("status") == "incomplete":
-        raise IncompleteResponse(response)
-    if response.get("status") != "completed":
-        raise PolicyError("Responses request did not complete")
-    if not _model_matches(model, response["model"]):
-        raise PolicyError("Responses model mismatch")
-    turn = ToolTurnResponse(usage=response.get("usage") or {}, raw=response)
+    usage = response.get("usage") or {}
+    try:
+        returned = response.get("model")
+        if not isinstance(returned, str) or not _model_matches(model, returned):
+            raise PolicyError("Responses model mismatch")
+        if response.get("status") == "incomplete":
+            raise IncompleteResponse(response)
+        if response.get("status") != "completed":
+            raise PolicyError("Responses request did not complete")
+        return _parse_output(response, names, seen, usage)
+    except PolicyError as exc:
+        exc.usage = usage
+        raise
+
+
+def _parse_output(response, names, seen, usage):
+    turn = ToolTurnResponse(usage=usage, raw=response)
     for item in response["output"]:
         if item.get("status") == "incomplete":
             raise IncompleteResponse(response)
@@ -190,6 +201,7 @@ class ResponsesTools:
     semaphore: asyncio.Semaphore | None = None
     max_retries: int = 3
     release_session: bool | None = None
+    progress: RequestProgress = field(default_factory=RequestProgress, init=False)
     _outputs: list[list[dict]] = field(default_factory=list, init=False, repr=False)
     _client: httpx.AsyncClient = field(init=False, repr=False)
 
@@ -224,6 +236,7 @@ class ResponsesTools:
             await self._client.aclose()
 
     async def turn(self, *, messages, tools, max_tokens=None):
+        self.progress = RequestProgress()
         try:
             instructions, items = _inputs(messages, self._outputs)
             definitions = [{"type": "function", **t["function"]} for t in tools]
@@ -250,12 +263,13 @@ class ResponsesTools:
             turn = _verify(response, self.model, {t["name"] for t in definitions}, seen)
             self._outputs.append(response["output"])
             return turn
-        except PolicyError:
+        except PolicyError as exc:
+            exc.request_dispatched = self.progress.dispatched
             raise
         except httpx.TimeoutException:
-            raise ProviderTimeoutError("Responses network phase timed out") from None
+            raise ProviderTimeoutError("Responses network phase timed out", self.progress) from None
         except TimeoutError:
-            raise ProviderTimeoutError("Responses request timed out") from None
+            raise ProviderTimeoutError("Responses request timed out", self.progress) from None
         except Exception:
             # Provider bodies and transport exceptions can contain request credentials.
             raise PolicyError("Responses request failed or malformed response") from None
@@ -263,21 +277,22 @@ class ResponsesTools:
     async def _request(self, body):
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         for attempt in range(self.max_retries + 1):
-            async with (
-                self.semaphore or nullcontext(),
-                asyncio.timeout(self.timeout),
-                self._client.stream(
+            self.progress.phase = "queue"
+            async with self.semaphore or nullcontext(), asyncio.timeout(self.timeout):
+                self.progress.dispatch()
+                async with self._client.stream(
                     "POST", self.base_url.rstrip("/") + "/responses", json=body, headers=headers
-                ) as response,
-            ):
-                if response.status_code == 200:
-                    # Once a response starts, never replay a partial turn.
-                    if self.stream:
-                        return await _stream(response)
-                    return json.loads(await response.aread())
-                if response.status_code not in _RETRYABLE_STATUSES or attempt == self.max_retries:
-                    if response.status_code in (408, 504):
-                        raise ProviderTimeoutError("Responses request timed out")
-                    raise PolicyError(f"Responses request failed (HTTP {response.status_code})")
-                delay = _retry_delay(response.headers.get("Retry-After"), attempt)
+                ) as response:
+                    status = response.status_code
+                    if status == 200:
+                        # Once a response starts, never replay a partial turn.
+                        if self.stream:
+                            return await _stream(response)
+                        return json.loads(await response.aread())
+                    if status in (408, 504):
+                        raise ProviderTimeoutError("Responses request timed out", self.progress)
+                    if status not in _RETRYABLE_STATUSES or attempt == self.max_retries:
+                        raise PolicyError(f"Responses request failed (HTTP {status})")
+                    delay = _retry_delay(response.headers.get("Retry-After"), attempt)
+            self.progress.phase = "backoff"
             await asyncio.sleep(delay)

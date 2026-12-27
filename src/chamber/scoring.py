@@ -19,6 +19,26 @@ from chamber.task_digest import TaskDigests
 
 Row = dict[str, Any]
 PLAN_FIELDS = ("config_name", "mode", "split")
+STATE_FIELDS = ("init_state_idx", "layout_index", "trial_index")
+
+
+def task_plan_metadata(task: Row) -> Row:
+    """Use the same inherited task declarations at launch and during offline scoring."""
+    metadata = task.get("metadata", {})
+    meta = metadata.get("chamber", {})
+    world = meta.get("world", {})
+    kwargs = world.get("adapter_kwargs", {}) if isinstance(world, dict) else {}
+    fields = {k: d[k] for d in (metadata, meta, kwargs) for k in PLAN_FIELDS if k in d}
+    groups = meta.get("episode_space", {}).get("groups")
+    if not isinstance(groups, dict):
+        groups = {}
+    for key in ("official_split", "default_split"):
+        for source in (kwargs, meta, metadata, groups):
+            if isinstance(split := source.get(key), str):
+                fields.setdefault("split", split)
+    if isinstance(groups.get("split"), str):
+        fields.setdefault("split", groups["split"])
+    return fields
 
 
 def episode_metadata(plan: Row, info: Row) -> Row:
@@ -77,7 +97,11 @@ def validate_record(row: Row, *, plan: dict | None = None, require_status: bool 
             raise ValueError(f"{key!r} outside this shard's manifest plan")
         row.update(episode_metadata(plan[key], row))
     if isinstance(row.get("reset_info"), dict):
-        row.update(episode_metadata(row, row["reset_info"]))
+        info = row["reset_info"]
+        row.update(episode_metadata(row, info))
+        for field in STATE_FIELDS:
+            if info.get(field) is not None:
+                row[field] = info[field]
     seed = row.get("requested_seed", row["seed"])
     if type(seed) is not int or seed != row["seed"]:
         raise ValueError("requested_seed does not match seed")
@@ -148,8 +172,13 @@ def _summary(rows: list[Row]) -> Row:
     )
 
 
-class MetricRejected(ValueError):
-    """The official metric ran but refused to produce a score."""
+def _summary_by_tag(rows: list[Row]) -> Row:
+    tags = defaultdict(list)
+    for row in rows:
+        for tag in set(row.get("tags", [])):
+            tags[tag].append(row)
+    by_tag = {tag: {"episodes": len(group), **_summary(group)} for tag, group in tags.items()}
+    return {**_summary(rows), "by_tag": by_tag}
 
 
 def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
@@ -173,7 +202,7 @@ def _metric(config: DatasetConfig, rows: list[Row], timeout_s: float) -> Row:
         except subprocess.TimeoutExpired as exc:
             raise ValueError(f"{script} timed out after {timeout_s:g}s") from exc
         if proc.returncode:
-            raise MetricRejected(
+            raise ValueError(
                 f"{script} failed with exit code {proc.returncode}: {proc.stderr[-2000:]}"
             )
         if not output.is_file():
@@ -289,9 +318,9 @@ def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
 
 
 @resolution_scope()
-def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row | None:
-    """Compare distinct planned initial states with the local dataset's finite spaces."""
+def _finite_spaces(dataset: DatasetConfig) -> tuple[dict, dict, dict]:
     counts = {}
+    splits = {}
     scoped = bool(dataset.official_tasks or dataset.official_tags)
     selected = (
         set(dataset.task_dirs(dataset.official_tasks, tags=dataset.official_tags))
@@ -310,37 +339,82 @@ def _episode_space_coverage(dataset: DatasetConfig, plan: Iterable[Row]) -> Row 
             if task_id in counts:
                 raise ValueError(f"ambiguous finite task ID {task_id!r}")
             counts[task_id] = space.count
+            if (split := task_plan_metadata(task).get("split")) is not None:
+                splits[task_id] = split
             if selected is not None and path in selected:
                 official[task_id] = space.count
-    if not counts:
-        return None
-
-    # GRPO siblings and seeds separated by a whole cycle select the same initial state.
-    states = defaultdict(set)
-    for item in plan:
-        task_id = item["task_id"]
-        if task_id in counts:
-            states[task_id].add(item["seed"] % counts[task_id])
-    catalog = _space_summary(counts, states)
-    if not scoped:
-        return catalog
-    if not official:
+    if counts and scoped and not official:
         raise ValueError("official selection matches no finite evaluatable tasks")
-    return {**_space_summary(official, states), "full_catalog": catalog}
+    return counts, official, splits
 
 
-def _space_summary(counts: dict[str, int], states: dict[str, set[int]]) -> Row:
+def _episode_space_coverage(
+    dataset: DatasetConfig, rows: list[Row], warnings: list[str]
+) -> tuple[Row | None, list[Row]]:
+    """Count physical states once, keeping all in-range attempts for the grader."""
+    try:
+        counts, official, splits = _finite_spaces(dataset)
+    except (OSError, ValueError, DatasetError) as exc:
+        warnings.append(f"Could not determine episode coverage: {exc}")
+        return None, rows
+    if not counts:
+        return None, rows
+
+    states = defaultdict(set)
+    duplicates, diagnostics = Counter(), Counter()
+    eligible = []
+    for row in rows:
+        task_id = row["task_id"]
+        if task_id in counts:
+            if task_id in splits:
+                plan = {"task_id": task_id, "split": splits[task_id]}
+                row.update(episode_metadata(plan, row))
+            index = next((row[k] for k in STATE_FIELDS if row.get(k) is not None), row["seed"])
+            if type(index) is not int or not 0 <= index < counts[task_id]:
+                diagnostics[task_id] += 1
+                continue
+            if index in states[task_id]:
+                duplicates[task_id] += 1
+            states[task_id].add(index)
+        eligible.append(row)
+    if diagnostics:
+        warnings.append(
+            f"{diagnostics.total()} diagnostic episodes with invalid or out-of-range initial "
+            "states excluded from official scoring"
+        )
+    if duplicates:
+        warnings.append(f"{duplicates.total()} duplicate initial states counted once for coverage")
+    catalog = _space_summary(counts, states, duplicates, diagnostics)
+    if not official:
+        return catalog, eligible
+    space = _space_summary(official, states, duplicates, diagnostics)
+    return {**space, "full_catalog": catalog}, eligible
+
+
+def _space_summary(
+    counts: dict[str, int],
+    states: dict[str, set[int]],
+    duplicates: Counter[str],
+    diagnostics: Counter[str],
+) -> Row:
     partial = {
         task_id: {"planned": len(states[task_id]), "declared": count}
         for task_id, count in counts.items()
         if len(states[task_id]) < count
     }
-    return {
+    summary = {
         "status": "partial" if partial else "full",
         "planned": sum(len(states[task_id]) for task_id in counts),
         "declared": sum(counts.values()),
         "incomplete_tasks": partial,
     }
+    for key, counter in (
+        ("duplicate_initial_states", duplicates),
+        ("diagnostic_episodes", diagnostics),
+    ):
+        if total := sum(counter[task] for task in counts):
+            summary[key] = total
+    return summary
 
 
 def score_runs(
@@ -348,7 +422,6 @@ def score_runs(
     dataset: DatasetConfig | str | Path | None = None,
     *,
     metric_timeout_s: float = 120.0,
-    allow_metric_rejection: bool = False,
 ) -> Row:
     """Merge shard journals. Count unrecorded planned trials as zeros."""
     _number(metric_timeout_s, "metric_timeout_s")
@@ -437,7 +510,6 @@ def score_runs(
         if count:
             warnings.append(f"{count} {label} episodes")
     rows = []
-    tags = defaultdict(list)
     for key in dict.fromkeys([*plans, *records]):
         item, record = plans.get(key, {}), records.get(key, {})
         row = {**item, **record, **episode_metadata(item, record)}
@@ -448,27 +520,25 @@ def score_runs(
         else:
             row.setdefault("reward", 0.0)
         rows.append(row)
-        for tag in set(row.get("tags", [])):
-            tags[tag].append(row)
     counts = Counter(row["task_id"] for row in rows)
-    summary = _summary(rows)
-    summary["by_tag"] = {
-        tag: {"episodes": len(group), **_summary(group)} for tag, group in tags.items()
-    }
+    summary = _summary_by_tag(rows)
+    space, eligible = _episode_space_coverage(dataset, rows, warnings) if dataset else (None, rows)
     if not rows and has_manifest:
         warnings.append("No planned episodes: no data to score")
         official = {"status": "no_data"}
+    elif rows and not eligible:
+        official = {"status": "diagnostic_only", "reason": "No in-range initial states"}
     elif dataset and dataset.metric_script:
-        try:
-            official = _metric(dataset, rows, metric_timeout_s)
-        except MetricRejected as exc:
-            if not allow_metric_rejection:
-                raise
-            official = None
-            summary["official_score_error"] = str(exc)
-            warnings.append(f"Official score unavailable: {exc}")
+        official = _metric(dataset, eligible, metric_timeout_s)
     else:
-        official = dict(summary)
+        official = dict(summary) if len(eligible) == len(rows) else _summary_by_tag(eligible)
+    if (
+        official.get("official_score_available") is False
+        or official.get("status") == "diagnostic_only"
+    ):
+        summary["official_score_available"] = False
+        reason = official.get("reason") or "diagnostic only"
+        warnings.append(f"Official score unavailable: {reason}")
     coverage = {
         "planned": len(plans) if plans else len(rows),
         "completed": summary["completed"],
@@ -478,12 +548,6 @@ def score_runs(
         "unique_tasks": len({(r["task_id"], r.get("task_variant")) for r in rows}),
         "episodes_per_task": dict(counts),
     }
-    plan = plans if has_manifest else records
-    try:
-        space = _episode_space_coverage(dataset, plan.values()) if dataset else None
-    except (OSError, ValueError, DatasetError) as exc:
-        warnings.append(f"Could not determine episode coverage: {exc}")
-        space = None
     if space:
         coverage["episode_space"] = space
         if space["incomplete_tasks"]:

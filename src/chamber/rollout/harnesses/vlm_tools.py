@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol
 
@@ -19,21 +19,33 @@ from chamber.rollout.transport import post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
 MAX_IDLE_TURNS = 5
+# Reserve a high-detail frame allowance independently of PNG compression.
+IMAGE_TOKEN_RESERVE = 4096
 
 
-class _MeteredFailure(PolicyError):
-    """Failed model attempt with counters for the checkpoint journal."""
+@dataclass
+class RequestProgress:
+    """Dispatch is per logical turn, including earlier HTTP attempts during backoff."""
 
-    turns: int = 0
-    sim_steps: int = 0
-    token_usage: dict[str, int] | None = None
+    phase: Literal["queue", "backoff", "request"] = "queue"
+    dispatched: bool = False
+
+    def dispatch(self):
+        self.phase = "request"
+        self.dispatched = True
 
 
-class ProviderTimeoutError(_MeteredFailure):
+class ProviderTimeoutError(PolicyError):
     """A model request timed out before yielding a usable response."""
 
+    def __init__(self, message, progress: RequestProgress | None = None):
+        super().__init__(message)
+        if isinstance(progress, RequestProgress):
+            self.timeout_phase = progress.phase
+            self.request_dispatched = progress.dispatched
 
-class IncompleteResponse(_MeteredFailure):
+
+class IncompleteResponse(PolicyError):
     def __init__(self, response):
         self.usage = response.get("usage") or {}
         reason = (response.get("incomplete_details") or {}).get("reason")
@@ -114,6 +126,7 @@ class ChatTools:
     timeout: float
     cache_salt: str | None = None
     semaphore: asyncio.Semaphore | None = None
+    progress: RequestProgress = field(default_factory=RequestProgress, init=False)
 
     async def turn(self, *, messages, tools, max_tokens):
         body = dict(
@@ -127,13 +140,15 @@ class ChatTools:
         if self.cache_salt is not None:
             body["cache_salt"] = self.cache_salt
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        self.progress = RequestProgress()
         try:
             async with self.semaphore or nullcontext():
+                self.progress.dispatch()
                 status, raw = await post_json(
                     self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
                 )
             if status in (408, 504):
-                raise ProviderTimeoutError("Chat request timed out")
+                raise ProviderTimeoutError("Chat request timed out", self.progress)
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
@@ -154,8 +169,9 @@ class ChatTools:
                 raw=raw,
             )
         except TimeoutError:
-            raise ProviderTimeoutError("Chat request timed out") from None
-        except PolicyError:
+            raise ProviderTimeoutError("Chat request timed out", self.progress) from None
+        except PolicyError as exc:
+            exc.request_dispatched = self.progress.dispatched
             raise
         except Exception:
             raise PolicyError("tool request failed or malformed response") from None
@@ -323,7 +339,7 @@ def _arguments(call, tools, arms):
     return {"arms": {"arm": args}} if cls is Target else args
 
 
-async def _execute(call, tools, arms, obs, worker, episode):
+async def _execute(call, tools, arms, obs, worker, episode, deadline):
     """Return the public reply, optional new exposure and optional stop reason."""
     try:
         args = _arguments(call, tools, arms)
@@ -339,12 +355,18 @@ async def _execute(call, tools, arms, obs, worker, episode):
 
     start = time.monotonic()
     try:
-        res = await worker.step({"_chamber_tool": call.name, "arguments": args})
-    except WorkerCallError as exc:
-        if not exc.retryable:
-            raise
-        episode.rejected_actions += 1
-        return {"error": "Motion rejected. Check target and reachability."}, None, None
+        async with asyncio.timeout_at(deadline):
+            res = await worker.step({"_chamber_tool": call.name, "arguments": args})
+    except BaseException as exc:
+        if isinstance(exc, WorkerCallError):
+            if exc.retryable:
+                episode.rejected_actions += 1
+                return {"error": "Motion rejected. Check target and reachability."}, None, None
+            if type(exc.applied_steps) is int and exc.applied_steps > 0:
+                episode.sim_steps += exc.applied_steps
+        # An interrupted command may have advanced beyond the last acknowledged tick.
+        exc.sim_steps_uncertain = True
+        raise
     finally:
         episode.sim_step_sec += time.monotonic() - start
     episode.sim_steps += res.applied_steps
@@ -354,7 +376,7 @@ async def _execute(call, tools, arms, obs, worker, episode):
     return reply, res.observation, "world_done" if res.done else None
 
 
-def _record_turn(episode, turn, start):
+def _record_turn(episode, turn, start, budget=None):
     """Meter a complete or partial reply before deciding whether any call may run."""
     episode.policy_sec += time.monotonic() - start
     episode.turns += 1
@@ -362,9 +384,11 @@ def _record_turn(episode, turn, start):
     episode.reasoning.extend(
         item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
     )
-    usage = turn.usage
-    inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
-    outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details") or {}
+    usage = turn.usage if isinstance(turn.usage, dict) else {}
+    inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details")
+    outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
+    inputs = inputs if isinstance(inputs, dict) else {}
+    outputs = outputs if isinstance(outputs, dict) else {}
     counters = {
         "input_tokens": usage.get("input_tokens", usage.get("prompt_tokens")),
         "cached_input_tokens": inputs.get(
@@ -382,12 +406,50 @@ def _record_turn(episode, turn, start):
         episode.completion_tokens = None
     elif episode.turns == 1 or episode.completion_tokens is not None:
         episode.completion_tokens = episode.token_usage["output_tokens"]
-    # Cached input and reasoning are subsets of the two primary counters.
-    prompt = counters["input_tokens"]
-    if type(prompt) is int and prompt >= 0 and type(tokens) is int and tokens >= 0:
-        return prompt + tokens
-    total = usage.get("total_tokens")
-    return total if type(total) is int and total >= 0 else None
+    if budget is not None:
+        budget.charge(counters["input_tokens"], tokens, usage.get("total_tokens"))
+
+
+def _estimate_input_tokens(messages, schemas, reasoning):
+    """Reserve one token per UTF-8 byte of text and framing, plus vision tokens."""
+    text = []
+    images = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list):
+            parts = [part for part in content if part["type"] != "image_url"]
+            images += len(content) - len(parts)
+            message = {**message, "content": parts}
+        text.append(message)
+    payload = {"messages": text, "tools": schemas, "reasoning": reasoning}
+    return len(json.dumps(payload, ensure_ascii=False).encode()) + images * IMAGE_TOKEN_RESERVE
+
+
+@dataclass
+class _TokenBudget:
+    remaining: int
+    metered: bool = True
+    input_floor: int = 0
+    overhead: int = 0
+    estimate: int = 0
+
+    def reserve(self, episode, schemas, max_tokens):
+        self.estimate = _estimate_input_tokens(episode.messages, schemas, episode.reasoning)
+        reserved = max(self.input_floor, self.estimate + self.overhead)
+        return min(max_tokens, self.remaining - reserved)
+
+    def charge(self, inputs, outputs, total):
+        # Cached input and reasoning are subsets of the primary counters.
+        if type(inputs) is int and inputs >= 0 and type(outputs) is int and outputs >= 0:
+            total = inputs + outputs
+        elif type(total) is int and total >= 0:
+            inputs = total  # Only a total was confirmed. Bound the next input conservatively.
+        else:
+            self.metered = False
+            return
+        self.remaining -= total
+        self.input_floor = max(self.input_floor, inputs)
+        self.overhead = max(self.overhead, inputs - self.estimate)
 
 
 async def _loop(worker, obs, client, episode, cfg, budget):
@@ -413,15 +475,11 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         max_steps = worker.capabilities.extra.get("max_steps")
     idle_turns = 0
     refresh = True
-    tokens_left = cfg.max_episode_tokens
+    tokens = _TokenBudget(cfg.max_episode_tokens) if cfg.max_episode_tokens is not None else None
     for _ in range(budget):
         max_tokens = cfg.max_tokens
-        if cfg.max_episode_tokens is not None:
-            if tokens_left is None:
-                return "token_usage_unavailable"
-            if tokens_left <= 0:
-                return "max_episode_tokens"
-            max_tokens = min(max_tokens, tokens_left)
+        if tokens is not None and not tokens.metered:
+            return "token_usage_unavailable"
         if idle_turns >= MAX_IDLE_TURNS:
             return "no_progress"
         before = episode.sim_steps
@@ -433,24 +491,28 @@ async def _loop(worker, obs, client, episode, cfg, budget):
                     history.append(await asyncio.to_thread(_visual, obs, cameras, remaining))
                     bound_history_images(history, cfg.max_history_images)
                     refresh = False
+                if tokens is not None:
+                    max_tokens = tokens.reserve(episode, schemas, max_tokens)
+                    if max_tokens < 1:
+                        return "token_budget"
                 if loop.time() >= deadline:
                     raise TimeoutError
                 start = time.monotonic()
                 turn = await client.turn(
                     messages=list(history), tools=schemas, max_tokens=max_tokens
                 )
-        except IncompleteResponse as exc:
-            _record_turn(episode, ToolTurnResponse(usage=exc.usage), start)
-            if exc.truncated:
+        except PolicyError as exc:
+            if (usage := getattr(exc, "usage", None)) is not None:
+                _record_turn(episode, ToolTurnResponse(usage=usage), start)
+            if isinstance(exc, IncompleteResponse) and exc.truncated:
                 return "max_tokens"
             raise
         except TimeoutError:
             if start is None and episode.sim_steps:
                 return "agent_timeout"
-            raise ProviderTimeoutError("Model queue or request timed out") from None
-        used = _record_turn(episode, turn, start)
-        if tokens_left is not None:
-            tokens_left = tokens_left - used if used is not None else None
+            progress = getattr(client, "progress", None) if start is not None else None
+            raise ProviderTimeoutError("Model queue or request timed out", progress) from None
+        _record_turn(episode, turn, start, tokens)
         if turn.truncated:
             return "max_tokens"
         calls = _validated_calls(turn.tool_calls, seen)
@@ -472,8 +534,9 @@ async def _loop(worker, obs, client, episode, cfg, budget):
                     return "agent_timeout"
                 # An interrupted motion has unknown progress. Propagate the timeout
                 # to the pool instead of verifying and reusing a possibly stale wire.
-                async with asyncio.timeout_at(deadline):
-                    reply, updated, stop = await _execute(call, tools, arms, obs, worker, episode)
+                reply, updated, stop = await _execute(
+                    call, tools, arms, obs, worker, episode, deadline
+                )
                 if updated is not None:
                     obs, refresh = updated, True
                 record.reply = json.dumps(reply)
@@ -525,6 +588,19 @@ async def run_vlm_tools_episode(
                 semaphore=semaphore,
             )
     try:
+        return await _run_episode(worker, request, client, cfg, episode, start)
+    except BaseException as exc:
+        # Preserve the original type and traceback for pool health and selective resume.
+        exc.turns = episode.turns
+        exc.sim_steps = episode.sim_steps
+        exc.token_usage = episode.token_usage
+        exc.reset_info = episode.reset_info
+        raise
+
+
+async def _run_episode(worker, request, client, cfg, episode, start):
+    close = getattr(client, "close", None)
+    try:
         try:
             options = agent_options(request.physical_options, stop_on_success=cfg.stop_on_success)
             obs = await worker.reset(request.seed, options)
@@ -538,15 +614,14 @@ async def run_vlm_tools_episode(
         episode.stop_reason = await _loop(
             worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
         )
-    except _MeteredFailure as exc:
-        # A failed attempt still consumed the previous turns' tokens and control steps.
-        exc.turns = episode.turns
-        exc.sim_steps = episode.sim_steps
-        exc.token_usage = episode.token_usage
+    except BaseException:
+        # A cleanup failure must not change the pool's decision about a failed motion.
+        if close:
+            with suppress(Exception):
+                await close()
         raise
-    finally:
-        if close := getattr(client, "close", None):
-            await close()
+    if close:
+        await close()
     episode.agent_done_at = _now()
     start = time.monotonic()
     try:

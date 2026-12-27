@@ -182,7 +182,7 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     finally:
         if install is not None:
             install.close()
-    summary = public_metadata(score_runs([out], checkpoint.dataset, allow_metric_rejection=True))
+    summary = public_metadata(score_runs([out], checkpoint.dataset))
     for name, data in (("summary", summary), ("metric", summary["official_score"])):
         (out / f"{name}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     if not pending and (out / "stats.json").is_file():
@@ -192,8 +192,9 @@ async def _run_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict[str,
     payload["dataset_commit"] = checkpoint.dataset_commit
     payload["official_score"] = summary["official_score"]
     payload.pop("official_score_error", None)
-    if "official_score_error" in summary:
-        payload["official_score_error"] = summary["official_score_error"]
+    payload.pop("official_score_available", None)
+    if "official_score_available" in summary:
+        payload["official_score_available"] = summary["official_score_available"]
     payload["coverage"] = summary["coverage"]
     payload["warnings"] = summary["warnings"]
     payload = public_metadata(payload)

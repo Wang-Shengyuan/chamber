@@ -8,7 +8,14 @@ from typing import Any
 from chamber import __version__
 from chamber.cli.task_sources import task_sources, unique_tasks
 from chamber.registry import public_metadata
-from chamber.scoring import PLAN_FIELDS, episode_key, episode_metadata, validate_record
+from chamber.scoring import (
+    PLAN_FIELDS,
+    STATE_FIELDS,
+    episode_key,
+    episode_metadata,
+    task_plan_metadata,
+    validate_record,
+)
 from chamber.task_digest import TaskDigests
 
 # The plan already records the model, harness, runtime, reasoning effort and episode keys.
@@ -102,15 +109,14 @@ def _changed(old: dict, new: dict, prefix: str = "") -> list[str]:
 
 def _validate_manifest(original: dict, plan: dict) -> None:
     candidate = plan.copy()
+    # Earlier locked plans omitted inherited default splits. Compare declared values
+    # here, then validate every journal row against the full current plan on resume.
+    optional = ("split",)
     if "task_locks" not in original:
         # Never infer a historical digest or rewrite a pre-lock plan. Compare any
         # grouping fields it did declare, even if other episodes omitted them.
         candidate.pop("task_locks")
-        if len(plan["episodes"]) == len(original["episodes"]):
-            candidate["episodes"] = [
-                {k: v for k, v in item.items() if k not in PLAN_FIELDS or k in old}
-                for item, old in zip(plan["episodes"], original["episodes"], strict=True)
-            ]
+        optional = PLAN_FIELDS
     elif isinstance(original["task_locks"], dict) and original["task_locks"] != plan["task_locks"]:
         for item in plan["episodes"]:
             path = item["task_path"]
@@ -122,6 +128,11 @@ def _validate_manifest(original: dict, plan: dict) -> None:
                         f"--resume does not match the original manifest: {item['task_id']} "
                         f"({path}) changed {', '.join(changed)}"
                     )
+    if len(plan["episodes"]) == len(original["episodes"]):
+        candidate["episodes"] = [
+            {k: v for k, v in item.items() if k not in optional or k in old}
+            for item, old in zip(plan["episodes"], original["episodes"], strict=True)
+        ]
     if original.get("chamber_version") in ("0.1.0", "0.1.3"):
         # v0.1.3 reported 0.1.0. Some runs predate settings or per-task provenance.
         candidate["chamber_version"] = original["chamber_version"]
@@ -269,10 +280,7 @@ class Checkpoint:
                 datasets[ref] = task.dataset
             commits.add(task.info["commit"])
             locks[str(path)] = digests.lock(task.source)
-            metadata = data.get("metadata", {})
-            meta = metadata.get("chamber", {})
-            world = meta.get("world", {})
-            kwargs = world.get("adapter_kwargs", {}) if isinstance(world, dict) else {}
+            meta = data.get("metadata", {}).get("chamber", {})
             self.tasks[path] = {
                 "task_id": data.get("task", {}).get("name") or path.name,
                 "task_path": str(path),
@@ -280,7 +288,7 @@ class Checkpoint:
                 "dataset": ref,
                 "dataset_commit": task.info["commit"],
                 "task_variant": task.info.get("task_variant", str(path)),
-                **{k: d[k] for d in (metadata, meta, kwargs) for k in PLAN_FIELDS if k in d},
+                **task_plan_metadata(data),
             }
             if meta.get("kind") == "build":
                 from chamber.cli.run_config import HARNESS_POLICY
@@ -365,8 +373,8 @@ class Checkpoint:
         self.record(traj.request, traj, traj.error, traj.timing.total_sec)
 
     def record(self, req, episode, error, wall):
-        info = getattr(episode, "reset_info", None) or {}
         counters = episode if episode is not None else error
+        info = getattr(counters, "reset_info", None) or {}
         ok = episode is not None and error is None
         item = self.item(req)
         key = episode_key(item)
@@ -380,7 +388,7 @@ class Checkpoint:
             "actual_seed": info.get("actual_seed", info.get("scene_seed", info.get("seed"))),
             "scene_seed": info.get("scene_seed"),
             "layout": info.get("layout", info.get("layout_id", info.get("init_state_idx"))),
-            "layout_index": info.get("layout_index"),
+            **{field: info.get(field) for field in STATE_FIELDS},
             **episode_metadata(item, info),
             "status": "ok" if ok else "error",
             **_outcome(episode, error),
@@ -395,6 +403,9 @@ class Checkpoint:
         }
         if usage := getattr(counters, "token_usage", None):
             row["token_usage"] = usage
+        for field in ("timeout_phase", "request_dispatched", "sim_steps_uncertain"):
+            if (value := getattr(error, field, None)) is not None:
+                row[field] = value
         validate_record(row)
         # One unbuffered O_APPEND write per line, with no await between encoding and write.
         data = (json.dumps(public_metadata(row), allow_nan=False) + "\n").encode()

@@ -241,7 +241,7 @@ def test_episode_token_budget_requires_positive_integer(bad):
 
 
 @pytest.mark.parametrize("runtime", ["chat", "responses-sync", "responses"])
-def test_episode_token_budget_caps_next_turn_and_blocks_extra_requests(tmp_path, runtime):
+def test_episode_token_budget_blocks_unaffordable_second_turn(tmp_path, runtime, monkeypatch):
     job = RolloutJobConfig(
         agent="vlm-tools", harness_runtime=runtime, max_episode_tokens=200, max_output_tokens=100
     )
@@ -252,6 +252,9 @@ def test_episode_token_budget_caps_next_turn_and_blocks_extra_requests(tmp_path,
     Checkpoint(opts, [req])
     with pytest.raises(ValueError, match="max_episode_tokens"):
         Checkpoint(dict(opts, resume=True, max_episode_tokens=300), [req])
+    # Model a small prompt. Even if the next estimate drops, retain the observed floor.
+    estimates = iter([100, 10])
+    monkeypatch.setattr(vlm_tools, "_estimate_input_tokens", lambda *_: next(estimates))
     client = AsyncMock()
     client.turn.side_effect = [
         ToolTurnResponse(
@@ -262,13 +265,37 @@ def test_episode_token_budget_caps_next_turn_and_blocks_extra_requests(tmp_path,
         ),
         ToolTurnResponse(
             [ToolCall("2", "wait_steps", {"steps": 1})],
-            usage=dict(prompt_tokens=30, completion_tokens=20),
+            usage=dict(prompt_tokens=100, completion_tokens=50),
         ),
     ]
     result = asyncio.run(run_agent_episode(Worker(), req, cfg=cfg, client=client))
-    assert result.turns == result.sim_steps == 2
-    assert [c.kwargs["max_tokens"] for c in client.turn.await_args_list] == [100, 50]
-    assert result.stop_reason == "max_episode_tokens"
+    assert result.turns == result.sim_steps == 1
+    assert [c.kwargs["max_tokens"] for c in client.turn.await_args_list] == [100]
+    assert result.token_usage["input_tokens"] + result.token_usage["output_tokens"] == 150
+    assert result.stop_reason == "token_budget"
+
+
+def test_reserve_full_prompt_before_first_request():
+    client = AsyncMock()
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=200)
+    result = asyncio.run(
+        run_agent_episode(Worker(), RolloutRequest("none", 0), cfg=cfg, client=client)
+    )
+    assert result.stop_reason == "token_budget" and result.turns == 0
+    client.turn.assert_not_awaited()
+
+
+def test_prompt_reserve_accounts_for_history_images_tools_and_reasoning():
+    estimate = vlm_tools._estimate_input_tokens
+    message = {"role": "user", "content": [{"type": "text", "text": "move"}]}
+    plain = estimate([message], [], [])
+    message["content"].append({"type": "image_url", "image_url": {"url": "data:image/png,..."}})
+    visual = estimate([message], [], [])
+    assert visual >= plain + vlm_tools.IMAGE_TOKEN_RESERVE
+    tools = [{"function": {"name": "move_eef"}}]
+    assert estimate([message], tools, []) > visual
+    assert estimate([message], tools, ["opaque"]) > estimate([message], tools, [])
+    assert estimate([message, {"role": "tool", "content": "done"}], [], []) > visual
 
 
 @pytest.mark.parametrize("limit", [None, 512])
@@ -287,13 +314,55 @@ def test_episode_token_budget_survives_remote_options(limit):
 def test_unmetered_turn_stops_budgeted_run():
     client = AsyncMock()
     client.turn.return_value = ToolTurnResponse([ToolCall("a", "wait_steps", {"steps": 1})])
-    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=64)
+    cfg = EpisodeConfig(harness="vlm-tools", max_episode_tokens=16384)
     result = asyncio.run(
         run_agent_episode(Worker(), RolloutRequest("none", 0), cfg=cfg, client=client)
     )
     assert result.stop_reason == "token_usage_unavailable"
     assert client.turn.await_count == result.sim_steps == 1
-    assert client.turn.await_args.kwargs["max_tokens"] == 64
+    args = client.turn.await_args.kwargs
+    reserve = vlm_tools._estimate_input_tokens(args["messages"], args["tools"], [])
+    assert 0 < args["max_tokens"] == cfg.max_episode_tokens - reserve
+
+
+@pytest.mark.parametrize("failure", ["timeout", "worker"])
+def test_second_motion_failure_preserves_confirmed_progress(tmp_path, failure):
+    worker = Worker()
+    error = (
+        TimeoutError("interrupted")
+        if failure == "timeout"
+        else WorkerCallError("IK failed after advancing physics", applied_steps=2)
+    )
+
+    async def step(action):
+        if worker.handler.steps:
+            raise error
+        return await Worker.step(worker, action)
+
+    worker.step = step
+    client = AsyncMock()
+    client.close.side_effect = RuntimeError("secondary cleanup failure")
+    client.turn.side_effect = [
+        ToolTurnResponse(
+            [ToolCall(key, "wait_steps", {"steps": 3})],
+            usage={"input_tokens": 100, "output_tokens": 50},
+        )
+        for key in ("a", "b")
+    ]
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    with pytest.raises(type(error)) as caught:
+        asyncio.run(
+            run_agent_episode(worker, req, cfg=EpisodeConfig(harness="vlm-tools"), client=client)
+        )
+    assert caught.value is error and not worker.handler.adapter.grades
+    client.close.assert_awaited_once()
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    checkpoint.record(req, None, error, 1)
+    (row,) = read_records(checkpoint.path)
+    assert row["status"] == "error" and row["turns"] == 2
+    assert row["sim_steps"] == (3 if failure == "timeout" else 5)
+    assert row["sim_steps_uncertain"] is True and row["actual_seed"] == 11
+    assert row["token_usage"] == {"input_tokens": 200, "output_tokens": 100}
 
 
 @pytest.mark.parametrize("other", [None, [0] * 7, [float("nan")] * 7])
@@ -659,7 +728,7 @@ def test_cli_responses_timeout_and_selective_resume(tmp_path, monkeypatch):
         "run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools", "--out", out,
         "--policy-url", "http://offline/v1", "--harness-runtime", "responses-sync",
         "--max-output-tokens", "512",
-        "--max-episode-tokens", "256",
+        "--max-episode-tokens", "16384",
     )  # fmt: skip
     invoke(*args)
     (row,) = read_records(out / "episodes.jsonl")
@@ -669,4 +738,4 @@ def test_cli_responses_timeout_and_selective_resume(tmp_path, monkeypatch):
     invoke(*args, "--resume", "-f", "ProviderTimeoutError")
     _, retry = read_records(out / "episodes.jsonl")
     assert retry["status"] == "ok" and retry["attempt_index"] == 1
-    assert [body["max_output_tokens"] for body in requests] == [256, 256]
+    assert [body["max_output_tokens"] for body in requests] == [512, 512]
