@@ -384,6 +384,35 @@ def _shard(path: Path, episodes, **identity):
 
 
 @pytest.mark.parametrize("reverse", [True, False])
+def test_grouped_shard_cannot_suppress_other_dataset_metric(tmp_path, monkeypatch, reverse):
+    monkeypatch.setenv("CHAMBER_DATASETS_DIR", str(tmp_path))
+    libero = dataset(tmp_path, "libero")
+    genie = dataset(tmp_path, "geniesim")
+    (libero / "metric.py").write_text('raise AssertionError("grouped metric ran")')
+    siblings = [dict(_OK, dataset="libero@1.0", group_index=i) for i in range(2)]
+    single = dict(_OK, dataset="geniesim@1.0", group_index=0)
+    grouped = _shard(tmp_path / "train", siblings, settings={"mode": "rl", "group_size": 2})
+    evaluation = _shard(tmp_path / "eval", [single], settings={"mode": "eval", "group_size": 1})
+    # A missing sibling still counts towards the planned group.
+    (grouped / "episodes.jsonl").write_text(json.dumps(siblings[0]))
+    (evaluation / "episodes.jsonl").write_text(json.dumps(single))
+    runs = [evaluation, grouped] if reverse else [grouped, evaluation]
+    report = score_runs(runs)
+    results = report["official_score"]["by_dataset"]
+    assert results["libero@1.0"]["status"] == "diagnostic_only"
+    assert results["geniesim@1.0"]["wins"] == 1
+    assert report["official_score_available"] is False
+
+    (genie / "metric.py").write_text(
+        METRIC.split("args.o.write_text")[0]
+        + 'if any("POLICY_BUDGET_WEIGHTED" not in row.get("native_scores", {}) for row in rows):\n'
+        + '    raise ValueError("missing Season II budget")\n'
+    )
+    with pytest.raises(ValueError, match="missing Season II budget"):
+        score_runs(runs)
+
+
+@pytest.mark.parametrize("reverse", [True, False])
 def test_shard_cannot_supply_another_shards_result(tmp_path, reverse):
     a = _shard(tmp_path / "a", [dict(task_id="sample", seed=0)])
     b = _shard(tmp_path / "b", [dict(task_id="sample", seed=1)])

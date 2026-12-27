@@ -35,9 +35,16 @@ class RequestProgress:
         self.phase = "request"
         self.dispatched = True
 
-    def capture_usage(self, usage):
-        if counts := validated_usage(usage):
-            self.usage = counts
+    def capture_usage(self, payload):
+        """Events and retries report snapshots of one turn, not separate charges."""
+        if not isinstance(payload, dict):
+            return
+        for source in (payload, payload.get("error"), payload.get("response")):
+            if isinstance(source, dict) and (counts := validated_usage(source.get("usage"))):
+                if self.usage is None:
+                    self.usage = {}
+                for key, count in counts.items():
+                    self.usage[key] = max(self.usage.get(key, 0), count)
 
     def annotate(self, exc, *, include_usage=False):
         if not hasattr(exc, "request_dispatched"):
@@ -161,11 +168,11 @@ class ChatTools:
                 status, raw = await post_json(
                     self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
                 )
+            self.progress.capture_usage(raw)
             if status in (408, 504):
                 raise ProviderTimeoutError("Chat request timed out", self.progress)
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
-            self.progress.capture_usage(raw.get("usage"))
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
             choice = raw["choices"][0]
@@ -426,7 +433,13 @@ def _record_turn(episode, turn, start, budget=None):
     total = counters.get("total_tokens")
     subtotal = (inputs or 0) + (tokens or 0)
     complete = inputs is not None and tokens is not None
-    billed = max(total or 0, subtotal)
+    # Cache reads and reasoning are subsets, but still provide lower bounds
+    # when a provider omits the corresponding primary counter.
+    billed = max(
+        total or 0,
+        max(inputs or 0, counters.get("cached_input_tokens", 0))
+        + max(tokens or 0, counters.get("reasoning_tokens", 0)),
+    )
     conflict = total is not None and (total < subtotal or (complete and total != subtotal))
     # Preserve a cumulative total even when only some turns supply a breakdown.
     if total is not None or "total_tokens" in episode.token_usage:
@@ -443,7 +456,7 @@ def _record_turn(episode, turn, start, budget=None):
     elif episode.turns == 1 or episode.completion_tokens is not None:
         episode.completion_tokens = episode.token_usage["output_tokens"]
     if budget is not None:
-        budget.charge(inputs, billed if complete or total is not None else None)
+        budget.charge(inputs, billed, metered=complete or total is not None)
         if budget.remaining <= 0:
             return "token_budget"
     if conflict:
@@ -479,14 +492,11 @@ class _TokenBudget:
         reserved = max(self.input_floor, self.estimate + self.overhead)
         return min(max_tokens, self.remaining - reserved)
 
-    def charge(self, inputs, total):
-        # Cached input and reasoning are subsets of the primary counters.
-        if total is None:
-            self.metered = False
-            return
+    def charge(self, inputs, total, *, metered):
+        self.remaining -= total
+        self.metered = metered
         if inputs is None:
             inputs = total  # Bound the next input conservatively for total-only receipts.
-        self.remaining -= total
         self.input_floor = max(self.input_floor, inputs)
         self.overhead = max(self.overhead, inputs - self.estimate)
 

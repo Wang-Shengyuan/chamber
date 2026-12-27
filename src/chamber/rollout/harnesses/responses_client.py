@@ -94,9 +94,7 @@ async def _stream(response, progress: RequestProgress):
         if payload == "[DONE]":
             break
         event = json.loads(payload)
-        for source in (event, event.get("error"), event.get("response")):
-            if isinstance(source, dict):
-                progress.capture_usage(source.get("usage"))
+        progress.capture_usage(event)
         kind = event["type"]
         if kind in ("response.failed", "error"):
             raise PolicyError("Responses stream failed")
@@ -252,9 +250,10 @@ class ResponsesTools:
                 raise PolicyError("max_output_tokens must be a positive integer")
             body["max_output_tokens"] = max_tokens
             response = await self._request(body)
-            self.progress.capture_usage(response.get("usage"))
             if self.api_key and self.api_key in json.dumps(response, ensure_ascii=False):
                 raise PolicyError("Credentials detected in provider output")
+            if self.progress.usage is not None:
+                response["usage"] = self.progress.usage
             seen = {i["call_id"] for i in items if i.get("type") == "function_call"}
             turn = _verify(response, self.model, {t["name"] for t in definitions}, seen)
             self._outputs.append(response["output"])
@@ -287,8 +286,11 @@ class ResponsesTools:
                         if self.stream:
                             return await _stream(response, self.progress)
                         result = json.loads(await response.aread())
-                        self.progress.capture_usage(result.get("usage"))
+                        self.progress.capture_usage(result)
                         return result
+                    # Keep the status even for non-JSON gateway responses.
+                    with suppress(ValueError, RecursionError):
+                        self.progress.capture_usage(json.loads(await response.aread()))
                     if status in (408, 504):
                         raise ProviderTimeoutError("Responses request timed out", self.progress)
                     if status not in _RETRYABLE_STATUSES or attempt == self.max_retries:

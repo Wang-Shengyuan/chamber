@@ -22,7 +22,10 @@ from chamber.task_digest import TaskDigests
 Row = dict[str, Any]
 PLAN_FIELDS = ("config_name", "mode", "split")
 STATE_FIELDS = ("init_state_idx", "layout_index", "trial_index")
-RESET_FIELDS = (*STATE_FIELDS, "layout", "actual_seed", "scene_seed", *PLAN_FIELDS)
+RESET_FIELDS = (*STATE_FIELDS, "layout", "requested_seed", "actual_seed", "scene_seed")
+PROTOCOL_SOURCES = (
+    "reset_info", "protocol_fields", "plan", "metadata", "chamber", "world", "adapter_kwargs",
+)  # fmt: skip
 
 
 def task_plan_metadata(task: Row) -> Row:
@@ -53,22 +56,30 @@ def task_plan_metadata(task: Row) -> Row:
     return fields
 
 
-def episode_metadata(plan: Row, info: Row, fields: Iterable[str] = PLAN_FIELDS) -> Row:
-    """Fill undeclared fields from reset, keeping planned groups even on failed resets."""
+def _protocol_sources(row: Row) -> Iterable[Row]:
+    yield row
+    for name in PROTOCOL_SOURCES:
+        if isinstance(nested := row.get(name), dict):
+            yield from _protocol_sources(nested)
+
+
+def episode_metadata(
+    plan: Row, info: Row, fields: Iterable[str] = PLAN_FIELDS, *, nested: bool = True
+) -> Row:
+    """Resolve protocol evidence before flattening. Identity fields stay at their own level."""
     metadata = {}
-    for key in fields:
-        planned, actual = plan.get(key), info.get(key)
-        if (
-            planned is not None
-            and actual is not None
-            and (type(planned) is not type(actual) or planned != actual)
-        ):
-            raise ValueError(
-                f"{plan.get('task_id')}: runtime {key} {actual!r} conflicts with "
-                f"planned {key} {planned!r}"
-            )
-        if planned is not None or actual is not None:
-            metadata[key] = planned if planned is not None else actual
+    fields = tuple(fields)
+    sources = chain(_protocol_sources(plan), _protocol_sources(info)) if nested else (plan, info)
+    for source in sources:
+        for key in fields:
+            if (actual := source.get(key)) is None:
+                continue
+            planned = metadata.setdefault(key, actual)
+            if type(planned) is not type(actual) or planned != actual:
+                raise ValueError(
+                    f"{plan.get('task_id')}: runtime {key} {actual!r} conflicts with "
+                    f"planned {key} {planned!r}"
+                )
     return metadata
 
 
@@ -108,13 +119,28 @@ def _native_scores(value: Any, name: str) -> None:
         raise ValueError(f"invalid {name}: expected a JSON value")
 
 
+def _validate_trial(row: Row) -> None:
+    """Trial-based samplers must agree on the seed even outside the official range."""
+    field = "trial_index" if row.get("trial_index") is not None else "seed"
+    index = row[field]
+    if type(index) is not int:
+        raise ValueError(f"{row['task_id']}: invalid {field}: expected an integer")
+    for source in (row, row.get("reset_info") or {}):
+        for key in ("seed", "requested_seed", "actual_seed", "trial_index"):
+            value = source.get(key)
+            if value is not None and (type(value) is not int or value != index):
+                raise ValueError(
+                    f"{row['task_id']}: conflicting {field}={index} and {key}={value!r}"
+                )
+
+
 def validate_record(row: Row, *, plan: dict | None = None, require_status: bool = True) -> tuple:
     """One journal contract for scoring and the read-only phase of resume."""
     key = episode_key(row)
     if (info := row.get("reset_info")) is not None:
         if not isinstance(info, dict):
             raise ValueError("invalid reset_info: expected an object")
-        row.update(episode_metadata(row, info, RESET_FIELDS))
+        row.update(episode_metadata(row, info, RESET_FIELDS, nested=False))
     if plan is not None:
         if key not in plan and key[-1] is None:
             # Legacy journals may omit the dataset only when the plan is unambiguous.
@@ -129,22 +155,17 @@ def validate_record(row: Row, *, plan: dict | None = None, require_status: bool 
                 key = (*key[:-1], None)
         if key not in plan:
             raise ValueError(f"{key!r} outside this shard's manifest plan")
-        row.update(episode_metadata(plan[key], row, (*PLAN_FIELDS, "dataset")))
+        row.update(episode_metadata(plan[key], row, ("dataset",), nested=False))
+        row.update(episode_metadata(plan[key], row))
         if extra := plan[key].get("protocol_fields"):
-            row["protocol_fields"] = episode_metadata(extra, row.get("protocol_fields", {}), extra)
+            row["protocol_fields"] = episode_metadata(plan[key], row, extra)
+    else:
+        row.update(episode_metadata(row, {}))
     seed = row.get("requested_seed", row["seed"])
     if type(seed) is not int or seed != row["seed"]:
         raise ValueError("requested_seed does not match seed")
     if row.get("trial_index") is not None:
-        if type(row["trial_index"]) is not int:
-            raise ValueError(f"{row['task_id']}: invalid trial_index: expected an integer")
-        for seed_key in ("seed", "requested_seed", "actual_seed"):
-            other = row.get(seed_key)
-            if other is not None and (type(other) is not int or other != row["trial_index"]):
-                raise ValueError(
-                    f"{row['task_id']}: conflicting trial_index={row['trial_index']!r} "
-                    f"and {seed_key}={other!r}"
-                )
+        _validate_trial(row)
     if (
         row.get("init_state_idx") is not None
         and row.get("layout") is not None
@@ -335,7 +356,7 @@ def _index_episodes(plans: list[Row], journals: dict[Path, list[Row]]) -> tuple[
     return planned, records
 
 
-def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
+def _shard_plan(path: Path, identity: dict[tuple, str]) -> tuple[Row, dict]:
     try:
         doc = json.loads(path.read_text())
     except ValueError as exc:
@@ -346,28 +367,40 @@ def _shard_plan(path: Path, identity: Row) -> tuple[Row, dict]:
         table = doc.get(name, {})
         if not isinstance(table, dict) or not all(isinstance(v, dict) for v in table.values()):
             raise ValueError(f"{path}: invalid {name}")
-    for field in (
-        "model", "harness", "protocol_version", "harness_runtime",
-        "reasoning_effort", "settings",
-    ):  # fmt: skip
-        if field not in doc:  # Older runs only establish the fields they recorded.
-            continue
-        previous = identity.setdefault(field, doc[field])
-        if json.dumps(previous, sort_keys=True) != json.dumps(doc[field], sort_keys=True):
-            raise ValueError(f"{path}: cannot merge runs with different {field}")
     plan = {}
     for index, item in enumerate(doc.get("episodes", doc.get("items")), 1):
         try:
             if isinstance(item, dict):
                 source = doc.get("task_sources", {}).get(item.get("task_path"), {})
                 if ref := source.get("dataset") or doc.get("dataset"):
-                    item.update(episode_metadata({"dataset": ref}, item, ("dataset",)))
+                    item.update(
+                        episode_metadata({"dataset": ref}, item, ("dataset",), nested=False)
+                    )
             key = episode_key(item)
         except ValueError as exc:
             raise ValueError(f"{path}: invalid planned episode {index}: {exc}") from exc
         if key in plan:
             raise ValueError(f"{path}: duplicate planned episode {key!r}")
         plan[key] = item
+
+    def check(field, value, *scope):
+        encoded = json.dumps(value, sort_keys=True)
+        if identity.setdefault((field, *scope), encoded) != encoded:
+            raise ValueError(f"{path}: cannot merge runs with different {field}")
+
+    for field in ("model", "harness", "protocol_version", "harness_runtime", "reasoning_effort"):
+        if field in doc:  # Older runs only establish the fields they recorded.
+            check(field, doc[field])
+    if "settings" in doc:
+        settings = doc["settings"]
+        if not isinstance(settings, dict):
+            raise ValueError(f"{path}: invalid settings")
+        # Different datasets can use different worker lifecycles and sampling plans.
+        local = {"mode", "eval_lifecycle", "groups", "group_size"}
+        check("settings", {k: v for k, v in settings.items() if k not in local})
+        sampling = {k: v for k, v in settings.items() if k in local}
+        for ref in {key[-1] for key in plan}:
+            check("settings", sampling, ref)
     return doc, plan
 
 
@@ -401,11 +434,10 @@ def _episode_spaces(dataset: DatasetConfig) -> tuple[dict, dict]:
 
 def _matches_protocol(row: Row, space: EpisodeSpace, defaults: Row) -> bool:
     """A recorded plan takes precedence over defaults in the local checkout."""
-    if "split" in defaults and ("split" not in space.official_fields or row.get("split") is None):
+    values = episode_metadata(row, {}, space.official_fields)
+    if "split" in defaults and "split" not in values:
         plan = {"task_id": row["task_id"], "split": defaults["split"]}
         row.update(episode_metadata(plan, row, ("split",)))
-    values = episode_metadata(row, row.get("reset_info") or {}, space.official_fields)
-    values = episode_metadata(row.get("protocol_fields", {}), values, space.official_fields)
     declared = {**defaults, **defaults.get("protocol_fields", {})}
     for key, expected in space.official_fields.items():
         value = values.get(key, declared.get(key))
@@ -416,11 +448,15 @@ def _matches_protocol(row: Row, space: EpisodeSpace, defaults: Row) -> bool:
 
 def _state_index(row: Row, space: EpisodeSpace) -> int | None:
     """Validate state evidence even for episodes outside the official protocol."""
-    field = next((k for k in STATE_FIELDS if row.get(k) is not None), "seed")
+    if space.allow_diagnostic_out_of_range or row.get("trial_index") is not None:
+        _validate_trial(row)
+    field = next((k for k in (*STATE_FIELDS, "layout") if row.get(k) is not None), "seed")
     index = row[field]
     if type(index) is not int:
         raise ValueError(f"{row['task_id']}: invalid {field}: expected an integer")
     if space.count is not None and not 0 <= index < space.count:
+        if field == "seed" and space.wrap_seed:
+            return index % space.count
         if space.allow_diagnostic_out_of_range:
             return None
         raise ValueError(
@@ -568,7 +604,6 @@ def score_runs(
     locks = {}
     metrics = {}
     commits = defaultdict(set)
-    grouped = False
 
     def check_commit(row):
         if commit := row.get("dataset_commit") or row.get("commit"):
@@ -587,9 +622,6 @@ def score_runs(
         if manifest.exists():
             has_manifest = True
             doc, shard = _shard_plan(manifest, identity)
-            settings = doc.get("settings") or {}
-            grouped |= settings.get("mode", doc.get("mode")) == "rl"
-            grouped |= (settings.get("group_size", doc.get("group_size")) or 1) > 1
             require_status = bool({"schema_version", "protocol_version", "task_locks"} & doc.keys())
             check_commit(doc)
             for source in doc.get("task_sources", {}).values():
@@ -669,10 +701,10 @@ def score_runs(
         groups[row.get("dataset")].append(row)
     if not rows and not has_manifest:
         groups[None] = []
-    grouped |= _grouped(rows)
     results = {}
     spaces = {}
     for ref, entries in groups.items():
+        grouped = _grouped(entries)
         config = dataset or (trusted_datasets or {}).get(ref)
         if config is None and ref:
             # Never execute a script from a path supplied by an untrusted journal.
@@ -700,11 +732,8 @@ def score_runs(
         warnings.extend(f"{name}: {note}" if len(groups) > 1 else note for note in notes)
     if len(groups) > 1:
         coverage["by_dataset"] = {name: {"episode_space": s} for name, s in spaces.items()}
-        if not grouped:
-            available = summary.setdefault("official_score_available", True)
-            official = {"by_dataset": results, "official_score_available": available}
-        else:
-            official = next(iter(results.values()))
+        available = summary.setdefault("official_score_available", True)
+        official = {"by_dataset": results, "official_score_available": available}
     elif results:
         official = next(iter(results.values()))
         if spaces:

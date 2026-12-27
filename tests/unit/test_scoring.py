@@ -570,6 +570,29 @@ def test_official_scope_and_catalog_coverage(tmp_path, scope):
     }
 
 
+@pytest.mark.parametrize("wrap", [False, True])
+def test_only_seed_fallback_can_wrap(tmp_path, wrap):
+    suite = dataset(tmp_path)
+    with (suite / "slide-a/task.toml").open("a") as stream:
+        stream.write('\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n')
+        if wrap:
+            stream.write("wrap_seed=true\n")
+    journal = tmp_path / "episodes.jsonl"
+    row = dict(task_id="hub/slide-a", seed=50, success=True)
+    journal.write_text(json.dumps(dict(row, layout=0)))
+    assert score_runs([tmp_path], suite)["coverage"]["episode_space"]["planned"] == 1
+    journal.write_text(json.dumps(dict(row, init_state_idx=50)))
+    with pytest.raises(ValueError, match="out-of-range init_state_idx=50"):
+        score_runs([tmp_path], suite)
+    journal.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, seed=0)))
+    if wrap:
+        space = score_runs([tmp_path], suite)["coverage"]["episode_space"]
+        assert space["planned"] == space["duplicate_initial_states"] == 1
+    else:
+        with pytest.raises(ValueError, match="out-of-range seed=50"):
+            score_runs([tmp_path], suite)
+
+
 def test_repeated_initial_states_do_not_fill_finite_space(tmp_path):
     suite = make_slider_suite(tmp_path)
     with (suite / "slide-a/task.toml").open("a") as stream:
@@ -666,6 +689,33 @@ def test_conflicting_reset_evidence_precedes_diagnostic_filter(tmp_path, field):
         score_runs([tmp_path], suite)
 
 
+def test_requested_seed_conflict_is_rejected_before_checkpoint_flattening(tmp_path):
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    episode = EpisodeResult(reset_info={"requested_seed": 50})
+    with pytest.raises(ValueError, match="requested_seed"):
+        checkpoint.record(req, episode, None, 1)
+    assert not checkpoint.path.read_bytes()
+    row = dict(task_id="hub/slide-a", seed=0, reset_info=episode.reset_info, success=True)
+    checkpoint.path.write_text(json.dumps(row))
+    with pytest.raises(ValueError, match="requested_seed"):
+        score_runs([tmp_path])
+
+
+@pytest.mark.parametrize("evidence", [{"actual_seed": 0}, {"reset_info": {"actual_seed": 0}}])
+def test_conflicting_actual_seed_rejected_before_range_filter(tmp_path, evidence):
+    suite = dataset(tmp_path)
+    with (suite / "slide-a/task.toml").open("a") as stream:
+        stream.write(
+            '\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n'
+            "allow_diagnostic_out_of_range=true\n"
+        )
+    row = dict(task_id="hub/slide-a", seed=50, success=True, **evidence)
+    (tmp_path / "episodes.jsonl").write_text(json.dumps(row))
+    with pytest.raises(ValueError, match="conflicting seed=50 and actual_seed=0"):
+        score_runs([tmp_path], suite)
+
+
 def test_out_of_range_state_fails_run_and_offline_score(tmp_path, monkeypatch):
     suite = dataset(tmp_path)
     with (suite / "dataset.toml").open("a") as stream:
@@ -718,6 +768,67 @@ def test_official_fields_distinguish_diagnostic_plan_from_corruption(tmp_path):
     assert report["official_score_available"] is False
     assert report["coverage"]["episode_space"]["planned"] == 0
     assert report["coverage"]["episode_space"]["diagnostic_episodes"] == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("plan", "adapter_kwargs"),
+        ("adapter_kwargs",),
+        ("metadata", "chamber", "world", "adapter_kwargs"),
+        ("reset_info", "protocol_fields"),
+    ],
+)
+def test_nested_protocol_fields_override_defaults_and_detect_conflicts(tmp_path, path):
+    suite = dataset(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(
+            '[defaults.chamber.world.adapter_kwargs]\nsplit="pretrain"\ndifficulty="easy"\n'
+        )
+    with (suite / "slide-a/task.toml").open("a") as stream:
+        stream.write(
+            '\n[metadata.chamber.episode_space]\nkind="finite"\ncount=50\n'
+            'official_fields={split="pretrain", difficulty="easy"}\n'
+        )
+    evidence = dict(split="target", difficulty="easy")
+    for key in reversed(path):
+        evidence = {key: evidence}
+    journal = tmp_path / "episodes.jsonl"
+    row = dict(task_id="hub/slide-a", seed=0, success=True, **evidence)
+    journal.write_text(json.dumps(row))
+    report = score_runs([tmp_path], suite)
+    assert report["official_score"]["status"] == "diagnostic_only"
+    space = report["coverage"]["episode_space"]
+    assert space["planned"] == 0 and space["declared"] == 50
+    for key, value in (("split", "pretrain"), ("difficulty", "hard")):
+        journal.write_text(json.dumps(dict(row, **{key: value})))
+        with pytest.raises(ValueError, match=f"{key}.*conflicts"):
+            score_runs([tmp_path], suite)
+
+
+def test_target_only_plan_has_zero_leaderboard_coverage(tmp_path):
+    from tests.unit.test_native_adapter import write_native_task
+
+    suite = dataset(tmp_path)
+    tasks = ["slide-a", "slide-b", *(f"slide-{n}" for n in range(48))]
+    for task in tasks[2:]:
+        write_native_task(suite, task, 'adapter = "../adapter.py:make_world"')
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(
+            '\n[defaults.chamber.episode_space]\nkind="finite"\ncount=50\n'
+            'official_fields={split="pretrain"}\nallow_diagnostic_out_of_range=true\n'
+            '[defaults.chamber.world.adapter_kwargs]\nsplit="pretrain"\n'
+        )
+    with (tmp_path / "episodes.jsonl").open("w") as journal:
+        for task in tasks:
+            for seed in range(50):
+                row = dict(task_id=f"hub/{task}", seed=seed, success=True)
+                row["plan"] = {"adapter_kwargs": {"split": "target"}}
+                journal.write(json.dumps(row) + "\n")
+    report = score_runs([tmp_path], suite)
+    space = report["coverage"]["episode_space"]
+    assert space["planned"] == 0 and space["declared"] == space["diagnostic_episodes"] == 2500
+    assert report["official_score"]["status"] == "diagnostic_only"
 
 
 def test_default_split_conflicts_with_reset_at_record_and_offline(tmp_path):

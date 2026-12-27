@@ -378,6 +378,10 @@ class Checkpoint:
         info = getattr(counters, "reset_info", None) or {}
         ok = episode is not None and error is None
         item = self.item(req)
+        if "requested_seed" in info and (
+            type(info["requested_seed"]) is not int or info["requested_seed"] != req.seed
+        ):
+            raise ValueError("reset_info.requested_seed does not match seed")
         key = episode_key(item)
         attempt = self.attempts.get(key, 0)
         breakdown = getattr(episode, "breakdown", getattr(episode, "reward_breakdown", {}))

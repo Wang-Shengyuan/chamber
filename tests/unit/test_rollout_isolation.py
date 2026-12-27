@@ -182,6 +182,58 @@ def test_worker_overlays_cannot_request_credentials(settings, key):
     assert MARKER not in str(error.value)
 
 
+def test_hub_runtime_paths_survive_worker_launch(tmp_path):
+    required = [
+        "INSTRUCTMOVE_ROOT",
+        "ORCHARD_ASSET",
+        "MIND2ACT_ASSETS",
+        "ROBODOJO_ROOT",
+        "ROBOLAB_ROOT",
+        "ASSETS_DIR",
+        "ISAACLAB_PATH",
+        "RUABENCH_ROOT",
+        "RUABENCH_USD_ASSETS",
+    ]
+    paths = {
+        "PYTHONPATH": ["$CUROBO_ROOT/src", "$PRO_ROOT", "$ROBOTWIN_RUNTIME/site"],
+        "LD_LIBRARY_PATH": ["$MAGICK_LIB_DIR", "$ROBOTWIN_RUNTIME/site/sapien.libs"],
+    }
+    host = {key: f"/sim/{key}" for key in [*required, "CUROBO_ROOT", "PRO_ROOT", "MAGICK_LIB_DIR"]}
+    host["ROBOTWIN_RUNTIME"] = "/sim/robotwin"
+    assert subprocess_env(host) == host
+    suite = make_slider_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write(f"\n[runtime]\nrequired_env = {json.dumps(required)}\n")
+        stream.write('[runtime.env]\nPRO_ROOT = "/dataset/pro"\n[runtime.prepend_path]\n')
+        for key, entries in paths.items():
+            stream.write(f"{key} = {json.dumps(entries)}\n")
+    spec = WorkerSpec.from_task(suite / "slide-a", sandbox="local")
+    assert spec.required_env == tuple(required) and spec.prepend_path == paths
+    assert spec.env["PRO_ROOT"] == "/dataset/pro"
+    make = subprocess_worker_factory(base_env=host | dict.fromkeys(BLOCKED, MARKER))
+    env = make(spec, LEASE, "test-worker").env
+    assert all(env[key] == host[key] for key in required)
+    assert env["PYTHONPATH"].split(os.pathsep)[:3] == [
+        "/sim/CUROBO_ROOT/src",
+        "/dataset/pro",
+        "/sim/robotwin/site",
+    ]
+    assert env["LD_LIBRARY_PATH"] == "/sim/MAGICK_LIB_DIR:/sim/robotwin/site/sapien.libs"
+    assert env.keys().isdisjoint(BLOCKED)
+
+
+@pytest.mark.parametrize("secret", ["OPENAI_API_KEY", "HF_TOKEN", "AWS_SECRET_ACCESS_KEY"])
+def test_worker_spec_rejects_secrets_in_all_runtime_overlays(tmp_path, secret):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    for overlay in (
+        {"required_env": [secret]},
+        {"env": {secret: MARKER}},
+        {"prepend_path": {"PYTHONPATH": [f"${secret}/lib"]}},
+    ):
+        with pytest.raises(ValueError, match=secret):
+            WorkerSpec.from_task(task, sandbox="local", **overlay)
+
+
 def test_dataset_cannot_expand_allowlist(tmp_path, marked):
     suite = make_slider_suite(tmp_path)
     with (suite / "dataset.toml").open("a") as stream:

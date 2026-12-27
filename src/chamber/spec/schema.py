@@ -830,13 +830,14 @@ class BuildSpec(_Strict):
 class EpisodeSpace(_Additive):
     """State slots and protocol conditions for official evaluation."""
 
-    additive_fields = ("official_fields", "allow_diagnostic_out_of_range")
+    additive_fields = ("official_fields", "allow_diagnostic_out_of_range", "wrap_seed")
 
     kind: Literal["finite", "unbounded"]
     count: int | None = Field(default=None, gt=0, strict=True)
     groups: dict[str, Any] | list[Any] | None = None
     official_fields: dict[str, Any] = Field(default_factory=dict)
     allow_diagnostic_out_of_range: bool = Field(default=False, strict=True)
+    wrap_seed: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def _check_count(self) -> Self:

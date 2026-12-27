@@ -296,6 +296,82 @@ def test_rejected_second_response_preserves_confirmed_usage(tmp_path, failure):
     assert row["token_usage"] == {k: v * confirmed for k, v in usage.items()}
 
 
+@pytest.mark.parametrize("runtime", ["chat", "responses", "responses-sync"])
+@pytest.mark.parametrize("status", [408, 504, 400])
+def test_http_error_journals_only_confirmed_usage(tmp_path, runtime, status):
+    req = RolloutRequest(dataset(tmp_path) / "slide-a", 0)
+    usage = dict(total_tokens=123, input_tokens=False, output_tokens=-1, debug="private body")
+
+    async def handler(request):
+        body = {"error": {"message": "test-secret", "usage": usage}}
+        if status == 408:
+            body["usage"] = body["error"].pop("usage")
+        return web.json_response(body, status=status)
+
+    async def run():
+        async with server(handler) as url:
+            await run_vlm_tools_episode(
+                Worker(),
+                req,
+                cfg=EpisodeConfig(harness="vlm-tools", harness_runtime=runtime),
+                base_url=url,
+                model=MODEL,
+                api_key="test-secret",
+            )
+
+    with pytest.raises(PolicyError) as caught:
+        asyncio.run(run())
+    assert type(caught.value) is (ProviderTimeoutError if status in (408, 504) else PolicyError)
+    checkpoint = Checkpoint({"out": tmp_path}, [req])
+    checkpoint.record(req, None, caught.value, 1)
+    (row,) = read_records(checkpoint.path)
+    assert row["request_dispatched"] is True and row["turns"] == 1
+    assert row["sim_steps"] == 0
+    assert row["token_usage"] == caught.value.usage == {"total_tokens": 123}
+    assert "test-secret" not in checkpoint.path.read_text()
+    assert "private body" not in checkpoint.path.read_text()
+
+
+@pytest.mark.parametrize("early", [{"total_tokens": 18000}, {"input_tokens": 18000}])
+def test_stream_usage_cannot_regress_before_tool_dispatch(early):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        events = [
+            dict(type="response.in_progress", response={"usage": early}),
+            dict(
+                type="response.completed",
+                response=dict(
+                    model=MODEL,
+                    status="completed",
+                    output=[CALL],
+                    usage=dict(input_tokens=100, output_tokens=10),
+                ),
+            ),
+        ]
+        return web.Response(
+            text="".join(f"data: {json.dumps(event)}\n\n" for event in events),
+            content_type="text/event-stream",
+        )
+
+    worker = Worker()
+
+    async def run():
+        async with server(handler) as url:
+            cfg = EpisodeConfig(
+                harness="vlm-tools", harness_runtime="responses", max_episode_tokens=16000
+            )
+            return await run_vlm_tools_episode(
+                worker, RolloutRequest("none", 0), cfg=cfg, base_url=url, model=MODEL
+            )
+
+    result = asyncio.run(run())
+    assert result.stop_reason == "token_budget" and result.sim_steps == 0
+    assert len(requests) == result.turns == 1 and not worker.handler.adapter.calls
+    assert result.token_usage == {"input_tokens": 100, "output_tokens": 10, **early}
+
+
 @pytest.mark.parametrize("failure", ["malformed", "response.failed", "error"])
 def test_invalid_or_failed_response_preserves_only_verified_receipt(tmp_path, failure):
     usage = dict(total_tokens=123, input_tokens=False, output_tokens=-1, debug="private body")
@@ -482,8 +558,8 @@ def test_transient_http_errors_retry_before_streaming(status):
     async def handler(request):
         requests.append(await request.json())
         if len(requests) <= 3:
-            return web.Response(status=status)
-        return await sse(request, [CALL])
+            return web.json_response({"usage": {"total_tokens": 50}}, status=status)
+        return await sse(request, [CALL], usage={"total_tokens": 40})
 
     async def run():
         async with server(handler) as url:
@@ -493,6 +569,7 @@ def test_transient_http_errors_retry_before_streaming(status):
                     turn = await client.turn(messages=[], tools=TOOLS)
                 assert sleep.await_args_list == [call(1), call(2), call(4)]
                 assert len(turn.tool_calls) == 1
+                assert turn.usage == {"total_tokens": 50}
             finally:
                 await client.close()
 

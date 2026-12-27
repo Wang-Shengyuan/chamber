@@ -104,6 +104,7 @@ class WorkerSpec:
         task_dir, runtime = task.path, task.runtime
         validate_runtime_env(runtime)
         validate_runtime_env(overrides)
+        overrides.setdefault("prepend_path", runtime.get("prepend_path", {}))
         for key in ("graphics", "startup_timeout_s", "warm_reset"):
             if key in runtime:
                 overrides.setdefault(key, runtime[key])
@@ -124,7 +125,7 @@ class WorkerSpec:
             efe: dict[str, Any] = {
                 "name": name or task_dir.name,
                 "command": launch.worker_command,
-                "env": {"PYTHONUNBUFFERED": "1", **dict(launch.worker_env)},
+                "env": {**runtime.get("env", {}), "PYTHONUNBUFFERED": "1", **launch.worker_env},
                 "vram_gb": launch.vram_gb,
                 "gpus": max(1, launch.gpus) if launch.vram_gb > 0 else launch.gpus,
                 "startup_timeout_s": 600.0,
@@ -189,14 +190,15 @@ class WorkerSpec:
                 stop_on_success=stop_on_success,
                 allow_shared_proc=allow_shared_proc,
             )
+            env = {**runtime.get("env", {}), **launch.env}
             fields |= {
                 "command": launch.command,
-                "env": dict(launch.env),
+                "env": env,
                 "cwd": "/",
                 "sandbox": launch.sandbox,
             }
             if "env" in overrides:
-                overrides["env"] = {**launch.env, **overrides["env"]}
+                overrides["env"] = {**env, **overrides["env"]}
         return cls(**{**fields, **overrides})
 
     @classmethod
@@ -248,15 +250,16 @@ class WorkerSpec:
             num_envs=num_envs,
             environ={},  # Merge the worker's actual environment at spawn time.
         )
+        # Dataset path defaults cannot replace launcher-owned settings.
+        env = {**task.runtime.get("env", {}), **launch.env}
         if launch.sandbox in ("local", "bwrap") and "env" in overrides:
-            overrides["env"] = {**launch.env, **overrides["env"]}
+            overrides["env"] = {**env, **overrides["env"]}
         fields: dict[str, Any] = {
             "name": name or task_dir.name,
             "command": launch.command,
-            "env": dict(launch.env),
+            "env": env,
             "cwd": "/",
             "native": True,
-            "prepend_path": task.runtime.get("prepend_path", {}),
             "vram_gb": res.vram_gb + cost * (num_envs - 1),
             "num_envs": num_envs,
             "max_envs": task.runtime.get("max_envs", 1),

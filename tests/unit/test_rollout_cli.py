@@ -68,6 +68,20 @@ def test_run_executes_episodes_on_warm_workers_and_exports_verl(tmp_path: Path) 
     ]
 
 
+def test_single_sample_rl_runs_official_metric(tmp_path: Path) -> None:
+    from tests.unit.test_scoring import dataset
+
+    task = dataset(tmp_path) / "slide-a"
+    out = tmp_path / "run"
+    job = _job_yaml(tmp_path, f"out: {out}\nsandbox: local\ngroups: 1\ngroup_size: 1\n")
+    result = _invoke("run", "--mode", "rl", "-p", task, "-c", job)
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["stats"]["mode"] == "rl"
+    assert payload["official_score"]["total"] == 1
+    assert json.loads((out / "metric.json").read_text()) == payload["official_score"]
+
+
 def test_run_grpo_groups_with_auto_packed_workers(tmp_path: Path) -> None:
     out = tmp_path / "grpo"
     result = _invoke("rollout", "-p", PUSH, "--groups", "2", "--group-size", "3",
