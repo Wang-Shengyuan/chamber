@@ -44,7 +44,13 @@ from typing import Annotated, Any
 
 import typer
 
-from chamber.cli.run_config import EPISODE_HARNESSES, HARNESS_POLICY, POLICIES, RolloutJobConfig
+from chamber.cli.run_config import (
+    EPISODE_HARNESSES,
+    HARNESS_POLICY,
+    POLICIES,
+    RolloutJobConfig,
+    default_job_name,
+)
 from chamber.rollout.harnesses import controller_options, run_agent_episode
 from chamber.rollout.session_bridge import agent_options
 from chamber.scoring import rates
@@ -877,8 +883,14 @@ def run_rollout_job(config: RolloutJobConfig, tasks: list[Path], *, world_mode: 
     """Run a validated config's rollout on `tasks`; `RunConfigError`/runtime errors fail."""
     from chamber.cli.common import fail
 
-    out = Path(config.out) if config.out else Path("rollouts") / time.strftime("%Y%m%d-%H%M%S")
     try:
+        if config.out:
+            out = Path(config.out)
+        elif config.job_name:
+            out = Path(config.jobs_dir) / config.job_name
+        else:
+            config.validate()
+            out = Path("rollouts") / default_job_name(config.shard)
         return asyncio.run(run_rollout(tasks, config.rollout_opts(out, world_mode=world_mode)))
     except (ValueError, RuntimeError, OSError) as exc:
         fail(f"rollout failed: {type(exc).__name__}: {exc}")
@@ -968,8 +980,9 @@ def rollout_cmd(
     from chamber.cli.main import resolve_tasks, rollout_plan
     from chamber.cli.run_config import shard_tasks
 
-    tasks = resolve_tasks(paths, path, dataset, task_name)
     try:
+        if resume and out is None:
+            raise ValueError("rollout --resume needs the --out of the run to continue")
         config = RolloutJobConfig(
             mode=mode, shard=shard, gpu_vram_gb=gpu_vram_gb, gpus=gpus, topology=topology,
             sim_gpus=sim_gpus, policy_gpus=policy_gpus, workers=workers, num_envs=num_envs,
@@ -986,7 +999,7 @@ def rollout_cmd(
             price_per_gpu_hour=price_per_gpu_hour, stop_on_success=stop_on_success,
             out=str(out) if out else None,
         ).validate()  # fmt: skip
-        tasks = shard_tasks(tasks, shard)
+        tasks = shard_tasks(resolve_tasks(paths, path, dataset, task_name), shard)
         if plan_only or not tasks or not (run or resume or episodes or all_episodes or groups):
             typer.echo(json.dumps(rollout_plan(tasks, config=config), indent=2))
             return

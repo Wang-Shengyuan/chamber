@@ -35,6 +35,8 @@ VRAM packing plan as JSON without booting any simulator.
 
 import dataclasses
 import json
+import secrets
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,6 +72,13 @@ def parse_shard(value: str) -> tuple[int, int]:
         if 0 <= index < total:
             return index, total
     raise RunConfigError("--shard must be index/total with 0 <= index < total (e.g. 0/8)")
+
+
+def default_job_name(shard: str | None) -> str:
+    """Keep simultaneous launches distinct, including retries of the same shard."""
+    stamp = time.strftime("%Y-%m-%d__%H-%M-%S")
+    part = f"__shard-{shard.replace('/', '-of-')}" if shard else ""
+    return f"{stamp}{part}__{secrets.token_hex(6)}"
 
 
 def shard_tasks(tasks: list[Path], shard: str | None) -> list[Path]:
@@ -132,6 +141,7 @@ class RolloutJobConfig:
     policy: str = "random"
     policy_url: str | None = None
     policy_model: str | None = None
+    policy_max_chunks: int | None = None
     chunk: int = 1
     physics: str = "auto"
     sandbox: str = "auto"
@@ -167,6 +177,14 @@ class RolloutJobConfig:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "RolloutJobConfig":
         return cls().merge(data)
+
+    @classmethod
+    def from_files(cls, files: Iterable[Path]) -> "RolloutJobConfig":
+        """Read the file layer once. CLI overrides may still supply required options."""
+        config = cls()
+        for path in files:
+            config = config.merge(read_config_file(path))
+        return config
 
     def merge(self, data: Mapping[str, Any]) -> "RolloutJobConfig":
         """A copy with `data` applied (keys may use `-` or `_`; unknown keys fail)."""
@@ -229,9 +247,11 @@ class RolloutJobConfig:
             raise RunConfigError("all_episodes must be a boolean")
         if not isinstance(self.resume, bool):
             raise RunConfigError("resume must be a boolean")
+        if self.resume and not (self.out or self.job_name):
+            raise RunConfigError("--resume needs the --out or --job-name of the run to continue")
         if self.all_episodes and (self.episodes is not None or self.groups is not None):
             raise RunConfigError("--all-episodes cannot be combined with --episodes/-k or --groups")
-        for name in ("episodes", "groups", "max_turns"):
+        for name in ("episodes", "groups", "max_turns", "policy_max_chunks"):
             value = getattr(self, name)
             if value is not None and int(value) < 1:
                 raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1, got {value}")
@@ -260,7 +280,8 @@ class RolloutJobConfig:
             for k in (
                 "gpu_vram_gb", "gpus", "topology", "sim_gpus", "policy_gpus", "num_envs",
                 "bridge", "vram_per_env_gb", "target_vram_util", "policy_reserved_gb",
-                "max_staleness", "max_turns", "policy", "policy_url", "policy_model", "chunk",
+                "max_staleness", "max_turns", "policy", "policy_url", "policy_model",
+                "policy_max_chunks", "chunk",
                 "physics", "sandbox", "seed", "episodes", "all_episodes", "groups", "group_size",
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
@@ -312,9 +333,7 @@ def load_run_config(
     files: Iterable[Path] = (), overrides: Mapping[str, Any] | None = None
 ) -> RolloutJobConfig:
     """Defaults < each config file in order < `overrides` (explicit CLI flags)."""
-    config = RolloutJobConfig()
-    for path in files:
-        config = config.merge(read_config_file(path))
+    config = RolloutJobConfig.from_files(files)
     if overrides:
         config = config.merge(overrides)
     return config.validate()
@@ -327,6 +346,7 @@ __all__ = [
     "POLICIES",
     "RolloutJobConfig",
     "RunConfigError",
+    "default_job_name",
     "load_run_config",
     "read_config_file",
 ]

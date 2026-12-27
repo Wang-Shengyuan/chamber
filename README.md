@@ -50,6 +50,8 @@ maintains the catalog, task definitions, simulator adapters and setup guides for
 Use Git and Python 3.12 or newer. Install from any directory. Browsing the catalog
 and inspecting tasks require no simulator or GPU.
 
+**Platforms** — Linux supports simulators, GPUs and sandboxes. macOS supports the CLI, planning, scoring and remote runs. Native Windows is unsupported. Use WSL2.
+
 ```bash
 uv tool install git+https://github.com/tsinghua-fib-lab/chamber.git
 # Or in an active Python environment
@@ -69,7 +71,7 @@ chamber run -d libero-spatial@1.0 --mode eval --env local \
 
 This selects 10 tasks and runs 20 episodes. Add `-t libero-spatial-0` to try
 just one task or `--print-config` to check the plan without booting a simulator.
-Look in `jobs/<job-name>/stats.json` for scores and failures and
+Look in `jobs/<job-name>/summary.json` for scores, `stats.json` for failures and
 `trajectories/` in the same job directory for episode records.
 
 Neither Chamber repository needs a manual clone. `list` fetches only the catalog.
@@ -95,12 +97,28 @@ same-named tasks distinct across shards without changing `task_id`.
 
 ### Resuming and scoring runs
 
-For native evaluation and warm-pool jobs, `--out DIR` selects the run
-directory. Chamber writes the plan to `manifest.json` before launch and
-appends each result to `episodes.jsonl`. Repeat the same command with
-`--resume` (or set `resume: true` in the job file) to retry missing and
-failed trials. The latest result for each task and requested seed wins.
-GRPO siblings retain their own sample indices.
+For native evaluation and warm-pool jobs, choose `--out DIR` or
+`--job-name NAME` under `--jobs-dir` (default `jobs/`). Generated names
+include the shard, when set, and a unique suffix. An empty directory is fine.
+Chamber refuses to start a new run over a manifest, an empty or populated
+journal, reports, worker logs or exported trajectories.
+
+Chamber writes `manifest.json` before launch and appends results to
+`episodes.jsonl`. To retry missing and failed trials, repeat the command
+with `--resume` and the original `--out` or `--job-name`. These options can
+also come from the job file (`resume: true`, `out`, `job_name`). The latest
+result for each task variant and requested seed wins. GRPO siblings retain
+their own sample indices.
+
+Existing results require a matching manifest, including the episode plan and
+score-affecting settings. Older v0.1.3 runs can only be checked against the
+fields they recorded. Chamber validates the journal before repairing a short
+final write. It keeps a complete last record even without a newline. Invalid
+records and episodes outside the plan stop the resume without changing the file.
+
+If retries would overwrite an existing LeRobot or veRL export, disable
+`export_lerobot` or `export_verl` for the retry. A retry only has trajectories
+from the new batch. With no pending trials, existing exports are left untouched.
 
 `summary.json` counts failed and missing trials as zero and reports
 coverage, duplicate counts and the completed-only success rate.

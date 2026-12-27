@@ -32,7 +32,7 @@ from chamber.cli.run_config import (
     POLICIES,
     RolloutJobConfig,
     RunConfigError,
-    load_run_config,
+    default_job_name,
     shard_tasks,
 )
 from chamber.cli.tunnel import tunnel_app
@@ -897,9 +897,9 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
     """Defaults < `-c` files (in order) < explicit `chamber run` flags -> `RolloutJobConfig`."""
     params = ctx.params
     try:
-        mode_only = {"mode": params["mode"]} if params.get("mode") else {}
-        mode = load_run_config(files or [], mode_only).mode
-        overrides: dict[str, Any] = dict(mode_only)
+        config = RolloutJobConfig.from_files(files or [])
+        mode = str(params.get("mode") or config.mode)
+        overrides: dict[str, Any] = {"mode": mode}
         cli_tasks = [*(params.get("paths") or []), *(params.get("path") or [])]
         if cli_tasks or params.get("dataset"):  # CLI task selection replaces the files'.
             overrides |= {"paths": [str(p) for p in cli_tasks], "dataset": params.get("dataset")}
@@ -907,7 +907,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             overrides["tag"] = params["tag"]
         if params.get("task_name"):
             overrides["task_name"] = params["task_name"]
-        for flag, key in _RUN_FLAG_KEYS[mode].items():
+        for flag, key in _RUN_FLAG_KEYS.get(mode, {}).items():
             if _explicit(ctx, flag):
                 value = params[flag]
                 overrides[key] = str(value) if isinstance(value, Path) else value
@@ -917,6 +917,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "gpu_vram_gb",
             "harness_runtime",
             "codex_multi_agent",
+            "policy_max_chunks",
             "reasoning_effort",
             "api_key_file",
             "provider_concurrency",
@@ -929,6 +930,8 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
                 overrides[key] = params[key]
         if _explicit(ctx, "out"):
             overrides["out"] = str(params["out"])
+        elif _explicit(ctx, "job_name"):
+            overrides["out"] = None
         if mode == "rl" and "policy" in overrides:
             overrides.update(agent=None, harness=None)
         if _explicit(ctx, "gpu_ids"):
@@ -937,7 +940,7 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             overrides["workers"] = str(params["n_concurrent"])
         if "world_python" in overrides:
             overrides["world_python_map"] = {}
-        cfg = load_run_config(files or [], overrides)
+        cfg = config.merge(overrides).validate()
         if cfg.workers == "auto" and cfg.n_concurrent != 1 and "workers" not in overrides:
             cfg.workers = str(cfg.n_concurrent)
         return cfg
@@ -1000,8 +1003,6 @@ def _run_rl(
 
     `--env blsc` runs the same rollout on one PostPaid BLSC GPU VM (`_run_rl_blsc`),
     `--env blsc-ackcs` in one PostPaid ACKCS vGPU container (`_run_rl_ackcs`)."""
-    import time
-
     from chamber.cli.rollout import run_rollout_job
 
     if ctx is not None:
@@ -1018,15 +1019,15 @@ def _run_rl(
     if not tasks:
         typer.echo(json.dumps({"tasks": [], "shard": cfg.shard}))
         return
-    if cfg.job_name is None:
-        cfg.job_name = time.strftime("%Y-%m-%d__%H-%M-%S")
+    if not cfg.job_name and (not cfg.out or env in CLOUD_ENVIRONMENTS):
+        cfg.job_name = default_job_name(cfg.shard)
     if env == "blsc":
         _run_rl_blsc(cfg, tasks, blsc_kwargs or {}, credentials_file)
         return
     if env == "blsc-ackcs":
         _run_rl_ackcs(cfg, tasks, ackcs_kwargs or {}, ackcs_credentials_file)
         return
-    if cfg.out is None:
+    if not cfg.out:
         cfg.out = str(Path(cfg.jobs_dir) / cfg.job_name)
     payload = run_rollout_job(cfg, tasks)
     typer.echo(json.dumps(payload, indent=2, default=str))
@@ -1142,8 +1143,6 @@ def _run_native_eval(
 
 
 def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJobConfig:
-    import time
-
     from chamber.rollout.launch import bwrap_usable
 
     policy = cfg.agent or cfg.policy
@@ -1159,11 +1158,10 @@ def _native_eval_config(ctx: typer.Context, cfg: RolloutJobConfig) -> RolloutJob
         sandbox = cfg.env
         if sandbox not in ("docker", "oci", "local"):
             sandbox = "bwrap" if bwrap_usable(unshare_net=True) else "local"
-    name = cfg.job_name or time.strftime("%Y-%m-%d__%H-%M-%S")
+    name = cfg.job_name
     out = cfg.out
-    if out is None or (
-        not _explicit(ctx, "out") and (_explicit(ctx, "jobs_dir") or _explicit(ctx, "job_name"))
-    ):
+    if not out or (not cfg.resume and not _explicit(ctx, "out") and _explicit(ctx, "jobs_dir")):
+        name = name or default_job_name(cfg.shard)
         out = str(Path(cfg.jobs_dir) / name)
     # The Harbor defaults of one trial and one attempt are not explicit rollout limits.
     episodes = cfg.episodes
@@ -1309,7 +1307,7 @@ def run_cmd(
     jobs_dir: Annotated[
         Path, typer.Option("--jobs-dir", "-o", help="Harbor jobs directory.")
     ] = Path("jobs"),
-    job_name: Annotated[str | None, typer.Option(help="Job name (default: timestamp).")] = None,
+    job_name: Annotated[str | None, typer.Option(help="Job name (default: generated).")] = None,
     n_concurrent: Annotated[
         int, typer.Option("--n-concurrent", "-n", help="Concurrent trials.")
     ] = 1,
@@ -1653,6 +1651,8 @@ def run_cmd(
         _fail("--all-episodes requires native adapter eval or --mode rl")
     if cfg and cfg.resume:
         _fail("--resume requires native adapter eval or --mode rl")
+    if cfg and cfg.shard and not job_name:
+        job_name = default_job_name(cfg.shard)
     if agent is None:
         agent = default_agent(dataset, registry)
         extra_args = [*extra_args, "--agent", agent]

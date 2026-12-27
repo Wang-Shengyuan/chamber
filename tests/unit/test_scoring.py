@@ -3,12 +3,16 @@
 import asyncio
 import json
 import sys
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
-from chamber.cli import rollout
-from chamber.cli.checkpoint import Checkpoint
+from chamber import __version__
+from chamber.cli import rollout, run_config
+from chamber.cli.checkpoint import SETTINGS, Checkpoint
 from chamber.cli.main import app
 from chamber.cli.rollout import _harness_summary
 from chamber.cli.run_config import RolloutJobConfig
@@ -412,3 +416,377 @@ def test_symlink_escape(tmp_path):
     (tmp_path / "episodes.jsonl").touch()
     with pytest.raises(ValueError, match="outside dataset"):
         score_runs([tmp_path], suite)
+
+
+def _slider(tmp_path):
+    out = tmp_path / "run"
+    task = make_slider_suite(tmp_path) / "slide-a"
+    args = ("run", "--mode", "eval", "-p", task, "--env", "local", "-k", "2")
+    return out, args
+
+
+def test_new_run_does_not_overwrite_results(tmp_path):
+    out, args = _slider(tmp_path)
+    invoke(*args, "--out", out)
+    before = (out / "episodes.jsonl").read_bytes(), (out / "manifest.json").read_bytes()
+    result = CliRunner().invoke(app, [*map(str, args), "--out", str(out)])
+    assert result.exit_code != 0 and "already has results" in result.output
+    assert before == ((out / "episodes.jsonl").read_bytes(), (out / "manifest.json").read_bytes())
+
+
+def test_resume_drops_only_a_truncated_last_record(tmp_path):
+    out, args = _slider(tmp_path)
+    invoke(*args, "--out", out)
+    path = out / "episodes.jsonl"
+    data = path.read_bytes()
+    path.write_bytes(data[:-40])
+    assert invoke(*args, "--out", out, "--resume")["coverage"]["completed"] == 2
+    assert len(list(read_records(path))) == 2
+    # A complete record that only lacks its newline is kept, not run again.
+    complete = path.read_bytes()
+    path.write_bytes(complete[:-1])
+    invoke(*args, "--out", out, "--resume")
+    assert path.read_bytes() == complete
+    path.write_bytes(b"{broken\n" + data)
+    assert CliRunner().invoke(app, [*map(str, args), "--out", str(out), "--resume"]).exit_code != 0
+
+
+def test_resume_rejects_changed_settings(tmp_path):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    requests = [RolloutRequest(task, 0)]
+    opts = {"out": tmp_path, "max_turns": 10, "temperature": 0.0}
+    Checkpoint(opts, requests)
+    Checkpoint({**opts, "resume": True}, requests)
+    with pytest.raises(ValueError, match="settings.max_turns"):
+        Checkpoint({**opts, "max_turns": 1, "resume": True}, requests)
+    # Manifests written before settings were recorded can still be resumed.
+    manifest = tmp_path / "manifest.json"
+    plan = json.loads(manifest.read_text())
+    del plan["settings"]
+    manifest.write_text(json.dumps(plan))
+    Checkpoint({**opts, "resume": True}, requests)
+
+
+def test_resume_needs_a_run_to_continue(tmp_path, monkeypatch):
+    _, args = _slider(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, [*map(str, args), "--resume"])
+    assert result.exit_code != 0 and "--job-name" in result.output
+    assert not (tmp_path / "jobs").exists()
+
+
+@pytest.fixture
+def saved_run(tmp_path):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    requests = [RolloutRequest(task, seed) for seed in range(2)]
+    opts = {"out": tmp_path, "max_turns": 1, "codex_multi_agent": True, "policy_max_chunks": 4}
+    journal = Checkpoint(opts, requests)
+    journal.record(requests[0], EpisodeResult(success=True), None, 1)
+    return dict(opts, resume=True), requests, tmp_path / "manifest.json", journal.path
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda plan: plan.clear(),
+        lambda plan: plan.pop("model"),
+        lambda plan: plan.pop("dataset_commit"),
+        lambda plan: plan.update(episodes=[]),
+        lambda plan: plan.update(episodes=[None]),
+        lambda plan: plan.update(schema_version=True),
+        lambda plan: plan.update(chamber_version="0.0.9"),
+        lambda plan: plan.update(settings={}),
+        lambda plan: plan["settings"].pop("temperature"),
+        lambda plan: plan["settings"].update(extra=None),
+        lambda plan: plan["settings"].update(max_turns=True),
+        lambda plan: plan["settings"].update(codex_multi_agent=1),
+        lambda plan: plan["episodes"][0].update(seed=False),
+        lambda plan: plan["episodes"][0].pop("task_variant"),
+        lambda plan: plan["episodes"][0].pop("tags"),
+        lambda plan: plan.update(task_sources={}),
+    ],
+)
+def test_resume_requires_the_entire_manifest(saved_run, change):
+    opts, requests, manifest, journal = saved_run
+    plan = json.loads(manifest.read_text())
+    change(plan)
+    manifest.write_text(json.dumps(plan))
+    before = journal.read_bytes() + b'{"seed":'
+    journal.write_bytes(before)
+    with pytest.raises(ValueError, match="original manifest"):
+        Checkpoint(opts, requests)
+    assert journal.read_bytes() == before
+    assert json.loads(manifest.read_text()) == plan
+
+
+def test_legacy_resume_keeps_original_keys_and_manifest(saved_run):
+    opts, requests, manifest, journal = saved_run
+    plan = json.loads(manifest.read_text())
+    plan.pop("settings")
+    plan.pop("task_sources")
+    plan["chamber_version"] = "0.1.0"
+    for item in plan["episodes"]:
+        item.pop("task_variant")
+    manifest.write_text(json.dumps(plan))
+    row = json.loads(journal.read_text())
+    row.pop("task_variant")
+    row.pop("dataset_commit")
+    journal.write_text(json.dumps(row) + "\n")
+    resumed = Checkpoint(opts, requests)
+    assert not resumed.pending(requests[0]) and resumed.pending(requests[1])
+    resumed.record(requests[1], EpisodeResult(success=True), None, 1)
+    assert all("task_variant" not in item for item in read_records(journal))
+    assert json.loads(manifest.read_text()) == plan
+    assert score_runs([opts["out"]])["coverage"]["completed"] == 2
+
+
+@pytest.mark.parametrize(
+    "artifact",
+    [
+        "manifest.json",
+        "manifest.json.tmp",
+        "episodes.jsonl",
+        "summary.json",
+        "stats.json",
+        "metric.json",
+        "trajectories/session.atif.json",
+        "workers/worker.log",
+        "lerobot/meta/info.json",
+        "lerobot-frames/episode/frame.png",
+        "verl.jsonl",
+        "verl.parquet",
+    ],
+)
+def test_run_artifacts_block_reuse_and_orphaned_resume(tmp_path, artifact):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    requests = [RolloutRequest(task, 0)]
+    out = tmp_path / "run"
+    path = out / artifact
+    path.parent.mkdir(parents=True)
+    original = b"" if artifact == "episodes.jsonl" else b"keep me"
+    path.write_bytes(original)
+    with pytest.raises(ValueError, match="already has results"):
+        Checkpoint({"out": out}, requests)
+    if artifact != "manifest.json":
+        with pytest.raises(ValueError, match="manifest.json"):
+            Checkpoint({"out": out, "resume": True}, requests)
+    assert [p for p in out.rglob("*") if p.is_file()] == [path]
+    assert path.read_bytes() == original
+
+
+def test_empty_directory_allowed_but_empty_plan_refused(tmp_path):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    out = tmp_path / "empty"
+    out.mkdir()
+    with pytest.raises(ValueError, match="empty episode plan"):
+        Checkpoint({"out": out}, [])
+    assert not list(out.iterdir())
+    Checkpoint({"out": out}, [RolloutRequest(task, 0)])
+    assert (out / "manifest.json").is_file() and (out / "episodes.jsonl").stat().st_size == 0
+
+
+def test_concurrent_launch_cannot_replace_a_plan(tmp_path, monkeypatch):
+    from chamber.cli import checkpoint
+
+    task = make_slider_suite(tmp_path) / "slide-a"
+    requests = [RolloutRequest(task, 0)]
+    opts = {"out": tmp_path}
+    select = checkpoint.unique_tasks
+
+    def race(*args, **kwargs):
+        monkeypatch.setattr(checkpoint, "unique_tasks", select)
+        winner = Checkpoint(dict(opts, policy_model="first"), requests)
+        winner.record(requests[0], EpisodeResult(success=True), None, 1)
+        return select(*args, **kwargs)
+
+    monkeypatch.setattr(checkpoint, "unique_tasks", race)
+    with pytest.raises(ValueError, match="already has results"):
+        Checkpoint(opts, requests)
+    assert json.loads((tmp_path / "manifest.json").read_text())["model"] == "first"
+    assert json.loads((tmp_path / "episodes.jsonl").read_text())["success"]
+    assert not (tmp_path / "manifest.json.tmp").exists()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        b"123",
+        b"true",
+        b"[]",
+        b'"abc"',
+        b"{}",
+        b'{"seed":0}',
+        b'{"task_id":"abc"}',
+        b"{broken",
+        b"\xff",
+        b"{broken\n" + b'{"seed":',
+        b"false\n" + b'{"seed":',
+        b"\n" + b'{"seed":',
+    ],
+)
+def test_rejected_journal_is_byte_identical(saved_run, tail):
+    opts, requests, _, journal = saved_run
+    before = journal.read_bytes() + tail
+    journal.write_bytes(before)
+    with pytest.raises(ValueError, match="invalid episode"):
+        Checkpoint(opts, requests)
+    assert journal.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"seed": False},
+        {"seed": 12},
+        {"task_variant": "different"},
+        {"schema_version": True},
+        {"requested_seed": 99},
+        {"dataset_commit": "other"},
+        {"model": "other"},
+        {"tags": "not a list"},
+        {"status": "unknown"},
+        {"success": 1},
+        {"reward": "invalid"},
+    ],
+)
+@pytest.mark.parametrize("suffix", [b"", b'\n{"truncated":'])
+def test_bad_episode_schema_or_unplanned_key_blocks_repair(saved_run, change, suffix):
+    opts, requests, _, journal = saved_run
+    row = json.loads(journal.read_text()) | change
+    before = json.dumps(row).encode() + suffix
+    journal.write_bytes(before)
+    with pytest.raises(ValueError, match="invalid episode"):
+        Checkpoint(opts, requests)
+    assert journal.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b'{"seed":', b'{"x":"\xe4\xb8', b'{"x":"\\u4e2d', b'{"x":tru', b'{"x":1.2e-'],
+)
+def test_stream_repair_discards_only_an_incomplete_tail(saved_run, tail, monkeypatch):
+    opts, requests, _, journal = saved_run
+    complete = journal.read_bytes()
+    journal.write_bytes(complete + tail)
+    with monkeypatch.context() as patch:
+        read_bytes = Path.read_bytes
+
+        def guarded_read(path):
+            assert path != journal, "resume must stream the journal"
+            return read_bytes(path)
+
+        patch.setattr(Path, "read_bytes", guarded_read)
+        resumed = Checkpoint(opts, requests)
+    assert journal.read_bytes() == complete
+    assert not resumed.pending(requests[0]) and resumed.pending(requests[1])
+
+
+def test_recorded_behavior_and_package_version(tmp_path):
+    project = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    assert __version__ == tomllib.loads(project.read_text())["project"]["version"]
+    assert {"codex_multi_agent", "harness_bin", "policy_max_chunks"} <= set(SETTINGS)
+    task = make_slider_suite(tmp_path) / "slide-a"
+    requests = [RolloutRequest(task, 0)]
+    opts = {
+        "out": tmp_path,
+        "harness_bin": sys.executable,
+        "codex_multi_agent": True,
+        "policy_max_chunks": 5,
+        "policy_model": "https://user:secret@example.org/model?token=secret",
+        "policy_url": "https://user:secret@example.org/v1",
+        "api_key_file": "/secret/key",
+    }
+    Checkpoint(opts, requests)
+    text = (tmp_path / "manifest.json").read_text()
+    assert "secret" not in text and "https://example.org/model" in text
+    assert json.loads(text)["chamber_version"] == __version__
+    opts.update(resume=True, workers="3", provider_concurrency=2, policy_url="http://localhost")
+    Checkpoint(opts, requests)
+    for key, value in (
+        ("codex_multi_agent", False),
+        ("harness_bin", "other"),
+        ("policy_max_chunks", 6),
+    ):
+        with pytest.raises(ValueError, match=f"settings.{key}"):
+            Checkpoint({**opts, key: value}, requests)
+
+
+@pytest.mark.parametrize("mode", ["eval", "rl"])
+def test_resume_validation_after_yaml_and_cli_merge(tmp_path, monkeypatch, mode):
+    monkeypatch.chdir(tmp_path)
+    task = make_slider_suite(tmp_path) / "slide-a"
+    job = tmp_path / "job.yaml"
+    base = f"mode: {mode}\npaths: [{task}]\nsandbox: local\nworkers: 1\n"
+    job.write_text(base)
+    args = ("run", "-c", job, "--policy-max-chunks", "3")
+    out = tmp_path / "jobs" / "original"
+    invoke(*args, "--out", out)
+    assert json.loads((out / "manifest.json").read_text())["settings"]["policy_max_chunks"] == 3
+    journal = out / "episodes.jsonl"
+    initial = journal.read_bytes()
+    job.write_text(base + "resume: true\n")
+    for flag, value in (("--out", out), ("--job-name", "original")):
+        assert invoke(*args, flag, value)["coverage"]["completed"] == 1
+    job.write_text(base + f"out: {out}\n")
+    assert invoke(*args, "--resume")["coverage"]["completed"] == 1
+    assert journal.read_bytes() == initial and list(out.parent.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("command", [["run", "--mode", "rl"], ["run"], ["rollout"]])
+def test_bare_resume_never_generates_a_directory(tmp_path, monkeypatch, command):
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, [*command, "--resume"])
+    assert result.exit_code != 0 and "--out" in result.output
+    assert not (tmp_path / "jobs").exists() and not (tmp_path / "rollouts").exists()
+
+
+@pytest.mark.parametrize("command", [["run", "--mode", "rl"], ["run"], ["rollout", "--run"]])
+def test_same_second_shards_use_distinct_output_directories(tmp_path, monkeypatch, command):
+    async def capture(tasks, opts):
+        return {"name": opts["out"].name}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_config, "time", SimpleNamespace(strftime=lambda _: "fixed"))
+    monkeypatch.setattr(rollout, "run_rollout", capture)
+    suite = make_slider_suite(tmp_path)
+    args = [*command, "-p", suite / "slide-a", "-p", suite / "slide-b"]
+    names = [invoke(*args, "--shard", shard)["name"] for shard in ("0/2", "1/2", "0/2")]
+    assert len(set(names)) == 3
+    assert names[0].startswith("fixed__shard-0-of-2__")
+    assert names[1].startswith("fixed__shard-1-of-2__")
+
+
+@pytest.mark.parametrize(
+    "flag,artifact",
+    [
+        ("export_lerobot", "lerobot/meta/info.json"),
+        ("export_lerobot", "lerobot-frames/ep/frame.png"),
+        ("export_verl", "verl.jsonl"),
+        ("export_verl", "verl.parquet"),
+    ],
+)
+def test_partial_resume_protects_exports_and_no_pending_is_safe(
+    tmp_path, monkeypatch, flag, artifact
+):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    opts = RolloutJobConfig(episodes=2, sandbox="local").rollout_opts(tmp_path)
+    first, second = [RolloutRequest(task, i) for i in range(2)]
+    checkpoint = Checkpoint(opts, [first, second])
+    checkpoint.record(first, EpisodeResult(success=True), None, 1)
+    checkpoint.record(second, None, "failed", 1)
+    export = tmp_path / artifact
+    export.parent.mkdir(parents=True, exist_ok=True)
+    export.write_bytes(b"original dataset")
+    opts.update(resume=True, **{flag: True})
+    monkeypatch.setattr(rollout, "run_world_rollout", lambda *_: pytest.fail("started a worker"))
+    before = checkpoint.path.read_bytes()
+    checkpoint.path.write_bytes(before[:-1])
+    with pytest.raises(ValueError, match=flag):
+        asyncio.run(rollout.run_rollout([task], opts))
+    assert checkpoint.path.read_bytes() == before[:-1]
+    assert export.read_bytes() == b"original dataset"
+    checkpoint.path.write_bytes(before)
+    checkpoint.record(second, EpisodeResult(success=False), None, 1)
+    result = asyncio.run(rollout.run_rollout([task], opts))
+    assert result["coverage"]["completed"] == 2
+    assert export.read_bytes() == b"original dataset"

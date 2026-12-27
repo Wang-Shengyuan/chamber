@@ -126,13 +126,15 @@ def test_local_and_materialized_dataset_provenance(tmp_path):
     )
     cached = HubClient(reg).resolve("slider-suite")
     assert not (cached.parents[1] / ".git").exists()
-    for suite, expected in [
-        (root / path, second),
-        (cached, first),
-        (make_slider_suite(tmp_path), None),
+    for name, suite, expected in [
+        ("local", root / path, second),
+        ("cached", cached, first),
+        ("unversioned", make_slider_suite(tmp_path), None),
     ]:
-        Checkpoint({"out": tmp_path}, [RolloutRequest(suite / "slide-a", 1)])
-        assert json.loads((tmp_path / "manifest.json").read_text())["dataset_commit"] == expected
+        out = tmp_path / name
+        out.mkdir()
+        Checkpoint({"out": out}, [RolloutRequest(suite / "slide-a", 1)])
+        assert json.loads((out / "manifest.json").read_text())["dataset_commit"] == expected
 
 
 @pytest.mark.parametrize("harbor_list", [True, False])

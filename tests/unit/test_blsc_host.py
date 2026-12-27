@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from chamber import __version__
 from chamber.cli.main import app
 from chamber.cloud import blsc_host
 from chamber.cloud.blsc import BlscClient, BlscCredentials
@@ -476,7 +477,7 @@ def test_openssh_runner_upload_download_and_sync_tasks_patch(tmp_path) -> None:
         df = (Path(remote_task) / "environment" / "Dockerfile").read_text()
         assert "COPY .chamber_wheel /tmp/.chamber_wheel" in df
         assert "pypi.tuna.tsinghua.edu.cn/simple /tmp/.chamber_wheel/*.whl" in df
-        assert "chamber-framework==0.1.0" not in df
+        assert "chamber-framework==" not in df
         pulled = tmp_path / "pulled"
         assert ssh.download(remote_task, pulled)
         assert (pulled / Path(remote_task).name / "task.toml").is_file()
@@ -631,7 +632,8 @@ def test_resolve_chamber_install_order(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(blsc_host, "repack_installed_wheel", no_repack)
     logs: list[str] = []
     got = resolve(environ={}, workdir=tmp_path / "work", log=logs.append)
-    assert (got.kind, got.spec, got.has_wheel) == ("pypi", "chamber-framework==0.1.0", False)
+    assert got.kind == "pypi" and not got.has_wheel
+    assert got.spec == f"chamber-framework=={__version__}"
     assert logs and "editable" in logs[0]
 
 

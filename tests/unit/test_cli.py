@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from chamber import __version__
 from chamber.cli import main as cli
 from chamber.cli.main import app, build_job_config
 
@@ -34,7 +35,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 
 def test_version_and_help() -> None:
-    assert _invoke("--version").output.strip() == "0.1.0"
+    assert _invoke("--version").output.strip() == __version__
     out = _invoke().output
     for cmd in ("init", "build", "lint", "run", "view", "engines", "datasets", "tasks", "export"):
         assert cmd in out

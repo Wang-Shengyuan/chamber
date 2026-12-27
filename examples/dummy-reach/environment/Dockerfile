@@ -2,7 +2,7 @@
 # Agent image: the Chamber client and the chamber-mcp-stdio proxy. It holds no
 # engine and no grading code; the world runs as the `world` compose service.
 FROM python:3.12-slim
-RUN pip install --no-cache-dir chamber-framework==0.1.0
+RUN pip install --no-cache-dir chamber-framework==0.1.3
 RUN mkdir -p /app /logs/artifacts
 WORKDIR /app
 ENV CHAMBER_ENGINE="dummy@0.1" \
