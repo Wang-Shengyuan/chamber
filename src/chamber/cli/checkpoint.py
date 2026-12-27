@@ -388,9 +388,19 @@ class Checkpoint:
             **self.context,
             **item,
             "requested_seed": req.seed,
-            "actual_seed": info.get("actual_seed", info.get("scene_seed", info.get("seed"))),
+            "actual_seed": next(
+                (info[k] for k in ("actual_seed", "seed", "scene_seed") if info.get(k) is not None),
+                None,
+            ),
             "scene_seed": info.get("scene_seed"),
-            "layout": info.get("layout", info.get("layout_id", info.get("init_state_idx"))),
+            "layout": next(
+                (
+                    info[k]
+                    for k in ("layout", "layout_id", "init_state_idx")
+                    if info.get(k) is not None
+                ),
+                None,
+            ),
             **{field: info.get(field) for field in STATE_FIELDS},
             **episode_metadata(item, info),
             "status": "ok" if ok else "error",

@@ -118,6 +118,19 @@ async def _stream(response, progress: RequestProgress):
     raise PolicyError("Responses stream ended before completion")
 
 
+def _capture_error_usage(payload: bytes, progress: RequestProgress) -> None:
+    """Extract validated usage from JSON or SSE error responses without leaking bodies."""
+    with suppress(ValueError, RecursionError):
+        progress.capture_usage(json.loads(payload))
+        return
+    for line in payload.decode("utf-8", errors="ignore").splitlines():
+        if line.startswith("data:"):
+            chunk = line[5:].strip()
+            if chunk and chunk != "[DONE]":
+                with suppress(ValueError, RecursionError):
+                    progress.capture_usage(json.loads(chunk))
+
+
 def _model_matches(requested: str, returned: str) -> bool:
     """Allow a provider namespace or snapshot without relaxing the model family."""
     provider, _, model = requested.rpartition("/")
@@ -289,9 +302,8 @@ class ResponsesTools:
                         result = json.loads(await response.aread())
                         self.progress.capture_usage(result)
                         return result
-                    # Keep the status even for non-JSON gateway responses.
-                    with suppress(ValueError, RecursionError):
-                        self.progress.capture_usage(json.loads(await response.aread()))
+                    # Keep the status even for non-JSON or SSE gateway error responses.
+                    _capture_error_usage(await response.aread(), self.progress)
                     if status in (408, 504):
                         raise ProviderTimeoutError("Responses request timed out", self.progress)
                     if (

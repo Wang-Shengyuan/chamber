@@ -1407,3 +1407,59 @@ def test_conflicting_trial_index_or_layout_fails_before_diagnostic_filtering(tmp
     )
     with pytest.raises(ValueError, match="conflicting init_state_idx=0 and layout=50"):
         score_runs([run_b], dataset=ds)
+
+
+@pytest.mark.parametrize(
+    "reset_info",
+    [
+        {"seed": 50, "actual_seed": None},
+        {"seed": 50, "scene_seed": None},
+        {"seed": 50, "scene_seed": 0},
+    ],
+)
+def test_checkpoint_preserves_seed_when_actual_or_scene_seed_is_null_or_zero(tmp_path, reset_info):
+    suite = make_slider_suite(tmp_path)
+    (suite / "dataset.toml").write_text(
+        '[dataset]\nname = "demo"\nversion = "1.0"\nkind = "world"\ntasks = ["slide-a"]\n'
+        '[defaults.chamber.episode_space]\nkind = "finite"\ncount = 50\n'
+        'state_field = "trial_index"\nallow_diagnostic_out_of_range = true\n'
+    )
+    ds = load_dataset(suite / "dataset.toml")
+    req = RolloutRequest(suite / "slide-a", 0)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    journal = Checkpoint({"out": run_dir}, [req])
+    journal.record(req, EpisodeResult(success=True, reset_info=reset_info), None, 0.1)
+    (row,) = read_records(journal.path)
+    assert row["actual_seed"] == 50
+    with pytest.raises(ValueError, match="conflicting seed=0 and actual_seed=50"):
+        score_runs([run_dir], dataset=ds)
+
+
+def test_mixed_valid_and_null_split_raises_conflict(tmp_path):
+    suite = make_slider_suite(tmp_path)
+    (suite / "dataset.toml").write_text(
+        '[dataset]\nname = "demo"\nversion = "1.0"\nkind = "world"\ntasks = ["slide-a"]\n'
+        '[defaults.chamber.episode_space]\nkind = "finite"\ncount = 50\n'
+        'official_fields = { split = "pretrain" }\n'
+    )
+    ds = load_dataset(suite / "dataset.toml")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "episodes.jsonl").write_text(
+        json.dumps(
+            {
+                "task_id": "slide-a",
+                "seed": 0,
+                "group_index": 0,
+                "status": "ok",
+                "success": True,
+                "reward": 1.0,
+                "split": "pretrain",
+                "reset_info": {"split": None},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(ValueError, match="conflicts with planned split 'pretrain'"):
+        score_runs([run_dir], dataset=ds)

@@ -613,6 +613,35 @@ def test_billed_transient_http_errors_never_retry(status):
     assert len(requests) == 1
 
 
+@pytest.mark.parametrize("status", [429, 502, 503])
+def test_billed_sse_transient_http_errors_never_retry(status):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        event = {
+            "type": "response.failed",
+            "response": {"usage": {"input_tokens": 18000, "output_tokens": 10}},
+        }
+        payload = f"event: response.failed\ndata: {json.dumps(event)}\n\n"
+        return web.Response(text=payload, status=status, content_type="text/event-stream")
+
+    async def run():
+        async with server(handler) as url:
+            client = ResponsesTools(url, None, MODEL)
+            try:
+                with patch("asyncio.sleep") as sleep, pytest.raises(PolicyError) as caught:
+                    await client.turn(messages=[], tools=TOOLS)
+                sleep.assert_not_awaited()
+                assert caught.value.request_dispatched is True
+                assert caught.value.usage == {"input_tokens": 18000, "output_tokens": 10}
+            finally:
+                await client.close()
+
+    asyncio.run(run())
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize(
     "status,attempts", [(400, 1), (401, 1), (408, 1), (500, 1), (503, 4), (504, 1)]
 )

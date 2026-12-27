@@ -84,7 +84,13 @@ def episode_metadata(
                     f"{plan.get('task_id')}: runtime {key} {actual!r} conflicts with "
                     f"planned {key} {planned!r}"
                 )
-    metadata.update(dict.fromkeys(nulls))
+    for key in nulls:
+        if key in metadata:
+            raise ValueError(
+                f"{plan.get('task_id')}: runtime {key} None conflicts with "
+                f"planned {key} {metadata[key]!r}"
+            )
+        metadata[key] = None
     return metadata
 
 
