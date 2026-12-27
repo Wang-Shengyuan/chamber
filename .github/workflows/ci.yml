@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON: "3.12"
+  UV_NO_SYNC: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
+          cache-suffix: lint
+      - run: uv sync --locked --only-group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check src tests converters
+
+  # No GPU, simulator or sandbox. Live sandbox tests are in tests/integration.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
+          cache-suffix: test
+      - run: uv sync --locked --all-extras
+      # `sandbox = "auto"` picks bubblewrap when the image has it. Unit tests cover the
+      # local worker path, as on a machine without bubblewrap.
+      - name: Remove bubblewrap
+        run: sudo rm -f /usr/bin/bwrap
+      # Not under /tmp: Chamber treats /tmp as agent-writable and refuses task hooks there.
+      - name: Run unit tests
+        env:
+          CHAMBER_NO_UPDATE_CHECK: "1"
+          NO_COLOR: "1"
+          TERM: dumb
+          COLUMNS: "200" # Error panels otherwise wrap long temp paths mid-name.
+        run: uv run pytest tests/unit --basetemp="$RUNNER_TEMP/pytest" --durations=25

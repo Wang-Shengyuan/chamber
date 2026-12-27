@@ -459,7 +459,7 @@ def test_openssh_runner_upload_download_and_sync_tasks_patch(tmp_path) -> None:
     from chamber.cloud.blsc_host import OpenSshRunner, SshTarget
 
     fake_ssh = tmp_path / "fake_ssh.sh"
-    fake_ssh.write_text('#!/bin/sh\neval "${@: -1}"\n')
+    fake_ssh.write_text('#!/bin/bash\neval "${@: -1}"\n')
     fake_ssh.chmod(0o755)
     remote_root = tmp_path / "opt"
     wh = remote_root / "wheelhouse"
