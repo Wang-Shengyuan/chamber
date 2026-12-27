@@ -21,7 +21,7 @@ def _resolve_version() -> str:
     try:
         return version("chamber-framework")
     except PackageNotFoundError:  # Running directly from an unpacked source tree.
-        return "0.1.3"
+        return "0.1.4"
 
 
 __version__ = _resolve_version()

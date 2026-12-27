@@ -1029,9 +1029,10 @@ def test_resume_rejects_changed_settings(tmp_path):
     Checkpoint({**opts, "resume": True}, requests)
     with pytest.raises(ValueError, match="settings.max_turns"):
         Checkpoint({**opts, "max_turns": 1, "resume": True}, requests)
-    # Manifests written before settings were recorded can still be resumed.
+    # Manifests written before settings were recorded (v0.1.3 and earlier) can still be resumed.
     manifest = tmp_path / "manifest.json"
     plan = json.loads(manifest.read_text())
+    plan["chamber_version"] = "0.1.3"
     del plan["settings"]
     manifest.write_text(json.dumps(plan))
     Checkpoint({**opts, "resume": True}, requests)

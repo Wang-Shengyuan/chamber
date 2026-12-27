@@ -515,6 +515,7 @@ def test_git_entry_pinned_sparse_checkout_and_cache_reuse(tmp_path: Path, monkey
     plan = json.loads(manifest.read_text())
     row = json.loads(journal.path.read_text())
     assert plan["episodes"][0].pop("task_variant") == row.pop("task_variant")
+    plan["chamber_version"] = "0.1.3"
     plan.pop("task_sources")
     row.pop("dataset_commit")
     manifest.write_text(json.dumps(plan))

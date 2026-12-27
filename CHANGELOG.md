@@ -3,6 +3,28 @@
 All notable changes to **Chamber** are documented here and published on
 [GitHub Releases](https://github.com/tsinghua-fib-lab/chamber/releases).
 
+## [v0.1.4](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.4) — 2026-12-27
+
+### Highlights
+- **Harbor-Aligned Resume, Provenance & Content Locks (#9, #11, #12)**:
+  - Protects existing run directories and LeRobot/veRL exports from accidental overwrites when `--resume` is omitted, validates YAML+CLI merged resume settings strictly, archives stale top-level reports before re-scoring, and repairs truncated JSONL tails safely.
+  - Locks task, grader, and static `metric.py` import graphs by SHA-256 (`task_digest.py`), stabilizes cross-shard ordering/deduplication (`task_sources.py`), refuses silent cross-commit score merges, and adds Harbor-style `-f/--filter-error-type` selective retries (defaulting to `CancelledError` + missing episodes).
+- **Full-Denominator Scoring, Protocol Parity & Multi-Dataset / GRPO Support (#10, #18, #19, #20, #21, #22, #23)**:
+  - Unifies full-denominator `by_tag` and overall scoring across native policy, harness, resume, and offline `chamber score`, reporting both official and completed-only rates while keeping errors at `reward = 0`.
+  - Enforces explicit `EpisodeSpace` protocol constraints (`official_fields`, `state_field`, `allow_diagnostic_out_of_range`, `wrap_seed`) with fail-closed conflict validation before diagnostic filtering, per-dataset official scoring on multi-dataset runs, and per-dataset GRPO sibling detection (preserving `stats.json` as `diagnostic_only` while keeping official single-trial runs strict).
+- **Hardened `vlm-tools` & `responses_client` Cost / Failure Guards (#16, #17, #18, #19, #20, #21, #22, #23, #24, #25, #26)**:
+  - Latches trusted mid-command success without leaking success signals to the VLM, classifies `ProviderTimeoutError` with `timeout_phase` (`queue`/`backoff`/`request`) and `request_dispatched`, decouples long-reasoning idle timeouts (`--request-timeout`), validates model identity before truncation, adds a 5-turn idle circuit breaker, and streams per-episode ATIF output to avoid RAM buildup.
+  - Enforces `--max-output-tokens` (default `16384`) and hard `--max-episode-tokens` pre-request reservation + immediate post-turn cutoff (taking conservative upper bounds across aliases/SSE snapshots, extracting billed usage from JSON and WHATWG CRLF/CR/LF + UTF-8 BOM SSE errors, halting retries on billed 429/502/503 responses, and clearing unbilled zero usage before retrying).
+- **Security Isolation, Warm-Pool Reliability & Faster CI (#13, #14, #15, #21)**:
+  - Enforces stdlib-only allowlisted worker environments (`subprocess_env.py`) compatible with all 18 `chamber-hub` datasets while blocking secret/credential leakage, unifies `bwrap --clearenv` + private `/proc`, adds `breaks_world()` eviction and transactional `WarmWorldPool` cancellation rollback, fixes Open-RUA non-zero exit handling, and enables parallel `pytest-xdist` CI (~1.5m).
+
+### Upgrade
+```bash
+uv tool upgrade chamber-framework
+```
+
+---
+
 ## [v0.1.3](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.3) — 2026-12-27
 
 ### Highlights
