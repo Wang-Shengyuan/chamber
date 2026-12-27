@@ -54,4 +54,4 @@ jobs:
           NO_COLOR: "1"
           TERM: dumb
           COLUMNS: "200" # Error panels otherwise wrap long temp paths mid-name.
-        run: uv run pytest tests/unit --basetemp="$RUNNER_TEMP/pytest" --durations=25
+        run: uv run pytest tests/unit -n auto --dist loadscope --basetemp="$RUNNER_TEMP/pytest" --durations=25

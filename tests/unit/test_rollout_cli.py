@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -249,7 +250,8 @@ def test_run_config_errors_fail_cleanly(tmp_path: Path) -> None:
     bad = _invoke("run", "--mode", "train", "-p", PUSH, "--print-config")
     assert bad.exit_code != 0 and "--mode" in bad.output
     bad = _invoke("run", "-c", tmp_path / "missing.yaml")
-    assert bad.exit_code != 0 and "missing.yaml" in bad.output
+    # Rich wraps long tmp_path strings inside an 80-column panel under TERM=dumb / xdist.
+    assert bad.exit_code != 0 and "missing.yaml" in re.sub(r"[│\s]+", "", bad.output)
 
 
 def test_run_mode_rl_writes_atif_v16_trajectories(tmp_path: Path) -> None:

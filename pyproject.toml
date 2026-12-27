@@ -61,6 +61,7 @@ robodojo_robots = "chamber.engines.isaacsim.eval_layout:layout_robots"
 dev = [
     "numpy>=1.26",
     "pytest>=8",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.6",
 ]
 

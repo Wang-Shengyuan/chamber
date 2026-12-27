@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import random
 import signal
 import socket
 import sys
@@ -144,13 +145,16 @@ def test_prefetch_overlaps_reset_with_second_boot():
 
 
 def port_pair():
-    for _ in range(50):
+    # Pick below macOS (49152+) and Linux (32768+) ephemeral ranges so concurrent
+    # bind(..., 0) callers under pytest-xdist cannot steal port or port + 1.
+    candidates = list(range(20000, 31998, 2))
+    random.shuffle(candidates)
+    for port in candidates[:100]:
         with socket.socket() as first, socket.socket() as second:
-            first.bind(("127.0.0.1", 0))
-            port = first.getsockname()[1]
             try:
+                first.bind(("127.0.0.1", port))
                 second.bind(("127.0.0.1", port + 1))
-            except (OSError, OverflowError):
+            except OSError:
                 continue
             return port
     raise AssertionError("no available port pair")
