@@ -287,37 +287,24 @@ async def _episode_route(base_url: str):
             await runner.cleanup()
 
 
-def _harness_atif(
-    results: list[dict[str, Any]],
-    out: Path,
-    *,
-    model: str,
-    kind: str,
-    agent_name: str = HARNESS_POLICY,
-) -> list[str]:
+def _harness_atif(opts, req, episode, kind: str) -> str:
     """One Harbor ATIF-v1.6 `trajectories/<session>.atif.json` per finished episode."""
     from chamber.rollout.atif import harness_episode_atif_dict, safe_id
 
-    root = out / "trajectories"
+    root = opts["out"] / "trajectories"
     root.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for res in results:
-        req, episode = res["request"], res["episode"]
-        if episode is None:
-            continue
-        doc = harness_episode_atif_dict(
-            episode,
-            session_id=req.session_id,
-            task_dir=req.task_dir,
-            seed=req.seed,
-            model_name=model,
-            agent_name=agent_name,
-            extra={"group_id": req.group_id, "kind": kind},
-        )
-        path = root / f"{safe_id(req.session_id)}.atif.json"
-        path.write_text(json.dumps(doc, indent=2) + "\n")
-        paths.append(str(path))
-    return paths
+    doc = harness_episode_atif_dict(
+        episode,
+        session_id=req.session_id,
+        task_dir=req.task_dir,
+        seed=req.seed,
+        model_name=opts.get("policy_model") or "default",
+        agent_name=HARNESS_POLICY if kind == "build" else opts["policy"],
+        extra={"group_id": req.group_id, "kind": kind},
+    )
+    path = root / f"{safe_id(req.session_id)}.atif.json"
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    return str(path)
 
 
 def _tag_summary(episodes: Iterable[tuple[str | Path, bool | None, float]]) -> dict[str, Any]:
@@ -424,7 +411,7 @@ def _episode_requests(task_dirs: list[str], opts: dict[str, Any]) -> list[Any]:
     return requests
 
 
-def _record_result(opts, request, episode, error: BaseException | None, started):
+def _record_result(opts, request, episode, error: BaseException | None, started, *, kind="world"):
     result = {"request": request, "episode": episode, "error": None}
     if error is not None:
         from chamber.rollout.harness import HarnessFailure
@@ -436,6 +423,15 @@ def _record_result(opts, request, episode, error: BaseException | None, started)
             result["error_info"].update(error.diagnostics())
     if checkpoint := opts.get("checkpoint"):
         checkpoint.record(request, episode, error, time.monotonic() - started)
+    if episode is not None:
+        if opts.get("export_atif"):
+            result["atif_path"] = _harness_atif(opts, request, episode, kind)
+        # gather retains completed results until the last worker finishes.
+        episode.messages.clear()
+        episode.texts.clear()
+        episode.reasoning.clear()
+        episode.reset_info.clear()
+        episode.harness_log = ""
     return result
 
 
@@ -477,7 +473,7 @@ async def run_build_rollout(
             raise
         except Exception as exc:  # noqa: BLE001 - one failed episode ends no run
             return _record_result(opts, request, None, exc, started)
-        return _record_result(opts, request, episode, None, started)
+        return _record_result(opts, request, episode, None, started, kind="build")
 
     t0 = time.monotonic()
     try:
@@ -486,9 +482,7 @@ async def run_build_rollout(
         if owned:
             install.close()
     wall = time.monotonic() - t0
-    paths = (
-        _harness_atif(results, out, model=model, kind="build") if opts.get("export_atif") else []
-    )
+    paths = [r["atif_path"] for r in results if "atif_path" in r]
     return {
         "tasks": [str(launch.task_dir) for launch in launches],
         **_harness_summary(results, wall),
@@ -610,7 +604,10 @@ async def run_world_harness_rollout(
             replace(r, metadata={**r.metadata, **controller_options(cfg)}) for r in requests
         ]
     else:
-        requests = [replace(r, metadata=agent_options(r.metadata)) for r in requests]
+        requests = [
+            replace(r, metadata=agent_options(r.metadata, stop_on_success=cfg.stop_on_success))
+            for r in requests
+        ]
     owned = install is None and cfg.harness == HARNESS_POLICY
     if owned:
         install = _harness_install(opts)
@@ -656,7 +653,7 @@ async def run_world_harness_rollout(
             # scalar worker is already idle. Lazy multi-task pools stay lazy.
             if all(s.num_envs == 1 for s in specs):
                 for request in requests[: worlds.size]:
-                    await worlds.prefetch(request.task_dir, request.seed, request.metadata)
+                    await worlds.prefetch(request.task_dir, request.seed, request.physical_options)
             if install is not None:
                 await install.ensure()
             results = await asyncio.gather(*(one(r) for r in requests))
@@ -665,11 +662,7 @@ async def run_world_harness_rollout(
     finally:
         if owned:
             install.close()
-    paths = (
-        _harness_atif(results, out, model=model, kind="world", agent_name=cfg.harness)
-        if opts.get("export_atif")
-        else []
-    )
+    paths = [r["atif_path"] for r in results if "atif_path" in r]
     return {
         "tasks": [str(s.task_dir) for s in specs],
         "agent": cfg.harness,
@@ -961,6 +954,7 @@ def rollout_cmd(
     reasoning_effort: Annotated[str | None, typer.Option("--reasoning-effort")] = None,
     api_key_file: Annotated[str | None, typer.Option("--api-key-file")] = None,
     provider_concurrency: Annotated[int | None, typer.Option(min=1)] = None,
+    max_output_tokens: Annotated[int | None, typer.Option(min=1)] = None,
     policy_url: Annotated[str | None, typer.Option(help="Policy server URL.")] = None,
     policy_model: Annotated[str | None, typer.Option(help="Policy model id / path.")] = None,
     chunk: Annotated[int, typer.Option(min=1, help="Random policy action-chunk length.")] = 1,
@@ -1000,6 +994,7 @@ def rollout_cmd(
             max_turns=max_turns, policy=policy, policy_url=policy_url,
             harness_runtime=harness_runtime, reasoning_effort=reasoning_effort,
             api_key_file=api_key_file, provider_concurrency=provider_concurrency,
+            max_output_tokens=max_output_tokens,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             filter_error_types=filter_error_types,

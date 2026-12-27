@@ -393,6 +393,7 @@ class AdapterHandler:
         self.episode_return = 0.0
         self.last_info: dict[str, Any] = {}
         self.success: bool | None = None
+        self.success_latched = False
         self.terminal = False
         self.terminated = self.truncated = False
         self.end_reason: str | None = None
@@ -512,6 +513,7 @@ class AdapterHandler:
             capabilities = getattr(self.adapter, "tool_capabilities", None)
             if self.agent_session and self.lane is None and callable(capabilities):
                 obs["tool_capabilities"] = capabilities()
+                obs["max_steps"] = self.max_steps
         return obs
 
     def _split(self, raw: Any) -> tuple[dict[str, Any], list[float], dict[str, Any]]:
@@ -555,14 +557,15 @@ class AdapterHandler:
             return frames(raw, self.cameras), [], {}
         return {}, _numbers(raw) or [], {}
 
-    def _note_info(self, info: Mapping[str, Any]) -> None:
+    def _note_info(self, info: Mapping[str, Any]) -> bool | None:
         self.last_info = {
             str(k): v if k == "receipt" and isinstance(v, Mapping) else jsonable(v)
             for k, v in info.items()
         }
         flag = _flag(info)
-        if flag is not None:
+        if flag is not None and not self.success_latched:
             self.success = flag
+        return flag
 
     # ------------------------------------------------------------------ ops
 
@@ -574,7 +577,8 @@ class AdapterHandler:
         self._session_options(opts)
         configure = getattr(self.adapter, "set_agent_session", None)
         if callable(configure) and self.lane is None:
-            configure(self.agent_session)
+            # Some adapters suppress native intra-command success checks in replay mode.
+            configure(self.suppress_success)
         opts = opts or None
         raw = (
             self.adapter.reset_lane(self.lane, seed, opts)
@@ -596,12 +600,18 @@ class AdapterHandler:
                 raise ValueError("controller requires a supported scalar world with render control")
             self.controller = import_module(CONTROLLERS[name])
         self.agent_session = bool(opts.pop("_chamber_agent_session", False))
-        stop = opts.pop("_chamber_stop_on_success", self.default_stop)
-        self.stop_on_success = bool(stop) and not self.agent_session
+        default = False if self.agent_session else self.default_stop
+        self.stop_on_success = bool(opts.pop("_chamber_stop_on_success", default))
+
+    @property
+    def suppress_success(self) -> bool:
+        """A coding agent may replay and inspect a trajectory before submitting it."""
+        return self.agent_session and not self.stop_on_success
 
     def _begin(self, seed, raw):
         self.seed, self.steps, self.episode_return = int(seed or 0), 0, 0.0
         self.last_info, self.success, self.terminal = {}, None, False
+        self.success_latched = False
         self.terminated = self.truncated = False
         self.end_reason = None
         self._refresh_specs()
@@ -764,21 +774,28 @@ class AdapterHandler:
     def _apply(self, result):
         raw, r, terminated, truncated, info = split_step(result)
         self.episode_return += r
-        self._note_info(info)
+        flag = self._note_info(info)
+        reason = info.get("end_reason")
+        if isinstance(result, Mapping):
+            reason = result.get("end_reason", reason)
+        # Only a step can latch success. Reset and render annotations are not verdicts.
+        succeeded = flag or (reason == "success" and (terminated or truncated))
+        if self.agent_session and self.stop_on_success and succeeded:
+            self.success_latched = self.success = True
         # Frozen simulators may repeat a success terminal on every subsequent tick.
         # Keep counting accepted actions until the public budget, even if frames repeat.
-        if self.agent_session and _flag(info):
+        if self.suppress_success and succeeded:
             terminated = truncated = False
-        self.terminated = terminated or bool(self.stop_on_success and self.success)
+        if self.agent_session:
+            self.terminated = terminated or self.success_latched
+        else:
+            self.terminated = terminated or bool(self.stop_on_success and self.success)
         self.truncated = truncated or (self.steps >= self.max_steps and not self.terminated)
         self.terminal = self.terminated or self.truncated
         if self.terminated:
             self.end_reason = "success" if self.success else "terminated"
         elif self.truncated:
             self.end_reason = "max_steps"
-        reason = info.get("end_reason")
-        if isinstance(result, Mapping):
-            reason = result.get("end_reason", reason)
         if self.terminal and reason in (
             "success",
             "terminated",
@@ -829,7 +846,8 @@ class AdapterHandler:
                     raise ValueError(f"grade.{key} must be a finite scalar")
                 return values[0]
 
-            flag = scalar("success")
+            # Preserve the adapter's detailed scores even if its final predicate is transient.
+            flag = 1.0 if self.success_latched else scalar("success")
             if flag not in (0, 1):
                 raise ValueError("grade.success must be binary")
             success = bool(flag)

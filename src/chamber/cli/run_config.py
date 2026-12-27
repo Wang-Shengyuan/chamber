@@ -164,6 +164,7 @@ class RolloutJobConfig:
     # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
     temperature: float | None = None
     max_tokens: int | None = None
+    max_output_tokens: int | None = None
     max_history_images: int = 4
     export_atif: bool = True
     export_verl: bool = False
@@ -272,6 +273,10 @@ class RolloutJobConfig:
             raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
         if self.max_tokens is not None and int(self.max_tokens) < 1:
             raise RunConfigError(f"max_tokens must be >= 1, got {self.max_tokens}")
+        if self.max_output_tokens is not None and (
+            type(self.max_output_tokens) is not int or self.max_output_tokens < 1
+        ):
+            raise RunConfigError("--max-output-tokens must be >= 1")
         if self.max_history_images < 0:
             raise RunConfigError("max_history_images must be >= 0")
         return self
@@ -305,7 +310,13 @@ class RolloutJobConfig:
         if self.agent in HARNESSES:
             opts["policy"] = self.agent
         if opts["policy"] in RUNNERS:
-            opts["stop_on_success"] = False
+            opts["stop_on_success"] = opts["policy"] == "vlm-tools"
+        if self.max_output_tokens is not None:
+            if opts["policy"] != "vlm-tools":
+                raise RunConfigError("--max-output-tokens requires vlm-tools")
+            if self.max_tokens not in (None, self.max_output_tokens):
+                raise RunConfigError("Conflicting max_tokens and max_output_tokens")
+            opts["max_tokens"] = self.max_output_tokens
         return {**opts, "mode": world_mode, "workers": str(self.workers), "out": out}
 
 

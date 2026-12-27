@@ -397,7 +397,7 @@ def _reset_options(cfg):
         return options
     from chamber.rollout.session_bridge import agent_options
 
-    return agent_options(options)
+    return agent_options(options, stop_on_success=cfg.stop_on_success)
 
 
 class RolloutServer:

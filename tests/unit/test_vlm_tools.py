@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+import time
+from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
 import numpy as np
 import pytest
 
@@ -15,6 +18,7 @@ from chamber.rollout.adapters.worker import AdapterHandler
 from chamber.rollout.episode import EpisodeConfig, count_images, world_broken
 from chamber.rollout.geometry import calibrated_cameras, inspect_depth
 from chamber.rollout.harnesses import run_agent_episode, vlm_tools
+from chamber.rollout.harnesses.responses_client import ResponsesTools
 from chamber.rollout.harnesses.vlm_tools import ToolCall, ToolTurnResponse, tool_set
 from chamber.rollout.protocol import (
     PolicyError,
@@ -24,6 +28,7 @@ from chamber.rollout.protocol import (
     WorkerCapabilities,
 )
 from chamber.rollout.scheduler import breaks_world
+from chamber.rollout.session_bridge import agent_options
 from chamber.rollout.wire import (
     InvalidActionError,
     SubprocessWorldWorker,
@@ -113,7 +118,7 @@ class World:
     def execute_command(self, name, args, limit):
         self.calls.append((name, args))
         for _ in range(min(limit, args.get("steps", 1))):
-            yield snapshot(), 42, False, False, {"success": True, "raw_score": 42}
+            yield snapshot(), 42, False, False, {"success": False, "raw_score": 42}
 
     def grade(self):
         self.grades += 1
@@ -253,7 +258,7 @@ def test_chat_transport_and_malformed_retry(monkeypatch):
 
 def _scripted(worker, *turns):
     client = AsyncMock()
-    client.turn.side_effect = [ToolTurnResponse(calls) for calls in turns]
+    client.turn.side_effect = [ToolTurnResponse(calls, text="Thinking") for calls in turns]
     return asyncio.run(
         run_agent_episode(
             worker, RolloutRequest("task", 0), cfg=EpisodeConfig(harness="vlm-tools"), client=client
@@ -268,8 +273,119 @@ def test_chat_replay_uses_canonical_arguments_and_cached_reply():
     replay = ToolCall("motion", "move_eef", json.dumps(dict(reversed(args.items())), indent=2))
     episode = _scripted(worker, [first, replay], [replay, ToolCall("end", "finish", {})])
     replies = [m["content"] for m in episode.messages if m.get("tool_call_id") == "motion"]
-    assert replies == [json.dumps({"applied_steps": 1})] * 2
+    assert replies == [json.dumps({"applied_steps": 1, "reached": False})] * 2
     assert episode.sim_steps == 1 and len(worker.handler.adapter.calls) == 1
+
+
+@pytest.mark.parametrize(("tick", "terminal"), [(1, True), (3, True), (3, False)])
+def test_native_success_stops_inside_motion_and_survives_regrading(tick, terminal):
+    class Transient(World):
+        ticks = 0
+
+        def set_agent_session(self, enabled):
+            self.suppress_native = enabled
+
+        def execute_command(self, name, args, limit):
+            for _ in range(limit):
+                self.ticks += 1
+                won = self.ticks == tick and not self.suppress_native
+                obs = snapshot()
+                obs["info"]["success"] = False
+                yield obs, 0, won and terminal, False, {"success": won}
+
+        def grade(self):
+            return {"success": False, "native_scores": {"detail": 0.5}}
+
+    worker = Worker()
+    world = Transient()
+    worker.handler = AdapterHandler(world, max_steps=8)
+    move = ToolCall("m", "move_eef", dict(position=[0, 0, 0], quaternion=[-1, 0, 0, 0]))
+    result = _scripted(worker, [move, ToolCall("late", "wait_steps", {"steps": 1})])
+    assert result.turns == 1 and result.stop_reason == "world_done"
+    assert result.sim_steps == world.ticks == tick
+    assert result.success and result.reward == result.breakdown["success"] == 1
+    assert result.native_scores == {"detail": 0.5}
+    assert json.loads(result.messages[-1]["content"]) == {"applied_steps": tick, "reached": True}
+    assert "success" not in json.dumps(result.messages)
+    worker.handler.reset(1, agent_options())
+    assert world.suppress_native and not worker.handler.verify()["success"]
+
+
+def test_coding_agent_can_replay_past_a_native_success():
+    worker = Worker().handler
+    worker.reset(1, agent_options({"_chamber_stop_on_success": True}))
+    worker.adapter.execute_command = lambda *args: iter(
+        [(snapshot(), 0, won, False, {"success": won}) for won in (True, False)]
+    )
+    result = worker.step({"_chamber_tool": "wait_steps", "arguments": {"steps": 2}})
+    assert result["applied_steps"] == 2 and not result["done"]
+    assert not worker.success_latched
+
+
+@pytest.mark.parametrize("mode", ["text", "invalid", "replay"])
+def test_idle_turns_are_bounded_and_motion_resets_the_counter(mode):
+    limit = vlm_tools.MAX_IDLE_TURNS
+    move = [ToolCall("m", "wait_steps", {"steps": 1})]
+    idle = {
+        "text": [],
+        "invalid": [ToolCall("bad", "wait_steps", {"steps": -1})],
+        "replay": move,
+    }[mode]
+    initial = [] if mode == "replay" else [idle] * (limit - 1)
+    result = _scripted(Worker(), *initial, move, *([idle] * limit))
+    assert result.turns == len(initial) + 1 + limit
+    assert result.stop_reason == "no_progress" and result.sim_steps == 1
+
+
+@pytest.mark.parametrize("export", [True, False])
+def test_public_feedback_and_usage_survive_flush_without_history(tmp_path, export):
+    worker = Worker()
+    worker.handler.adapter.action_space_info = lambda: {
+        "robot_spec": {"arms": {"arm": {"tcp_offset": [0.12, 0, 0], "hidden": "forbidden"}}}
+    }
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    client = AsyncMock()
+    client.turn.side_effect = [
+        ToolTurnResponse(
+            [ToolCall("m", "move_eef", dict(position=[1, 0, 0], quaternion=[1, 0, 0, 0]))],
+            reasoning_items=["reasoning"],
+            usage=dict(
+                input_tokens=100,
+                input_tokens_details={"cached_tokens": 60},
+                output_tokens=20,
+                output_tokens_details={"reasoning_tokens": 10},
+            ),
+        ),
+        ToolTurnResponse(
+            [ToolCall("f", "finish", {})],
+            usage=dict(prompt_tokens=80, cache_read_tokens=40, completion_tokens=5),
+        ),
+    ]
+    cfg = EpisodeConfig(harness="vlm-tools")
+    ep = asyncio.run(run_agent_episode(worker, req, cfg=cfg, client=client))
+    system = ep.messages[0]["content"]
+    for field in ("world_xyz", "TCP", "0.12", "gripper_position", "closed fraction"):
+        assert field in system
+    assert not any(key in json.dumps(ep.messages) for key in ("forbidden", "success", "raw_score"))
+    visuals = [m["content"] for m in ep.messages if isinstance(m["content"], list)]
+    assert [json.loads(v[-1]["text"])["remaining_steps"] for v in visuals] == [8, 7]
+    assert count_images(ep.messages) == 2 and ep.reasoning and ep.texts
+    opts = dict(out=tmp_path, policy="vlm-tools", export_atif=export)
+    opts["checkpoint"] = Checkpoint(opts, [req])
+    result = rollout._record_result(opts, req, ep, None, time.monotonic())
+    (row,) = read_records(opts["checkpoint"].path)
+    assert row["token_usage"] == ep.metrics()["token_usage"]
+    assert row["token_usage"] == {
+        "input_tokens": 180,
+        "cached_input_tokens": 100,
+        "output_tokens": 25,
+        "reasoning_tokens": 10,
+    }
+    assert not ep.messages and not ep.texts and not ep.reasoning and not ep.reset_info
+    if export:
+        doc = json.loads(Path(result["atif_path"]).read_text())
+        assert doc["steps"][0]["message"] == system
+        assert doc["final_metrics"]["extra"]["token_usage"] == row["token_usage"]
 
 
 @pytest.mark.parametrize("cross_turn", [False, True])
@@ -304,6 +420,7 @@ def test_conflicts_reject_whole_turn_before_it_moves(cross_turn, conflict):
 def test_cli_tool_worker_health_and_replacement(tmp_path, monkeypatch, error, broken):
     assert breaks_world(error) is world_broken(error) is broken
     used = []
+    resets = []
 
     class MotionWorker(Worker):
         capabilities = WorkerCapabilities()
@@ -318,6 +435,10 @@ def test_cli_tool_worker_health_and_replacement(tmp_path, monkeypatch, error, br
 
         async def close(self):
             pass
+
+        async def reset(self, seed, options):
+            resets.append(options)
+            return await super().reset(seed, options)
 
         async def step(self, action):
             used.append(self.worker_id)
@@ -348,6 +469,8 @@ def test_cli_tool_worker_health_and_replacement(tmp_path, monkeypatch, error, br
     result = asyncio.run(rollout.run_world_harness_rollout([task], opts))
     assert [call.kwargs["broken"] for call in release.await_args_list] == [broken, False]
     assert result["failed_count"] == int(broken)
+    assert result["pool"]["prefetched_resets"] == 1
+    assert resets == [agent_options(stop_on_success=True)] * 2
     assert result["pool"]["restarts"] == int(broken)
     assert len(used) == 2 and (used[0] != used[1]) is broken
 
@@ -437,3 +560,35 @@ def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
     assert json.loads((out / "metric.json").read_text())["wins"] == 1
     invoke(*args, "--resume")
     assert len(list(read_records(out / "episodes.jsonl"))) == 1
+
+
+def test_cli_responses_timeout_and_selective_resume(tmp_path, monkeypatch):
+    suite = _tool_suite(tmp_path)
+    requests = []
+
+    async def request(self, body):
+        requests.append(body)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("private detail")
+        return dict(
+            model=self.model,
+            status="completed",
+            output=[dict(type="function_call", name="finish", arguments="{}", call_id="f")],
+        )
+
+    monkeypatch.setattr(ResponsesTools, "_request", request)
+    out = tmp_path / "run"
+    args = (
+        "run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools", "--out", out,
+        "--policy-url", "http://offline/v1", "--harness-runtime", "responses-sync",
+        "--max-output-tokens", "512",
+    )  # fmt: skip
+    invoke(*args)
+    (row,) = read_records(out / "episodes.jsonl")
+    assert row["turns"] == row["sim_steps"] == 0 and row["status"] == "error"
+    assert row["error_kind"] == row["error_type"] == "ProviderTimeoutError"
+    assert row["stop_reason"] == "timeout" and "private detail" not in row["error"]
+    invoke(*args, "--resume", "-f", "ProviderTimeoutError")
+    _, retry = read_records(out / "episodes.jsonl")
+    assert retry["status"] == "ok" and retry["attempt_index"] == 1
+    assert [body["max_output_tokens"] for body in requests] == [512, 512]

@@ -15,6 +15,7 @@ from chamber.cli.run_config import RolloutJobConfig, RunConfigError
 from chamber.cli.task_sources import unique_tasks
 from chamber.rollout.episode import EpisodeConfig, EpisodeResult
 from chamber.rollout.harnesses import run_agent_episode
+from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, ToolCall, ToolTurnResponse
 from chamber.rollout.protocol import PolicyError, RolloutRequest
 from chamber.rollout.scheduler import AsyncRolloutPool
 from chamber.rollout.wire import WorkerCrashedError
@@ -263,16 +264,47 @@ def test_cancelled_inflight_episode_is_journaled_and_cancellation_propagates(tmp
     assert Checkpoint({"out": tmp_path, "resume": True}, [req]).pending(req)
 
 
-def test_verified_agent_timeout_is_never_retried(tmp_path):
+@pytest.mark.parametrize("after_motion", [False, True])
+def test_provider_timeout_is_resumable(tmp_path, after_motion):
+    worker = Worker()
+
     class Client:
         async def turn(self, **kwargs):
+            if after_motion and not worker.handler.steps:
+                return ToolTurnResponse(
+                    [ToolCall("a", "wait_steps", {"steps": 1})], usage={"output_tokens": 12}
+                )
             raise TimeoutError
 
     req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    with pytest.raises(ProviderTimeoutError) as caught:
+        asyncio.run(
+            run_agent_episode(worker, req, client=Client(), cfg=EpisodeConfig(harness="vlm-tools"))
+        )
+    assert worker.handler.adapter.grades == 0
+    opts = {"out": tmp_path, "policy": "vlm-tools"}
+    checkpoint = Checkpoint(opts, [req])
+    checkpoint.record(req, None, caught.value, 1)
+    (row,) = read_records(checkpoint.path)
+    assert row["status"] == "error" and row["error_kind"] == "ProviderTimeoutError"
+    assert row["turns"] == row["sim_steps"] == int(after_motion)
+    if after_motion:
+        assert row["token_usage"] == {"output_tokens": 12}
+    retry = dict(opts, resume=True, filter_error_types=["ProviderTimeoutError"])
+    assert Checkpoint(retry, [req]).pending(req)
+
+
+def test_verified_episode_budget_is_never_retried(tmp_path):
+    class Client:
+        async def turn(self, **kwargs):
+            if not worker.handler.steps:
+                return ToolTurnResponse([ToolCall("a", "wait_steps", {"steps": 1})])
+            await asyncio.Event().wait()
+
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
     worker = Worker()
-    episode = asyncio.run(
-        run_agent_episode(worker, req, client=Client(), cfg=EpisodeConfig(harness="vlm-tools"))
-    )
+    cfg = EpisodeConfig(harness="vlm-tools", episode_timeout_s=0.5)
+    episode = asyncio.run(run_agent_episode(worker, req, client=Client(), cfg=cfg))
     opts = {"out": tmp_path, "policy": "vlm-tools"}
     checkpoint = Checkpoint(opts, [req])
     checkpoint.record(req, episode, None, 1)
@@ -280,7 +312,7 @@ def test_verified_agent_timeout_is_never_retried(tmp_path):
     assert worker.handler.adapter.grades == 1
     assert row["status"] == "ok" and row["stop_reason"] == "agent_timeout"
     assert row["error_kind"] is row["error_type"] is None
-    for filters in (None, ["TimeoutError", "legacy_unknown"]):
+    for filters in (None, ["TimeoutError", "ProviderTimeoutError"]):
         resumed = Checkpoint(dict(opts, resume=True, filter_error_types=filters), [req])
         assert not resumed.pending(req)
 

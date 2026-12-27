@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from chamber.rollout.harnesses.vlm_tools import ToolCall, ToolTurnResponse
+from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, ToolCall, ToolTurnResponse
 from chamber.rollout.protocol import PolicyError
 
 
@@ -232,7 +232,7 @@ class ResponsesTools:
         except PolicyError:
             raise
         except (TimeoutError, httpx.TimeoutException):
-            raise PolicyError("Responses request timed out") from None
+            raise ProviderTimeoutError("Responses request timed out") from None
         except Exception:
             # Provider bodies and transport exceptions can contain request credentials.
             raise PolicyError("Responses request failed or malformed response") from None
@@ -250,6 +250,8 @@ class ResponsesTools:
                     if self.stream:
                         return await _stream(response)
                     return json.loads(await response.aread())
+                if response.status_code in (408, 504):
+                    raise ProviderTimeoutError("Responses request timed out")
                 if response.status_code != 429 or attempt == self.max_retries:
                     raise PolicyError(f"Responses request failed (HTTP {response.status_code})")
                 delay = _retry_delay(response.headers.get("Retry-After"), attempt)

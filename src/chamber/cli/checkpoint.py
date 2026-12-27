@@ -234,6 +234,7 @@ def _outcome(episode, error) -> dict:
         reason = "cancelled"
     elif name.endswith("TimeoutError"):
         reason = "timeout"
+        kind = kind or name
     else:
         reason = "env_unstable" if kind == "env_unstable" else "error"
     return dict(error=error, error_kind=kind or "infra_error", error_type=name, stop_reason=reason)
@@ -362,6 +363,7 @@ class Checkpoint:
 
     def record(self, req, episode, error, wall):
         info = getattr(episode, "reset_info", None) or {}
+        counters = episode if episode is not None else error
         ok = episode is not None and error is None
         item = self.item(req)
         key = episode_key(item)
@@ -383,10 +385,12 @@ class Checkpoint:
             "reward": reward if ok else 0.0,
             "raw_score": breakdown.get("raw_score") if ok else None,
             "native_scores": getattr(episode, "native_scores", {}) if ok else {},
-            "turns": getattr(episode, "num_turns", getattr(episode, "turns", 0)),
-            "sim_steps": getattr(episode, "sim_steps", 0),
+            "turns": getattr(counters, "num_turns", getattr(counters, "turns", 0)),
+            "sim_steps": getattr(counters, "sim_steps", 0),
             "wall_sec": wall,
         }
+        if usage := getattr(counters, "token_usage", None):
+            row["token_usage"] = usage
         validate_record(row)
         # One unbuffered O_APPEND write per line, with no await between encoding and write.
         data = (json.dumps(public_metadata(row), allow_nan=False) + "\n").encode()

@@ -17,6 +17,16 @@ from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
 from chamber.rollout.transport import post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
+MAX_IDLE_TURNS = 5
+
+
+class ProviderTimeoutError(PolicyError):
+    """A model request timed out before yielding a usable response."""
+
+    turns: int = 0
+    sim_steps: int = 0
+    token_usage: dict[str, int] | None = None
+
 
 @dataclass
 class ToolCall:
@@ -107,6 +117,8 @@ class ChatTools:
             status, raw = await post_json(
                 self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
             )
+            if status in (408, 504):
+                raise ProviderTimeoutError("Chat request timed out")
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
@@ -226,7 +238,41 @@ def tool_set(obs):
     return tools
 
 
-def _visual(obs, cameras):
+def _instructions(arms):
+    text = (
+        "EE poses are world XYZ metres then WXYZ. Use world_xyz from inspect_depth. "
+        "gripper_position is a raw sensor reading. The gripper command is a closed fraction "
+        "(0 open, 1 closed). move_eef reports reached for the requested EE poses "
+        "(within 3 mm and 0.02 radians), independent of grip. "
+        f"After {MAX_IDLE_TURNS} consecutive turns without a control step the episode ends."
+    )
+    for name, spec in arms.items():
+        offset = spec.get("tcp_offset", spec.get("grasp_center_offset"))
+        if offset is not None:
+            offset = np.asarray(offset, dtype=float)
+            if offset.shape == (3,) and np.isfinite(offset).all():
+                text += f" {name} TCP/grasp-center offset in local EE metres: {offset.tolist()}."
+    return text
+
+
+def _reached(obs, targets):
+    """Use only measured poses, never a simulator task predicate. q and -q are equivalent."""
+    arms = obs.get("robot_state", {}).get("arms", {})
+    for name, target in targets.items():
+        pose = np.asarray(arms.get(name, {}).get("ee_pose"), dtype=float)
+        if pose.shape != (7,) or not np.isfinite(pose).all():
+            return None
+        norm = np.linalg.norm(pose[3:])
+        if norm < 1e-8:
+            return None
+        if np.linalg.norm(pose[:3] - target["position"]) > 0.003 or abs(
+            np.dot(pose[3:] / norm, target["quaternion"])
+        ) < np.cos(0.02 / 2):
+            return False
+    return True
+
+
+def _visual(obs, cameras, remaining_steps):
     parts = []
     for name, frame in images_of(obs).items():
         if name not in cameras:
@@ -234,6 +280,7 @@ def _visual(obs, cameras):
         parts.append({"type": "text", "text": f"{name} ({frame.shape[1]} x {frame.shape[0]})"})
         parts.append({"type": "image_url", "image_url": {"url": png_data_url(frame)}})
     state = _snapshot_metadata(obs).get("robot_state", {})
+    state["remaining_steps"] = remaining_steps
     parts.append({"type": "text", "text": json.dumps(state)})
     return {"role": "user", "content": parts}
 
@@ -280,7 +327,33 @@ async def _execute(call, tools, arms, obs, worker, episode):
     finally:
         episode.sim_step_sec += time.monotonic() - start
     episode.sim_steps += res.applied_steps
-    return {"applied_steps": res.applied_steps}, res.observation, "world_done" if res.done else None
+    reply = {"applied_steps": res.applied_steps}
+    if call.name == "move_eef":
+        reply["reached"] = _reached(res.observation, args["arms"])
+    return reply, res.observation, "world_done" if res.done else None
+
+
+def _record_usage(episode, usage):
+    """Normalize Responses and Chat counters without retaining provider payloads."""
+    inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
+    outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details") or {}
+    counters = {
+        "input_tokens": usage.get("input_tokens", usage.get("prompt_tokens")),
+        "cached_input_tokens": inputs.get(
+            "cached_tokens", usage.get("cached_input_tokens", usage.get("cache_read_tokens"))
+        ),
+        "output_tokens": usage.get("output_tokens", usage.get("completion_tokens")),
+        "reasoning_tokens": outputs.get("reasoning_tokens", usage.get("reasoning_tokens")),
+    }
+    for key, value in counters.items():
+        if type(value) is int and value >= 0:
+            episode.token_usage[key] = episode.token_usage.get(key, 0) + value
+    # The legacy completion count is defined only for fully metered episodes.
+    tokens = counters["output_tokens"]
+    if type(tokens) is not int or tokens < 0:
+        episode.completion_tokens = None
+    elif episode.turns == 1 or episode.completion_tokens is not None:
+        episode.completion_tokens = episode.token_usage["output_tokens"]
 
 
 async def _loop(worker, obs, client, episode, cfg, budget):
@@ -297,22 +370,25 @@ async def _loop(worker, obs, client, episode, cfg, budget):
     arms = obs["robot_spec"]["arms"]
     cameras = obs.get("observation_spec", {}).get("cameras") or list(obs.get("cameras_meta", {}))
     history = episode.messages
-    history.append(
-        {
-            "role": "system",
-            "content": cfg.system_prompt
-            or "Use tools to control the robot. EE poses are world XYZ metres then WXYZ. "
-            "Use finish when done or give_up to stop.",
-        }
-    )
+    prompt = cfg.system_prompt or "Use tools to control the robot. Use finish or give_up to stop."
+    history.append({"role": "system", "content": f"{prompt} {_instructions(arms)}"})
     history.append({"role": "user", "content": obs.get("instruction") or "Complete the task."})
     seen: dict[str, _CallRecord] = {}
+    max_steps = obs.get("max_steps")
+    if max_steps is None and hasattr(worker, "capabilities"):
+        max_steps = worker.capabilities.extra.get("max_steps")
+    idle_turns = 0
     refresh = True
     for _ in range(budget):
+        if idle_turns >= MAX_IDLE_TURNS:
+            return "no_progress"
+        before = episode.sim_steps
+        timer = asyncio.timeout_at(deadline)
         try:
-            async with asyncio.timeout_at(deadline):
+            async with timer:
                 if refresh:
-                    history.append(await asyncio.to_thread(_visual, obs, cameras))
+                    remaining = max_steps - before if max_steps is not None else None
+                    history.append(await asyncio.to_thread(_visual, obs, cameras, remaining))
                     bound_history_images(history, cfg.max_history_images)
                     refresh = False
                 start = time.monotonic()
@@ -320,27 +396,22 @@ async def _loop(worker, obs, client, episode, cfg, budget):
                     messages=list(history), tools=schemas, max_tokens=cfg.max_tokens
                 )
         except TimeoutError:
-            return "agent_timeout"
+            if timer.expired() and episode.sim_steps:
+                return "agent_timeout"
+            raise ProviderTimeoutError("Model request timed out") from None
         episode.policy_sec += time.monotonic() - start
         episode.turns += 1
         episode.texts.append(turn.text)
         episode.reasoning.extend(
             item if isinstance(item, str) else json.dumps(item) for item in turn.reasoning_items
         )
-        tokens = turn.usage.get("completion_tokens", turn.usage.get("output_tokens"))
-        if (
-            type(tokens) is int
-            and tokens >= 0
-            and (episode.turns == 1 or episode.completion_tokens is not None)
-        ):
-            episode.completion_tokens = (episode.completion_tokens or 0) + tokens
-        else:
-            episode.completion_tokens = None
+        _record_usage(episode, turn.usage)
         if turn.truncated:
             return "max_tokens"
         calls = _validated_calls(turn.tool_calls, seen)
         message = {"role": "assistant", "content": turn.text}
         history.append(message)
+        idle_turns += 1
         if not calls:
             episode.format_errors += 1
             history.append({"role": "user", "content": "Call a tool with a unique call ID."})
@@ -350,23 +421,22 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         for key, call in calls.items():
             record = seen[key]
             if record.reply is None:
-                if stop:
-                    reply = {"error": "episode ended"}
-                else:
-                    if loop.time() >= deadline:
-                        return "agent_timeout"
-                    # An interrupted motion has unknown progress. Propagate the timeout
-                    # to the pool instead of verifying and reusing a possibly stale wire.
-                    async with asyncio.timeout_at(deadline):
-                        reply, updated, stop = await _execute(
-                            call, tools, arms, obs, worker, episode
-                        )
-                    if updated is not None:
-                        obs, refresh = updated, True
+                if loop.time() >= deadline:
+                    if not episode.sim_steps:
+                        raise ProviderTimeoutError("Episode timed out before the first action")
+                    return "agent_timeout"
+                # An interrupted motion has unknown progress. Propagate the timeout
+                # to the pool instead of verifying and reusing a possibly stale wire.
+                async with asyncio.timeout_at(deadline):
+                    reply, updated, stop = await _execute(call, tools, arms, obs, worker, episode)
+                if updated is not None:
+                    obs, refresh = updated, True
                 record.reply = json.dumps(reply)
             history.append({"role": "tool", "tool_call_id": key, "content": record.reply})
-        if stop:
-            return stop
+            if stop:
+                return stop
+        if episode.sim_steps > before:
+            idle_turns = 0
     return "max_turns"
 
 
@@ -405,7 +475,8 @@ async def run_vlm_tools_episode(
             )
     try:
         try:
-            obs = await worker.reset(request.seed, agent_options(request.physical_options))
+            options = agent_options(request.physical_options, stop_on_success=cfg.stop_on_success)
+            obs = await worker.reset(request.seed, options)
         except WorkerCallError as exc:
             if exc.retryable:
                 raise WorkerCrashedError("unexpected action rejection during reset") from exc
@@ -416,6 +487,12 @@ async def run_vlm_tools_episode(
         episode.stop_reason = await _loop(
             worker, obs, client, episode, cfg, request.max_turns or cfg.max_turns
         )
+    except ProviderTimeoutError as exc:
+        # A failed attempt still consumed the previous turns' tokens and control steps.
+        exc.turns = episode.turns
+        exc.sim_steps = episode.sim_steps
+        exc.token_usage = episode.token_usage
+        raise
     finally:
         if close := getattr(client, "close", None):
             await close()

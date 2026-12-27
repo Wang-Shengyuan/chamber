@@ -124,6 +124,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     calibrate_vram: bool = False
     temperature: float = 1.0
     max_tokens: int | None = None
+    max_output_tokens: int | None = None
     allow_shared_proc: bool = False
     dense_reward_key: str | None = None
     format_penalty: float = 0.0
@@ -155,6 +156,16 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
             not responses or self.reasoning_effort not in REASONING_EFFORTS
         ):
             raise ValueError("Invalid reasoning effort or runtime")
+        if self.max_output_tokens is not None:
+            if (
+                self.harness != "vlm-tools"
+                or type(self.max_output_tokens) is not int
+                or self.max_output_tokens < 1
+            ):
+                raise ValueError("max_output_tokens requires vlm-tools and a positive limit")
+            if self.max_tokens not in (None, self.max_output_tokens):
+                raise ValueError("Conflicting max_tokens and max_output_tokens")
+            self.max_tokens = self.max_output_tokens
         if self.max_tokens is None and not responses:
             self.max_tokens = 16384 if self.harness == "vlm-tools" else 256
         if self.max_turns < 1:
@@ -176,7 +187,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
         if self.harness not in HARNESSES:
             raise ValueError(f"harness must be one of {HARNESSES}, got {self.harness!r}")
         if self.harness not in DIRECT_HARNESSES:
-            self.stop_on_success = False
+            self.stop_on_success = self.harness == "vlm-tools"
         if self.episode_timeout_s <= 0:
             raise ValueError(f"episode_timeout_s must be > 0, got {self.episode_timeout_s}")
         self.validate_remote()
@@ -238,6 +249,7 @@ class EpisodeResult:
     effective_config_summary: dict[str, Any] | None = None
     bytes: dict[str, int] | None = None
     completion_tokens: int | None = None
+    token_usage: dict[str, int] = field(default_factory=dict)
     native_scores: dict[str, Any] = field(default_factory=dict)
 
     def metrics(self) -> dict[str, Any]:
@@ -260,6 +272,7 @@ class EpisodeResult:
             "format_errors": self.format_errors,
             "sim_steps": self.sim_steps,
             "stop_reason": self.stop_reason,
+            **({"token_usage": self.token_usage} if self.token_usage else {}),
             **({"exit_code": self.harness_exit_code} if self.harness_exit_code is not None else {}),
             **({"raw_score": self.breakdown["raw_score"]} if "raw_score" in self.breakdown else {}),
             **({"native_scores": self.native_scores} if self.native_scores else {}),

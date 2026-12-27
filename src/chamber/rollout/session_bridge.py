@@ -61,9 +61,15 @@ RENDERS_DIR = "renders"
 MAX_BODY_BYTES = 16 << 20
 
 
-def agent_options(options: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Use the same reset policy on initial checkout, prefetch and replay."""
-    return {**(options or {}), "_chamber_agent_session": True, "_chamber_stop_on_success": False}
+def agent_options(
+    options: Mapping[str, Any] | None = None, *, stop_on_success: bool = False
+) -> dict[str, Any]:
+    """Coding agents replay to submission. Host-driven tools can stop on native success."""
+    return {
+        **(options or {}),
+        "_chamber_agent_session": True,
+        "_chamber_stop_on_success": stop_on_success,
+    }
 
 
 def _sensor_json(value: Any) -> Any:

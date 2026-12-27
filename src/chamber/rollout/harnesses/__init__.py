@@ -30,7 +30,9 @@ async def run_agent_episode(worker, request, *, cfg, harness_install=None, **kwa
 
     module, name = RUNNERS[cfg.harness].split(":")
     runner = getattr(import_module(module), name)
-    request = replace(request, metadata=agent_options(request.metadata))
+    request = replace(
+        request, metadata=agent_options(request.metadata, stop_on_success=cfg.stop_on_success)
+    )
     if cfg.harness == "mini-swe-agent":
         kwargs["harness_install"] = harness_install
     return await runner(worker, request, cfg=cfg, **kwargs)
