@@ -35,6 +35,7 @@ import math
 import os
 import secrets
 import time
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -46,6 +47,7 @@ import typer
 from chamber.cli.run_config import EPISODE_HARNESSES, HARNESS_POLICY, POLICIES, RolloutJobConfig
 from chamber.rollout.harnesses import controller_options, run_agent_episode
 from chamber.rollout.session_bridge import agent_options
+from chamber.scoring import rates
 from chamber.spec.resolve import ChamberTask, resolution_scope, resolve_task
 
 PathsArg = Annotated[list[Path] | None, typer.Argument(help="Chamber task directories.")]
@@ -304,22 +306,27 @@ def _harness_atif(
     return paths
 
 
-def _tag_summary(episodes: Iterable[tuple[str | Path, bool, float]]) -> dict[str, Any]:
-    """Each completed episode counts once per distinct tag, each tag once in the macro."""
+def _tag_summary(episodes: Iterable[tuple[str | Path, bool | None, float]]) -> dict[str, Any]:
+    """Count every attempt once per distinct tag. None marks an error, False a completed loss."""
     tags: dict[str | Path, set[str]] = {}
-    totals: dict[str, tuple[int, int, float]] = {}
+    totals: Counter[str] = Counter()
+    wins: Counter[str] = Counter()
+    # Sum completed rewards in one pass, as score_runs does for fractional scores.
+    rewards: dict[str, list[float]] = defaultdict(list)
     for path, success, reward in episodes:
         if path not in tags:
             task = resolve_task(path)
             tags[path] = set(task.meta.tags) if isinstance(task, ChamberTask) else set()
         for tag in tags[path]:
-            n, wins, score = totals.get(tag, (0, 0, 0.0))
-            totals[tag] = n + 1, wins + int(success), score + reward
+            totals[tag] += 1
+            if success is not None:
+                wins[tag] += int(success)
+                rewards[tag].append(reward)
     if not totals:
         return {}
     by_tag = {
-        tag: {"episodes": n, "success_rate": wins / n, "reward_mean": score / n}
-        for tag, (n, wins, score) in sorted(totals.items())
+        tag: {"episodes": n, **rates(n, len(rewards[tag]), wins[tag], sum(rewards[tag]))}
+        for tag, n in sorted(totals.items())
     }
     macro = math.fsum(row["success_rate"] for row in by_tag.values()) / len(by_tag)
     return {"by_tag": by_tag, "tag_macro_success_rate": macro}
@@ -327,28 +334,42 @@ def _tag_summary(episodes: Iterable[tuple[str | Path, bool, float]]) -> dict[str
 
 def _harness_summary(results: list[dict[str, Any]], wall: float) -> dict[str, Any]:
     """Rewards, failures and per-episode timings of harness episodes."""
-    from chamber.scoring import rates
-
-    done = [r["episode"] for r in results if r["episode"] is not None and not r["error"]]
+    # Use the journal's completion rule for counts, tags and detail rows alike.
+    completed = []
+    failed = []
+    tagged = []
+    for row in results:
+        req, episode = row["request"], row["episode"]
+        if episode is not None and row["error"] is None:
+            completed.append(row)
+            tagged.append((req.task_dir, episode.success, episode.reward))
+        else:
+            tagged.append((req.task_dir, None, 0.0))
+            failed.append(
+                {
+                    "task": str(req.task_dir),
+                    "seed": req.seed,
+                    "session_id": getattr(req, "session_id", None),
+                    "group_index": getattr(req, "metadata", {}).get("group_index"),
+                    "status": "error",
+                    "error": row["error"],
+                    "error_info": row.get("error_info")
+                    or {"type": None, "message": row["error"] or "missing episode"},
+                }
+            )
+    done = [r["episode"] for r in completed]
     return {
         "episodes": len(results),
-        "failed": [
-            {"task": str(r["request"].task_dir), "seed": r["request"].seed, "error": r["error"]}
-            for r in results
-            if r["error"]
-        ],
+        "failed": failed,
         **rates(len(results), len(done), sum(e.success for e in done), sum(e.reward for e in done)),
-        **_tag_summary(
-            (r["request"].task_dir, r["episode"].success, r["episode"].reward)
-            for r in results
-            if r["episode"] is not None
-        ),
+        **_tag_summary(tagged),
         "wall_sec": round(wall, 3),
         "episodes_detail": [
             {
                 "task": str(r["request"].task_dir),
                 "seed": r["request"].seed,
                 "session_id": r["request"].session_id,
+                "status": "ok",
                 "reward": r["episode"].reward,
                 "success": r["episode"].success,
                 "breakdown": r["episode"].breakdown,
@@ -358,8 +379,7 @@ def _harness_summary(results: list[dict[str, Any]], wall: float) -> dict[str, An
                 "policy_sec": round(r["episode"].policy_sec, 3),
                 "verify_sec": round(r["episode"].verify_sec, 3),
             }
-            for r in results
-            if r["episode"] is not None
+            for r in completed
         ],
     }
 
@@ -390,10 +410,15 @@ def _episode_requests(task_dirs: list[str], opts: dict[str, Any]) -> list[Any]:
     return requests
 
 
-def _record_result(opts, request, episode, error, started):
+def _record_result(opts, request, episode, error: Exception | None, started):
+    result = {"request": request, "episode": episode, "error": None}
+    if error is not None:
+        kind, message = type(error).__name__, str(error)
+        result["error"] = f"{kind}: {message}"
+        result["error_info"] = {"type": kind, "message": message}
     if checkpoint := opts.get("checkpoint"):
-        checkpoint.record(request, episode, error, time.monotonic() - started)
-    return {"request": request, "episode": episode, "error": error}
+        checkpoint.record(request, episode, result["error"], time.monotonic() - started)
+    return result
 
 
 async def run_build_rollout(
@@ -430,7 +455,7 @@ async def run_build_rollout(
                     harness_install=install,
                 )
         except Exception as exc:  # noqa: BLE001 - one failed episode ends no run
-            return _record_result(opts, request, None, f"{type(exc).__name__}: {exc}", started)
+            return _record_result(opts, request, None, exc, started)
         return _record_result(opts, request, episode, None, started)
 
     t0 = time.monotonic()
@@ -591,9 +616,9 @@ async def run_world_harness_rollout(
                         )
             broken = False
         except WorkerCrashedError as exc:  # The world died: the pool replaces the worker.
-            error = f"{type(exc).__name__}: {exc}"
+            error = exc
         except Exception as exc:  # noqa: BLE001 - a harness failure leaves the world intact
-            broken, error = False, f"{type(exc).__name__}: {exc}"
+            broken, error = False, exc
         except BaseException:
             if slot is not None:
                 await worlds.release(slot, broken=True)
@@ -723,8 +748,6 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
         extra={"tasks": [str(t) for t in task_dirs], "rollout": summary},
     )
     payload: dict[str, Any] = {"stats": stats.to_dict(), "out": str(out)}
-    from chamber.scoring import rates
-
     done = [t for t in trajectories if t.error is None]
     payload["stats"].update(
         rates(
@@ -736,9 +759,8 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
     )
     payload["stats"].update(
         _tag_summary(
-            (t.request.task_dir, t.success, t.episode_reward)
+            (t.request.task_dir, t.success if t.error is None else None, t.episode_reward)
             for t in trajectories
-            if t.error is None
         )
     )
     if opts["mode"] == "eval":
@@ -747,8 +769,14 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
                 "session_id": t.request.session_id,
                 "task": str(t.request.task_dir),
                 "seed": t.request.seed,
-                "reward": t.episode_reward,
-                "success": t.success,
+                "status": "ok" if t.error is None else "error",
+                "reward": t.episode_reward if t.error is None else 0.0,
+                "success": t.error is None and t.success,
+                **(
+                    {"raw_reward": t.episode_reward}
+                    if t.error is not None and t.episode_reward
+                    else {}
+                ),
                 "turns": t.num_turns,
                 **t.episode_metrics(),
             }

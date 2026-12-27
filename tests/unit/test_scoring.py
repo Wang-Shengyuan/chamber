@@ -1,14 +1,17 @@
 """Checkpoint and scoring contracts, using local fake worlds and stdlib metrics."""
 
+import asyncio
 import json
 import sys
 
 import pytest
 from typer.testing import CliRunner
 
+from chamber.cli import rollout
 from chamber.cli.checkpoint import Checkpoint
 from chamber.cli.main import app
 from chamber.cli.rollout import _harness_summary
+from chamber.cli.run_config import RolloutJobConfig
 from chamber.rollout.episode import EpisodeConfig, EpisodeResult, apply_verdict
 from chamber.rollout.protocol import RolloutRequest, VerifyResult
 from chamber.scoring import read_records, score_runs
@@ -66,6 +69,147 @@ def test_harness_denominator_and_checkpoint_before_next_episode(tmp_path):
     assert summary["completed"] == summary["failed_count"] == 1
 
 
+def _stub_rollout_episodes(monkeypatch, wins, completed):
+    """Keep the real runners, checkpoint and scoring. Stub only workers and episode outcomes."""
+    from chamber.rollout import harness
+    from chamber.rollout.scheduler import AsyncRolloutPool
+    from tests.unit.test_rollout_pool import make_pool
+
+    sessions = {}
+
+    async def policy_episode(self, slot, traj, queued_at, fresh):
+        seed = traj.request.seed
+        if seed >= completed:
+            # A late error invalidates even a provisional win and its partial reward.
+            traj.error = "interrupted"
+            traj.success = True
+            traj.episode_reward = 0.75 if seed == completed else 0.0
+        else:
+            traj.success = seed < wins
+            traj.episode_reward = 1.0 if traj.success else 0.1
+        return traj
+
+    async def harness_episode(worker, request, **kwargs):
+        index = request.metadata["group_index"]
+        if index >= completed:
+            sessions[index] = request.session_id
+            raise RuntimeError(f"worker failed: {index}")
+        return EpisodeResult(success=index < wins, reward=1.0 if index < wins else 0.1)
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("CHAMBER_POLICY_API_KEY", raising=False)
+    monkeypatch.setattr(rollout, "_world_pool", lambda *_: make_pool(size=1))
+    monkeypatch.setattr(AsyncRolloutPool, "_episode", policy_episode)
+    monkeypatch.setattr(rollout, "run_agent_episode", harness_episode)
+    monkeypatch.setattr(harness, "run_build_episode", harness_episode)
+    return sessions
+
+
+@pytest.mark.parametrize(
+    "section,policy",
+    [
+        ("stats", "random"),
+        ("world", "mini-swe-agent"),
+        ("world", "vlm-tools"),
+        ("build", "mini-swe-agent"),
+    ],
+)
+@pytest.mark.parametrize("wins,losses,errors", [(6, 2, 2), (6, 4, 0), (0, 0, 10), (0, 10, 0)])
+def test_rollout_counts_match_offline_score(
+    tmp_path, monkeypatch, section, policy, wins, losses, errors
+):
+    suite = make_slider_suite(tmp_path)
+    task = suite / "slide-a"
+    if section == "build":
+        from tests.unit.test_rollout_build_tasks import PNG, TASK_TOML
+
+        (task / "task.toml").write_text(TASK_TOML)
+        (task / "input" / "views").mkdir(parents=True)
+        (task / "input" / "spec.json").write_text("{}")
+        (task / "input" / "views" / "front.png").write_bytes(PNG)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write('\n[defaults.chamber]\ntags = ["a", "both", "a"]\n')
+    completed = wins + losses
+    total = completed + errors
+    sessions = _stub_rollout_episodes(monkeypatch, wins, completed)
+    out = tmp_path / "run"
+    config = RolloutJobConfig(
+        policy=policy,
+        policy_url="http://example.invalid",
+        harness_bin=sys.executable,
+        export_atif=False,
+        sandbox="local",
+        episodes=total if section == "stats" else None,
+        groups=None if section == "stats" else 1,
+        group_size=total,
+    )
+    asyncio.run(rollout.run_rollout([task], config.rollout_opts(out, world_mode="eval")))
+    runtime = json.loads((out / "stats.json").read_text())[section]
+    offline = score_runs([out], suite)
+
+    reward_mean = (wins + 0.1 * losses) / total
+    expected = {
+        "total_episodes": total,
+        "completed": completed,
+        "failed_count": errors,
+        "failed_episodes": errors,
+        "successful_episodes": wins,
+        "success_rate": wins / total,
+        "completed_success_rate": wins / completed if completed else 0.0,
+        "reward_mean": reward_mean,
+        "mean_reward": reward_mean,
+    }
+    for summary in (runtime, offline):
+        assert {key: summary[key] for key in expected} == expected
+    expected_tags = {tag: {"episodes": total, **expected} for tag in ("a", "both")}
+    assert runtime["by_tag"] == offline["by_tag"] == expected_tags
+    assert runtime["tag_macro_success_rate"] == wins / total
+
+    details = runtime["episodes_detail"]
+    assert sum(row["status"] == "ok" for row in details) == completed
+    if section == "stats":
+        assert runtime["episodes"] == completed and len(details) == total
+        for row in details:
+            assert row["success"] is (row["seed"] < wins)
+            if row["seed"] >= completed:
+                assert row["status"] == "error" and row["reward"] == 0.0
+            if errors and row["seed"] == completed:
+                assert row["raw_reward"] == 0.75
+            else:
+                assert "raw_reward" not in row
+    else:
+        assert runtime["episodes"] == total and len(details) == completed
+        failed = runtime["failed"]
+        assert len(failed) == len(sessions) == errors
+        assert len(set(sessions.values())) == errors
+        assert {row["group_index"]: row["session_id"] for row in failed} == sessions
+        journal = {row["group_index"]: row for row in read_records(out / "episodes.jsonl")}
+        for row in failed:
+            assert row["task"] == str(task) and row["seed"] == 0 and row["status"] == "error"
+            index = row["group_index"]
+            message = f"worker failed: {index}"
+            assert row["error"] == journal[index]["error"] == f"RuntimeError: {message}"
+            assert row["error_info"] == {"type": "RuntimeError", "message": message}
+
+
+def test_harness_does_not_count_a_partial_result_after_error(tmp_path):
+    task = make_slider_suite(tmp_path) / "slide-a"
+    path = task / "task.toml"
+    path.write_text(path.read_text().replace("max_steps", 'tags = ["a"]\nmax_steps'))
+    req = RolloutRequest(task, 0)
+    row = dict(request=req, episode=EpisodeResult(success=True, reward=1), error="interrupted")
+    summary = _harness_summary([row], 1)
+    assert summary["successful_episodes"] == summary["completed"] == 0
+    assert summary["failed_count"] == 1 and not summary["episodes_detail"]
+    tag = summary["by_tag"]["a"]
+    assert tag["episodes"] == tag["total_episodes"] == tag["failed_count"] == 1
+    assert tag["completed"] == tag["successful_episodes"] == 0
+    assert tag["success_rate"] == tag["completed_success_rate"] == tag["reward_mean"] == 0.0
+    (failed,) = summary["failed"]
+    assert failed["session_id"] == req.session_id and failed["group_index"] is None
+    assert failed["status"] == "error" and failed["error"] == "interrupted"
+
+
 def test_run_and_resume_real_worker(tmp_path):
     suite = dataset(tmp_path)
     out = tmp_path / "eval"
@@ -110,7 +254,14 @@ def make_world(**kwargs):
     assert ok["native_scores"] == {"stages": [{"points": 12}]}
     assert failed["status"] == "error" and not failed["success"] and failed["reward"] == 0
     assert "intentional grade failure" in failed["error"]
+    stats = json.loads((out / "stats.json").read_text())["stats"]
+    assert stats["total_episodes"] == 2
+    assert stats["episodes"] == stats["completed"] == stats["successful_episodes"] == 1
+    assert stats["failed_count"] == 1
+    assert stats["success_rate"] == 0.5 and stats["completed_success_rate"] == 1
+    assert {r["seed"]: r["status"] for r in stats["episodes_detail"]} == {0: "ok", 1: "error"}
     summary = json.loads((out / "summary.json").read_text())
+    assert summary["successful_episodes"] == 1
     assert summary["official_score"] == json.loads((out / "metric.json").read_text())
     assert summary["success_rate"] == 0.5 and summary["official_score"]["total"] == 2
     adapter.write_text(adapter.read_text().replace("self.seed == 1", "False"))
@@ -118,6 +269,7 @@ def make_world(**kwargs):
     retried = list(read_records(path))
     assert len(retried) == 3 and retried[-1]["seed"] == 1
     final = json.loads((out / "summary.json").read_text())
+    assert final["successful_episodes"] == 2
     assert final["coverage"]["duplicates"] == 1
     assert final["official_score"] == {"python": sys.executable, "wins": 2, "total": 2}
     assert final["success_rate"] == 1
@@ -223,6 +375,7 @@ def test_score_merge_and_default(tmp_path, monkeypatch):
         json.dumps(dict(row, status="error")) + "\n" + json.dumps(dict(row, seed=1)) + "\n"
     )
     single = invoke("score", root, "--json")
+    assert single["successful_episodes"] == single["by_tag"]["shared"]["successful_episodes"] == 1
     assert single["official_score"]["success_rate"] == pytest.approx(1 / 3)
     assert single["by_tag"]["shared"]["episodes"] == 3
     result = tmp_path / "merged.json"

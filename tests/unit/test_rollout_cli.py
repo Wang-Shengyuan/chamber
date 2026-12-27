@@ -189,14 +189,18 @@ def test_all_episodes_and_tag_stats(tmp_path: Path) -> None:
     requests = _episode_requests([str(a), str(b)], opts)
     assert [r.seed for r in requests] == [8, 9, 8]
     results = [
-        dict(request=r, episode=SkycapEpisode(success=i == 2, reward=i / 2), error=None)
-        for i, r in enumerate(requests)
+        dict(request=r, episode=SkycapEpisode(success=i == 1, reward=i / 2), error=None)
+        for i, r in enumerate(requests[:2])
     ]
-    results.append(dict(request=requests[0], episode=None, error="failed"))
+    results.append(dict(request=requests[2], episode=None, error="failed"))
     summary = _harness_summary(results, 1)
-    assert summary["by_tag"]["a"] == {"episodes": 2, "success_rate": 0, "reward_mean": 0.25}
-    assert summary["by_tag"]["both"]["success_rate"] == pytest.approx(1 / 3)
-    assert summary["tag_macro_success_rate"] == pytest.approx((0 + 1 + 1 / 3) / 3)
+    tags = summary["by_tag"]
+    assert tags["a"]["episodes"] == 2 and tags["a"]["reward_mean"] == 0.25
+    assert tags["b"]["failed_count"] == 1 and tags["b"]["completed"] == 0
+    assert tags["both"]["success_rate"] == pytest.approx(1 / 3)
+    assert tags["both"]["completed_success_rate"] == 0.5
+    assert tags["both"]["reward_mean"] == pytest.approx(0.5 / 3)
+    assert summary["tag_macro_success_rate"] == pytest.approx((0.5 + 0 + 1 / 3) / 3)
 
 
 @pytest.mark.parametrize("space", ["", 'episode_space = { kind = "unbounded" }'])

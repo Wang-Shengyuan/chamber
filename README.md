@@ -100,6 +100,24 @@ The input contains one normalized record per trial. The script must write
 a JSON object. Without a script, Chamber uses success rate, mean reward
 and per-tag results.
 
+For counts from the latest batch, use `total_episodes`, `completed`,
+`failed_count` and `successful_episodes` in the `stats`, `world` or `build`
+sections of `stats.json`.
+With six wins, two completed losses and two errors, `success_rate` is 6/10
+and `completed_success_rate` is 6/8 (reported as 0 if none completed).
+The legacy `episodes` counts completions for policies and attempts for harnesses.
+In `by_tag`, `episodes` always equals `total_episodes`. Each attempt counts once
+per distinct tag, including errors, which contribute zero reward. A tag with
+only errors still appears. `failed_episodes` and `mean_reward` are aliases for
+`failed_count` and `reward_mean`.
+
+Native eval details report errors with `success: false` and `reward: 0`.
+Any nonzero partial reward is kept in `raw_reward`. Harnesses list errors
+separately in `failed`, with `session_id` and `group_index` to identify siblings.
+Only `episodes_detail` rows with `status: "ok"` count toward the completed
+denominator. These include both wins and completed losses. Use `summary.json`
+for the entire run after retries, including missing trials.
+
 ### Upgrading Chamber & cached benchmarks
 
 Upgrading only pulls the new Python package or updated benchmark adapter—your

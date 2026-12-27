@@ -35,12 +35,18 @@ def read_records(path: Path) -> Iterable[Row]:
 
 
 def rates(total: int, completed: int, wins: int, reward: float) -> Row:
+    """Shared rollout and journal counts. Errors contribute zero to the total reward."""
+    failed = total - completed
+    mean_reward = reward / total if total else 0.0
     return {
         "total_episodes": total,
         "completed": completed,
-        "failed_count": total - completed,
+        "failed_count": failed,
+        "failed_episodes": failed,
+        "successful_episodes": wins,
         "success_rate": wins / total if total else 0.0,
-        "reward_mean": reward / total if total else 0.0,
+        "reward_mean": mean_reward,
+        "mean_reward": mean_reward,
         "completed_success_rate": wins / completed if completed else 0.0,
     }
 
