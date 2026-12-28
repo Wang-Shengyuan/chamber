@@ -18,7 +18,8 @@ from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
 from chamber.rollout.transport import post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
-MAX_IDLE_TURNS = 5
+MAX_IDLE_TURNS = 10
+MAX_DEPTH_PIXELS = 64
 # Reserve a high-detail frame allowance independently of PNG compression.
 IMAGE_TOKEN_RESERVE = 4096
 
@@ -258,7 +259,7 @@ class Depth(Args):
     u: int | None = None
     v: int | None = None
     pixels: list[Annotated[list[int], Field(min_length=2, max_length=2)]] | None = Field(
-        default=None, min_length=1, max_length=64
+        default=None, min_length=1, max_length=MAX_DEPTH_PIXELS
     )
 
     @model_validator(mode="after")
@@ -302,13 +303,15 @@ def tool_set(obs):
     return tools
 
 
-def _instructions(arms):
+def _instructions(arms, max_idle_turns=MAX_IDLE_TURNS):
     text = (
         "EE poses are world XYZ metres then WXYZ. Use world_xyz from inspect_depth. "
+        f"Batch up to {MAX_DEPTH_PIXELS} [u, v] pixels in one inspect_depth call. "
+        "inspect_depth does not execute a control step. "
         "gripper_position is a raw sensor reading. The gripper command is a closed fraction "
         "(0 open, 1 closed). move_eef reports reached for the requested EE poses "
         "(within 3 mm and 0.02 radians), independent of grip. "
-        f"After {MAX_IDLE_TURNS} consecutive turns without a control step the episode ends."
+        f"After {max_idle_turns} consecutive turns without a control step the episode ends."
     )
     for name, spec in arms.items():
         offset = spec.get("tcp_offset", spec.get("grasp_center_offset"))
@@ -400,9 +403,15 @@ async def _execute(call, tools, arms, obs, worker, episode, deadline):
     finally:
         episode.sim_step_sec += time.monotonic() - start
     episode.sim_steps += res.applied_steps
-    reply = {"applied_steps": res.applied_steps}
+    reply: dict[str, Any] = {"applied_steps": res.applied_steps}
+    rejected = bool(res.info.get("ik_rejected"))
+    if rejected:
+        episode.rejected_actions += 1
+        reply.update(
+            ik_rejected=True, error="Motion rejected by IK. Check target and reachability."
+        )
     if call.name == "move_eef":
-        reply["reached"] = _reached(res.observation, args["arms"])
+        reply["reached"] = False if rejected else _reached(res.observation, args["arms"])
     return reply, res.observation, "world_done" if res.done else None
 
 
@@ -542,7 +551,8 @@ async def _loop(worker, obs, client, episode, cfg, budget):
     cameras = obs.get("observation_spec", {}).get("cameras") or list(obs.get("cameras_meta", {}))
     history = episode.messages
     prompt = cfg.system_prompt or "Use tools to control the robot. Use finish or give_up to stop."
-    history.append({"role": "system", "content": f"{prompt} {_instructions(arms)}"})
+    max_idle_turns = cfg.max_idle_turns if cfg.max_idle_turns is not None else MAX_IDLE_TURNS
+    history.append({"role": "system", "content": f"{prompt} {_instructions(arms, max_idle_turns)}"})
     history.append({"role": "user", "content": obs.get("instruction") or "Complete the task."})
     seen: dict[str, _CallRecord] = {}
     max_steps = obs.get("max_steps")
@@ -555,7 +565,7 @@ async def _loop(worker, obs, client, episode, cfg, budget):
         max_tokens = cfg.max_tokens
         if tokens is not None and not tokens.metered:
             return "token_usage_unavailable"
-        if idle_turns >= MAX_IDLE_TURNS:
+        if idle_turns >= max_idle_turns:
             return "no_progress"
         before = episode.sim_steps
         start = None

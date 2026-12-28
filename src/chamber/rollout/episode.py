@@ -127,6 +127,7 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
     max_tokens: int | None = None
     max_output_tokens: int | None = None
     max_episode_tokens: int | None = None
+    max_idle_turns: int | None = None
     allow_shared_proc: bool = False
     dense_reward_key: str | None = None
     format_penalty: float = 0.0
@@ -158,22 +159,16 @@ class EpisodeConfig(RemoteConfig, CaptureConfig):
             not responses or self.reasoning_effort not in REASONING_EFFORTS
         ):
             raise ValueError("Invalid reasoning effort or runtime")
-        if self.max_output_tokens is not None:
-            if (
-                self.harness != "vlm-tools"
-                or type(self.max_output_tokens) is not int
-                or self.max_output_tokens < 1
+        for key in ("max_output_tokens", "max_episode_tokens", "max_idle_turns"):
+            limit = getattr(self, key)
+            if limit is not None and (
+                self.harness != "vlm-tools" or type(limit) is not int or limit < 1
             ):
-                raise ValueError("max_output_tokens requires vlm-tools and a positive limit")
+                raise ValueError(f"{key} requires vlm-tools and a positive limit")
+        if self.max_output_tokens is not None:
             if self.max_tokens not in (None, self.max_output_tokens):
                 raise ValueError("Conflicting max_tokens and max_output_tokens")
             self.max_tokens = self.max_output_tokens
-        if self.max_episode_tokens is not None and (
-            self.harness != "vlm-tools"
-            or type(self.max_episode_tokens) is not int
-            or self.max_episode_tokens < 1
-        ):
-            raise ValueError("max_episode_tokens requires vlm-tools and a positive limit")
         if self.max_tokens is None:
             self.max_tokens = DEFAULT_TOOL_OUTPUT_TOKENS if self.harness == "vlm-tools" else 256
         if self.harness == "vlm-tools" and (

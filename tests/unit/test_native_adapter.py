@@ -527,6 +527,60 @@ def test_aggregate_tool_receives_session_stop_policy(name, stop):
     assert verdict["success"] is stop and verdict["native_scores"]["E2E"] == int(stop)
 
 
+@pytest.mark.parametrize("before,applied", [(0, 0), (0, 2), (2, 0)])
+def test_ik_rejection_preserves_step_info_across_render_and_empty_commands(before, applied):
+    class Dynamic:
+        def reset(self, seed, options):
+            return {}
+
+        def tool_capabilities(self):
+            return ["move_eef"]
+
+        def execute_command(self, name, args, limit):
+            if not args:
+                return
+            if before:
+                yield {}, 0, False, False, {"applied_steps": before}
+            info = {
+                "applied_steps": applied,
+                "ik_rejected": True,
+                "elapsed_sim_time_s": 0.25,
+            }
+            yield {}, 0, False, False, info
+            pytest.fail("a rejected command must not execute more ticks")
+
+        def render_snapshot(self):
+            return {"images": {"head": [[[12, 34, 56]]]}, "info": {"success": False}}
+
+    worker = AdapterHandler(Dynamic(), max_steps=10)
+    initial = worker.reset(0, {"_chamber_agent_session": True})
+    action = {"_chamber_tool": "move_eef", "arguments": {"target": 1}}
+    result = worker.step(action)
+    assert not result["done"] and result["applied_steps"] == worker.steps == before + applied
+    assert result["info"]["ik_rejected"] is True and result["info"]["elapsed_sim_time_s"] == 0.25
+    assert result["observation"]["snapshot_id"] > initial["snapshot_id"]
+    assert result["observation"]["head"].tobytes() == bytes([12, 34, 56])
+    # An empty iterator must never reuse the previous rejection.
+    with pytest.raises(InvalidActionError, match="command produced no motion"):
+        worker.step({**action, "arguments": {}})
+
+
+@pytest.mark.parametrize("rejected,count", [(False, 0), (True, -1), (True, False), (True, 4)])
+def test_ik_rejection_does_not_relax_other_step_count_checks(rejected, count):
+    class World:
+        def tool_capabilities(self):
+            return ["move_eef"]
+
+        def execute_command(self, name, args, limit):
+            yield {}, 0, False, False, {"applied_steps": count, "ik_rejected": rejected}
+
+    worker = AdapterHandler(World(), max_steps=3)
+    worker.agent_session = True
+    with pytest.raises(WorkerCallError, match="invalid applied_steps") as failed:
+        worker.step({"_chamber_tool": "move_eef", "arguments": {}})
+    assert failed.value.error_kind == "env_unstable" and worker.steps == 0
+
+
 @pytest.mark.parametrize("path", ["step", "tool", "chunk", "commands"])
 @pytest.mark.parametrize("blind", [False, True])
 def test_online_terminal_counts_no_new_action_and_never_resubmits(path, blind):

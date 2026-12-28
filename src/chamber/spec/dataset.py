@@ -352,7 +352,7 @@ def runtime_defaults(data: dict[str, Any], path: Path) -> tuple[str, dict[str, A
         raise ValueError(f"{path}: [runtime] must be a table")
     if runtime.get("graphics", "none") not in ("none", "egl", "vulkan", "kit"):
         raise ValueError(f"{path}: runtime.graphics must be none, egl, vulkan or kit")
-    for key in ("startup_timeout_s", "reset_timeout_s", "verify_timeout_s"):
+    for key in ("startup_timeout_s", "reset_timeout_s", "verify_timeout_s", "episode_timeout_s"):
         if key in runtime:
             value = runtime[key]
             if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:

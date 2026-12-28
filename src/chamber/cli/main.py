@@ -26,7 +26,12 @@ import typer
 
 from chamber import __version__
 from chamber.cli.cloud import blsc_client, cloud_app
-from chamber.cli.common import FilterErrorTypeOpt, RequestTimeoutOpt
+from chamber.cli.common import (
+    EpisodeTimeoutOpt,
+    FilterErrorTypeOpt,
+    MaxIdleTurnsOpt,
+    RequestTimeoutOpt,
+)
 from chamber.cli.common import fail as _fail
 from chamber.cli.run_config import (
     EVAL_KEYS,
@@ -923,6 +928,9 @@ def resolve_run_config(ctx: typer.Context, files: list[Path] | None) -> RolloutJ
             "api_key_file",
             "provider_concurrency",
             "request_timeout_s",
+            "episode_timeout_s",
+            "max_turns",
+            "max_idle_turns",
             "max_output_tokens",
             "max_episode_tokens",
             "sandbox",
@@ -985,6 +993,7 @@ def _print_run_config(ctx: typer.Context, cfg: RolloutJobConfig) -> None:
     """`--print-config`: the resolved config and the warm-pool VRAM packing plan (no boot)."""
     tasks = _config_tasks(cfg, required=False)
     try:
+        cfg = cfg.with_task_defaults(tasks)
         if cfg.mode == "eval" and _native_eval_tasks(tasks):
             cfg = _native_eval_config(ctx, cfg)
         plan = rollout_plan(tasks, config=cfg) if tasks or cfg.shard else None
@@ -1024,6 +1033,10 @@ def _run_rl(
     if not tasks:
         typer.echo(json.dumps({"tasks": [], "shard": cfg.shard}))
         return
+    try:
+        cfg = cfg.with_task_defaults(tasks)
+    except (ValueError, OSError) as exc:
+        _fail(f"cannot resolve task: {exc}")
     if not cfg.job_name and (not cfg.out or env in CLOUD_ENVIRONMENTS):
         cfg.job_name = default_job_name(cfg.shard)
     if env == "blsc":
@@ -1142,7 +1155,7 @@ def _run_native_eval(
             for f in findings:
                 typer.echo(f"{f['path']}: [{f['rule']}] {f['message']}", err=True)
             _fail(f"Lint failed with {count} finding(s); fix them or pass --skip-lint.")
-    cfg = _native_eval_config(ctx, cfg)
+    cfg = _native_eval_config(ctx, cfg.with_task_defaults(sources))
     payload = run_rollout_job(cfg, sources, world_mode="eval")
     typer.echo(json.dumps(payload, indent=2, default=str))
 
@@ -1387,6 +1400,9 @@ def run_cmd(
         int | None, typer.Option("--provider-concurrency", min=1, help="Model request concurrency.")
     ] = None,
     request_timeout_s: RequestTimeoutOpt = None,
+    episode_timeout_s: EpisodeTimeoutOpt = None,
+    max_turns: Annotated[int | None, typer.Option(min=1, help="Policy turns per episode.")] = None,
+    max_idle_turns: MaxIdleTurnsOpt = None,
     max_output_tokens: Annotated[
         int | None, typer.Option(min=1, help="Output tokens per vlm-tools request (default 16384).")
     ] = None,
@@ -1604,6 +1620,7 @@ def run_cmd(
     if (
         config
         or print_config
+        or episode_timeout_s is not None
         or mode is not None
         or shard is not None
         or all_episodes
@@ -2186,6 +2203,7 @@ def rollout_plan(task_dirs: list[Path], *, config: RolloutJobConfig) -> dict:
                     startup_timeout_s=worker.startup_timeout_s,
                     reset_timeout_s=worker.reset_timeout_s,
                     verify_timeout_s=worker.verify_timeout_s,
+                    episode_timeout_s=worker.episode_timeout_s,
                     required_env=worker.required_env,
                 )
             else:

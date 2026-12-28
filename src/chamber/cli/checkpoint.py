@@ -36,16 +36,25 @@ _RUN_FILES = (
 _RUN_DIRS = ("trajectories", "workers", *_LEROBOT)
 
 
+def _normalize_timeout(settings: dict) -> dict:
+    # Older YAML jobs recorded whole seconds as integers. The CLI parses them as floats.
+    seconds = settings.get("episode_timeout_s")
+    if type(seconds) is int:
+        return {**settings, "episode_timeout_s": float(seconds)}
+    return settings
+
+
 def _settings(opts: dict) -> dict:
     settings = {key: opts.get(key) for key in SETTINGS}
-    # Preserve the manifest identity of runs with no episode token limit.
-    if opts.get("max_episode_tokens") is not None:
-        settings["max_episode_tokens"] = opts["max_episode_tokens"]
+    # Preserve the manifest identity of runs without these optional limits.
+    for key in ("max_episode_tokens", "max_idle_turns"):
+        if opts.get(key) is not None:
+            settings[key] = opts[key]
     if binary := settings["harness_bin"]:
         # Match the harness installer's PATH lookup. The same command can resolve differently.
         found = Path(shutil.which(binary) or binary)
         settings["harness_bin"] = str(found.resolve()) if found.is_file() else str(binary)
-    return settings
+    return _normalize_timeout(settings)
 
 
 def _existing_artifact(out: Path, names: tuple[str, ...]) -> Path | None:
@@ -110,6 +119,8 @@ def _changed(old: dict, new: dict, prefix: str = "") -> list[str]:
 
 def _validate_manifest(original: dict, plan: dict) -> None:
     candidate = plan.copy()
+    if isinstance(original.get("settings"), dict):
+        original = {**original, "settings": _normalize_timeout(original["settings"])}
     # Earlier locked plans omitted inherited default splits. Compare declared values
     # here, then validate every journal row against the full current plan on resume.
     optional = ("split",)

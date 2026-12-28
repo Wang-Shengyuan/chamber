@@ -282,6 +282,104 @@ def test_request_timeout_precedence(tmp_path, monkeypatch, runtime):
     assert json.loads(result.output) == {"request": 1800, "episode": 2500}
 
 
+@pytest.mark.parametrize("entry", ["eval", "rl", "rollout"])
+def test_episode_limits_across_selected_datasets(tmp_path, monkeypatch, entry):
+    from chamber.cli import rollout
+    from tests.unit.test_native_adapter import make_slider_suite
+
+    async def capture(tasks, opts):
+        cfg = rollout._harness_cfg(opts)
+        return [cfg.episode_timeout_s, cfg.request_timeout_s, cfg.max_turns, cfg.max_idle_turns]
+
+    monkeypatch.setattr(rollout, "run_rollout", capture)
+    tasks = []
+    for name, timeout in (("plain", None), ("slow", 2400.5), ("fast", 120)):
+        suite = make_slider_suite(tmp_path, name)
+        if timeout is not None:
+            with (suite / "dataset.toml").open("a") as stream:
+                stream.write(f"\n[runtime]\nepisode_timeout_s = {timeout}\n")
+        tasks.append(suite / "slide-a")
+    command = ("rollout", "--run") if entry == "rollout" else ("run", "--mode", entry)
+    args = (*command, "-a", "vlm-tools", "--harness-runtime", "responses", "--sandbox", "local")
+
+    def limits(*flags):
+        result = _invoke(*args, *flags)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    assert limits(tasks[0]) == [900, 900, 128, None]
+    # The 900-second fallback is not a floor, even with an undeclared task in the mix.
+    assert limits(tasks[0], tasks[2]) == [120, 120, 128, None]
+    assert limits(*tasks) == [2400.5, 2400.5, 128, None]
+    assert sorted(limits(*tasks, "--shard", f"{i}/3")[0] for i in range(3)) == [120, 900, 2400.5]
+    flags = ("--episode-timeout-s", "900", "--max-turns", "8", "--max-idle-turns", "3")
+    assert limits(*tasks, *flags) == [900, 900, 8, 3]
+    if entry != "rollout":
+        config = limits(*tasks, "--print-config")
+        assert config["config"]["episode_timeout_s"] == 2400.5
+        assert not any(key.startswith("_") for key in config["config"])
+        assert [t["episode_timeout_s"] for t in config["plan"]["tasks"]] == [None, 2400.5, 120]
+        job = _job_yaml(tmp_path, "episode-timeout-s: 900\nmax_idle_turns: 4\n")
+        overlay = tmp_path / "override.json"
+        overlay.write_text('{"max_turns": 12}')
+        files = ("-c", job, "-c", overlay)
+        assert limits(*tasks, *files) == [900, 900, 12, 4]
+        flags = ("--episode-timeout-s", "4.5", "--max-turns", "5", "--max-idle-turns", "2")
+        assert limits(*tasks, *files, *flags) == [4.5, 4.5, 5, 2]
+
+
+def test_checkpoint_uses_effective_timeout_across_yaml_and_cli(tmp_path):
+    from tests.unit.test_native_adapter import make_slider_suite
+
+    suite = make_slider_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write("\n[runtime]\nepisode_timeout_s = 1800\n")
+    out = tmp_path / "run"
+    args = ("run", "--mode", "rl", "--sandbox", "local", suite / "slide-a", "--out", out)
+    job = _job_yaml(tmp_path, "episode_timeout_s: 900\n")
+    result = _invoke(*args, "-c", job)
+    assert result.exit_code == 0, result.output
+    manifest = out / "manifest.json"
+    plan = json.loads(manifest.read_text())
+    assert plan["settings"]["episode_timeout_s"] == 900
+    # A pre-existing manifest may contain a YAML integer. Do not rewrite it on resume.
+    plan["settings"]["episode_timeout_s"] = 900
+    original = json.dumps(plan)
+    manifest.write_text(original)
+    result = _invoke(*args, "--resume", "--episode-timeout-s", "900")
+    assert result.exit_code == 0, result.output
+    changed = _invoke(*args, "--resume")
+    assert changed.exit_code != 0 and "settings.episode_timeout_s" in changed.output
+    assert manifest.read_text() == original
+
+
+@pytest.mark.parametrize("flag", ["--max-turns", "--max-idle-turns", "--episode-timeout-s"])
+@pytest.mark.parametrize("invalid", ["0", "-1", "nan", "inf"])
+def test_invalid_episode_limits(flag, invalid):
+    result = _invoke("run", "--mode", "rl", "-a", "vlm-tools", flag, invalid, "--print-config")
+    assert result.exit_code != 0 and flag in result.output
+
+
+def test_invalid_episode_timeout_fails_before_launch(tmp_path):
+    from tests.unit.test_native_adapter import make_slider_suite
+
+    bad = _invoke("run", "--episode-timeout-s", "nan")
+    assert bad.exit_code != 0 and "episode_timeout_s" in bad.output
+    suite = make_slider_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write("\n[runtime]\nepisode_timeout_s = -1\n")
+    out = tmp_path / "run"
+    bad = _invoke("run", "--mode", "rl", suite / "slide-a", "--out", out)
+    assert bad.exit_code != 0 and "runtime.episode_timeout_s" in bad.output
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("entry", ["max_turns: 1.5", "max_turns: true", "episode_timeout_s: true"])
+def test_invalid_episode_limits_in_job_files(tmp_path, entry):
+    bad = _invoke("run", "-c", _job_yaml(tmp_path, entry), "--print-config")
+    assert bad.exit_code != 0 and entry.split(":")[0].replace("_", "-") in bad.output
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
 def test_invalid_request_timeout(value):
     result = _invoke("run", "--request-timeout", value, "--print-config")

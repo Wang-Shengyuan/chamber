@@ -22,6 +22,7 @@ OPTIONS = (
     "temperature",
     "max_tokens",
     "max_episode_tokens",
+    "max_idle_turns",
     "dense_reward_key",
     "format_penalty",
     "on_malformed",

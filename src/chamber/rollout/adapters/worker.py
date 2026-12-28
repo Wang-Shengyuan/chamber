@@ -658,6 +658,7 @@ class AdapterHandler:
         if self._sealed:
             return self._result(self._frozen_obs, 0.0, 0, requested)
         applied, reward = 0, 0.0
+        ik_rejection = None
         try:
             self.pace()
             execute = self.adapter.execute_command
@@ -672,11 +673,17 @@ class AdapterHandler:
                 raw, r, count = self._apply(result, limit=self.max_steps - self.steps)
                 applied += count
                 reward += r
+                if self.last_info.get("ik_rejected"):
+                    ik_rejection = self.last_info
+                    break
                 if self._stopped:
                     break
-            if not applied and not self._stopped:
+            if not applied and not self._stopped and ik_rejection is None:
                 raise InvalidActionError("command produced no motion")
             obs = self._obs(raw, refresh=not isinstance(raw, Mapping) or "images" not in raw)
+            if ik_rejection is not None:
+                # A fresh snapshot can supply its own info, replacing the step diagnostics.
+                self.last_info = {**ik_rejection, "ik_rejected": True}
         except Exception as exc:
             if not applied and isinstance(exc, InvalidActionError):
                 raise
@@ -793,7 +800,7 @@ class AdapterHandler:
         meta = result if isinstance(result, Mapping) else {}
         count = meta.get("applied_steps", info.get("applied_steps", default))
         count = meta.get("executed_actions", info.get("executed_actions", count))
-        minimum = 0 if terminated or truncated else 1
+        minimum = 0 if terminated or truncated or bool(info.get("ik_rejected")) else 1
         if isinstance(count, bool) or not minimum <= operator.index(count) <= limit:
             raise ValueError("invalid applied_steps")
         count = operator.index(count)

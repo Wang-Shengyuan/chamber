@@ -194,6 +194,7 @@ graphics = "egl"
 startup_timeout_s = 480
 reset_timeout_s = 900
 verify_timeout_s = 720
+episode_timeout_s = 2400.5
 required_env = ["ASSET_DIR"]
 warm_reset = false
 """
@@ -205,20 +206,22 @@ warm_reset = false
         spec.startup_timeout_s,
         spec.reset_timeout_s,
         spec.verify_timeout_s,
+        spec.episode_timeout_s,
         spec.warm_reset,
-    ) == (480, 900, 720, False)
+    ) == (480, 900, 720, 2400.5, False)
     monkeypatch.setenv("CHAMBER_RESET_TIMEOUT_S", "650")
     monkeypatch.setenv("CHAMBER_VERIFY_TIMEOUT_S", "540")
     assert WorkerSpec.from_task(task).reset_timeout_s == 650
     assert WorkerSpec.from_task(task).verify_timeout_s == 540
     explicit = WorkerSpec.from_task(
-        task, startup_timeout_s=20, reset_timeout_s=30, verify_timeout_s=45
+        task, startup_timeout_s=20, reset_timeout_s=30, verify_timeout_s=45, episode_timeout_s=90
     )
     assert (
         explicit.startup_timeout_s,
         explicit.reset_timeout_s,
         explicit.verify_timeout_s,
-    ) == (20, 30, 45)
+        explicit.episode_timeout_s,
+    ) == (20, 30, 45, 90)
     devices = GpuPool([GpuDevice(6, None, 32)])
     lease = asyncio.run(devices.acquire("worker", "agent", 1, 4))
     try:
@@ -235,6 +238,12 @@ warm_reset = false
         "graphics=3",
         "reset_timeout_s=0",
         "verify_timeout_s=0",
+        "episode_timeout_s=0",
+        "episode_timeout_s=-1",
+        "episode_timeout_s=nan",
+        "episode_timeout_s=inf",
+        "episode_timeout_s=true",
+        "episode_timeout_s='120'",
         "warm_reset=1",
         "required_env='X'",
     ):

@@ -45,7 +45,12 @@ from typing import Annotated, Any
 
 import typer
 
-from chamber.cli.common import FilterErrorTypeOpt, RequestTimeoutOpt
+from chamber.cli.common import (
+    EpisodeTimeoutOpt,
+    FilterErrorTypeOpt,
+    MaxIdleTurnsOpt,
+    RequestTimeoutOpt,
+)
 from chamber.cli.run_config import (
     EPISODE_HARNESSES,
     HARNESS_POLICY,
@@ -252,6 +257,7 @@ def _harness_cfg(opts: dict[str, Any]) -> Any:
         guard_host_processes=opts.get("guard_host_processes", True),
         max_turns=opts["max_turns"],
         max_episode_tokens=opts.get("max_episode_tokens"),
+        max_idle_turns=opts.get("max_idle_turns"),
         max_history_images=opts.get("max_history_images", 4),
         harness_version=opts.get("harness_version") or EpisodeConfig.harness_version,
         harness_bin=opts.get("harness_bin"),
@@ -931,6 +937,7 @@ def run_rollout_job(config: RolloutJobConfig, tasks: list[Path], *, world_mode: 
         raise  # pragma: no cover - fail() exits
 
 
+@resolution_scope()
 def rollout_cmd(
     paths: PathsArg = None,
     path: PathOpt = None,
@@ -989,6 +996,8 @@ def rollout_cmd(
     api_key_file: Annotated[str | None, typer.Option("--api-key-file")] = None,
     provider_concurrency: Annotated[int | None, typer.Option(min=1)] = None,
     request_timeout_s: RequestTimeoutOpt = None,
+    episode_timeout_s: EpisodeTimeoutOpt = None,
+    max_idle_turns: MaxIdleTurnsOpt = None,
     max_output_tokens: Annotated[int | None, typer.Option(min=1)] = None,
     max_episode_tokens: Annotated[int | None, typer.Option(min=1)] = None,
     policy_url: Annotated[str | None, typer.Option(help="Policy server URL.")] = None,
@@ -1031,7 +1040,7 @@ def rollout_cmd(
             harness_runtime=harness_runtime, reasoning_effort=reasoning_effort,
             api_key_file=api_key_file, provider_concurrency=provider_concurrency,
             request_timeout_s=request_timeout_s, max_output_tokens=max_output_tokens,
-            max_episode_tokens=max_episode_tokens,
+            max_episode_tokens=max_episode_tokens, max_idle_turns=max_idle_turns,
             policy_model=policy_model, chunk=chunk, physics=physics, sandbox=sandbox,
             seed=seed, episodes=episodes, all_episodes=all_episodes, resume=resume,
             filter_error_types=filter_error_types,
@@ -1039,8 +1048,12 @@ def rollout_cmd(
             export_verl=export_verl, export_atif=export_atif,
             price_per_gpu_hour=price_per_gpu_hour, stop_on_success=stop_on_success,
             out=str(out) if out else None,
-        ).validate()  # fmt: skip
+        )  # fmt: skip
+        if episode_timeout_s is not None:
+            config = config.merge({"episode_timeout_s": episode_timeout_s})
+        config.validate()
         tasks = shard_tasks(resolve_tasks(paths, path, dataset, task_name), shard)
+        config = config.with_task_defaults(tasks)
         if plan_only or not tasks or not (run or resume or episodes or all_episodes or groups):
             typer.echo(json.dumps(rollout_plan(tasks, config=config), indent=2))
             return

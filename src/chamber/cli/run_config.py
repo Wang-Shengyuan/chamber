@@ -60,6 +60,7 @@ EVAL_KEYS = (
     "agent", "env", "model", "jobs_dir", "job_name", "n_concurrent", "n_attempts",
 )  # fmt: skip
 _LISTS = ("paths", "dataset", "task_name", "tag")
+_VLM_TOOL_LIMITS = ("max_output_tokens", "max_episode_tokens", "max_idle_turns")
 
 
 class RunConfigError(ValueError):
@@ -163,11 +164,14 @@ class RolloutJobConfig:
     provider_concurrency: int | None = None
     request_timeout_s: float | None = None
     episode_timeout_s: float = 900.0
+    # An explicit 900 must also override a different dataset default.
+    _episode_timeout_explicit: bool = field(default=False, kw_only=True, repr=False)
     # The harness' sampling (None: `ChamberSkycapConfig`'s defaults).
     temperature: float | None = None
     max_tokens: int | None = None
     max_output_tokens: int | None = None
     max_episode_tokens: int | None = None
+    max_idle_turns: int | None = None
     max_history_images: int = 4
     export_atif: bool = True
     export_verl: bool = False
@@ -177,7 +181,7 @@ class RolloutJobConfig:
 
     @classmethod
     def field_names(cls) -> set[str]:
-        return {f.name for f in dataclasses.fields(cls)}
+        return {f.name for f in dataclasses.fields(cls) if not f.name.startswith("_")}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "RolloutJobConfig":
@@ -194,7 +198,7 @@ class RolloutJobConfig:
     def merge(self, data: Mapping[str, Any]) -> "RolloutJobConfig":
         """A copy with `data` applied (keys may use `-` or `_`; unknown keys fail)."""
         known = self.field_names()
-        values = self.to_dict()
+        values = dataclasses.asdict(self)
         for raw, value in data.items():
             key = str(raw).replace("-", "_")
             if key not in known:
@@ -204,11 +208,23 @@ class RolloutJobConfig:
             if key in _LISTS:
                 value = [] if value is None else [value] if isinstance(value, str) else value
                 value = [str(v) for v in value]
+            if key == "episode_timeout_s":
+                values["_episode_timeout_explicit"] = True
             values[key] = value
         return RolloutJobConfig(**values)
 
+    def with_task_defaults(self, tasks: Iterable[Path]) -> "RolloutJobConfig":
+        """Resolve across the full selected shard, before resume filters completed tasks."""
+        from chamber.spec.resolve import resolve_task
+
+        if self._episode_timeout_explicit or self.episode_timeout_s != type(self).episode_timeout_s:
+            return self
+        timeouts = (resolve_task(task).episode_timeout_s for task in tasks)
+        timeout = max((t for t in timeouts if t is not None), default=self.episode_timeout_s)
+        return dataclasses.replace(self, episode_timeout_s=timeout)
+
     def to_dict(self) -> dict[str, Any]:
-        return dataclasses.asdict(self)
+        return {k: v for k, v in dataclasses.asdict(self).items() if not k.startswith("_")}
 
     # ------------------------------------------------------------------ checks
 
@@ -263,15 +279,19 @@ class RolloutJobConfig:
                 raise RunConfigError("filter_error_types must be a list of error type names")
         if self.all_episodes and (self.episodes is not None or self.groups is not None):
             raise RunConfigError("--all-episodes cannot be combined with --episodes/-k or --groups")
-        for name in ("episodes", "groups", "max_turns", "policy_max_chunks"):
+        for name in ("episodes", "groups", "policy_max_chunks"):
             value = getattr(self, name)
             if value is not None and int(value) < 1:
                 raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1, got {value}")
         for name in ("group_size", "num_envs", "chunk", "gpus", "n_concurrent", "n_attempts"):
             if int(getattr(self, name)) < 1:
                 raise RunConfigError(f"--{name.replace('_', '-')} must be >= 1")
-        if float(self.episode_timeout_s) <= 0:
-            raise RunConfigError("episode_timeout_s must be > 0")
+        if (
+            type(self.episode_timeout_s) not in (int, float)
+            or not math.isfinite(self.episode_timeout_s)
+            or self.episode_timeout_s <= 0
+        ):
+            raise RunConfigError("--episode-timeout-s (episode_timeout_s) must be finite and > 0")
         if self.request_timeout_s is not None and (
             type(self.request_timeout_s) not in (int, float)
             or not math.isfinite(self.request_timeout_s)
@@ -282,7 +302,7 @@ class RolloutJobConfig:
             raise RunConfigError(f"temperature must be >= 0, got {self.temperature}")
         if self.max_tokens is not None and int(self.max_tokens) < 1:
             raise RunConfigError(f"max_tokens must be >= 1, got {self.max_tokens}")
-        for key in ("max_output_tokens", "max_episode_tokens"):
+        for key in ("max_turns", *_VLM_TOOL_LIMITS):
             limit = getattr(self, key)
             if limit is not None and (type(limit) is not int or limit < 1):
                 raise RunConfigError(f"--{key.replace('_', '-')} must be >= 1")
@@ -302,8 +322,8 @@ class RolloutJobConfig:
             for k in (
                 "gpu_vram_gb", "gpus", "topology", "sim_gpus", "policy_gpus", "num_envs",
                 "bridge", "vram_per_env_gb", "target_vram_util", "policy_reserved_gb",
-                "max_staleness", "max_turns", "policy", "policy_url", "policy_model",
-                "policy_max_chunks", "chunk",
+                "max_staleness", "max_turns", "max_idle_turns", "policy", "policy_url",
+                "policy_model", "policy_max_chunks", "chunk",
                 "physics", "sandbox", "seed", "episodes", "all_episodes", "groups", "group_size",
                 "export_verl", "export_atif", "export_lerobot", "keep_images",
                 "price_per_gpu_hour", "stop_on_success", "harness_version", "harness_bin",
@@ -322,7 +342,7 @@ class RolloutJobConfig:
         if opts["policy"] in RUNNERS:
             opts["stop_on_success"] = opts["policy"] == "vlm-tools"
         if opts["policy"] != "vlm-tools":
-            for key in ("max_output_tokens", "max_episode_tokens"):
+            for key in _VLM_TOOL_LIMITS:
                 if getattr(self, key) is not None:
                     raise RunConfigError(f"--{key.replace('_', '-')} requires vlm-tools")
         if self.max_output_tokens is not None:

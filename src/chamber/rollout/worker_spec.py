@@ -38,6 +38,7 @@ class WorkerSpec:
     startup_timeout_s: float = 300.0
     reset_timeout_s: float | None = None
     verify_timeout_s: float | None = None
+    episode_timeout_s: float | None = None
     options: Mapping[str, Any] = field(default_factory=dict)
     num_envs: int = 1
     max_envs: int = 1
@@ -76,6 +77,7 @@ class WorkerSpec:
         adapter_kwargs: Mapping[str, Any] | None = None,
         reset_timeout_s: float | None = None,
         verify_timeout_s: float | None = None,
+        episode_timeout_s: float | None = None,
         **overrides: Any,
     ) -> "WorkerSpec":
         """The `chamber.rollout.task_worker` recipe of a task, with its VRAM demand.
@@ -107,6 +109,9 @@ class WorkerSpec:
         validate_runtime_env(runtime)
         validate_runtime_env(overrides)
         overrides.setdefault("prepend_path", runtime.get("prepend_path", {}))
+        overrides["episode_timeout_s"] = (
+            task.episode_timeout_s if episode_timeout_s is None else episode_timeout_s
+        )
         for key in ("graphics", "startup_timeout_s", "warm_reset"):
             if key in runtime:
                 overrides.setdefault(key, runtime[key])

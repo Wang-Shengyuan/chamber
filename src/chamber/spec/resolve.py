@@ -42,6 +42,11 @@ class ResolvedTask:
     def verify_timeout_s(self) -> float:
         return float((self.source.data.get("verifier") or {}).get("timeout_sec") or 600.0)
 
+    @property
+    def episode_timeout_s(self) -> float | None:
+        timeout = self.runtime.get("episode_timeout_s")
+        return float(timeout) if timeout is not None else None
+
 
 @dataclass(frozen=True)
 class ChamberTask(ResolvedTask):

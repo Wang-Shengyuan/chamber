@@ -126,7 +126,7 @@ class RemoteClient:
         # Older v1 nodes reject unknown options. Only send explicit opt-ins.
         if options["codex_multi_agent"] is False:
             del options["codex_multi_agent"]
-        for key in ("reasoning_effort", "max_episode_tokens", "harness_options"):
+        for key in ("reasoning_effort", "max_episode_tokens", "max_idle_turns", "harness_options"):
             if options[key] is None:
                 del options[key]
         if options["profile_steps"] is False:

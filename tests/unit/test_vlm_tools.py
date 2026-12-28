@@ -232,12 +232,28 @@ def test_cli_config_and_overrides(tmp_path):
     assert EpisodeConfig().max_tokens == 256 and EpisodeConfig().max_turns == 10
 
 
-@pytest.mark.parametrize("bad", [0, -1, True, 1.5])
-def test_episode_token_budget_requires_positive_integer(bad):
-    with pytest.raises(ValueError, match="max_episode_tokens"):
-        EpisodeConfig(harness="vlm-tools", max_episode_tokens=bad)
-    with pytest.raises(ValueError, match="max-episode-tokens"):
-        RolloutJobConfig(agent="vlm-tools", max_episode_tokens=bad).validate()
+@pytest.mark.parametrize("key", ["max_episode_tokens", "max_idle_turns"])
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, "2"])
+def test_vlm_tool_limits_require_positive_integers(key, bad):
+    with pytest.raises(ValueError, match=key):
+        EpisodeConfig(harness="vlm-tools", **{key: bad})
+    with pytest.raises(ValueError, match=key.replace("_", "-")):
+        RolloutJobConfig(agent="vlm-tools", **{key: bad}).validate()
+
+
+def test_idle_limit_requires_vlm_tools_and_is_locked_on_resume(tmp_path):
+    with pytest.raises(ValueError, match="requires vlm-tools"):
+        EpisodeConfig(max_idle_turns=2)
+    with pytest.raises(ValueError, match="requires vlm-tools"):
+        RolloutJobConfig(max_idle_turns=2).rollout_opts(tmp_path)
+    opts = RolloutJobConfig(agent="vlm-tools", max_idle_turns=2).rollout_opts(tmp_path)
+    assert _harness_cfg(opts).max_idle_turns == 2
+    req = RolloutRequest(make_slider_suite(tmp_path) / "slide-a", 0)
+    Checkpoint(opts, [req])
+    assert json.loads((tmp_path / "manifest.json").read_text())["settings"]["max_idle_turns"] == 2
+    for changed in (None, 3):
+        with pytest.raises(ValueError, match="max_idle_turns"):
+            Checkpoint(dict(opts, resume=True, max_idle_turns=changed), [req])
 
 
 @pytest.mark.parametrize("runtime", ["chat", "responses-sync", "responses"])
@@ -298,17 +314,18 @@ def test_prompt_reserve_accounts_for_history_images_tools_and_reasoning():
     assert estimate([message, {"role": "tool", "content": "done"}], [], []) > visual
 
 
+@pytest.mark.parametrize("key", ["max_episode_tokens", "max_idle_turns"])
 @pytest.mark.parametrize("limit", [None, 512])
-def test_episode_token_budget_survives_remote_options(limit):
-    from chamber.rollout.remote import RemoteClient
+def test_vlm_tool_limits_survive_remote_options(key, limit):
+    from chamber.rollout.remote import RemoteClient, RolloutServer
     from chamber.rollout.v1 import EpisodeOptions
 
     cfg = EpisodeConfig(
-        harness="vlm-tools", max_episode_tokens=limit, remote_rollout_urls=("http://offline",)
+        harness="vlm-tools", remote_rollout_urls=("http://offline",), **{key: limit}
     )
     options = RemoteClient(cfg)._episode_options()
-    assert ("max_episode_tokens" in options) == (limit is not None)
-    assert EpisodeOptions(**options).max_episode_tokens == limit
+    assert (key in options) == (limit is not None)
+    assert getattr(RolloutServer._episode_config(EpisodeOptions(**options)), key) == limit
 
 
 @pytest.mark.parametrize(
@@ -528,12 +545,15 @@ def test_chat_transport_and_malformed_retry(monkeypatch):
     assert ep.rejected_actions == 1 and ep.sim_steps == 0 and ep.completion_tokens == 14
 
 
-def _scripted(worker, *turns):
+def _scripted(worker, *turns, **settings):
     client = AsyncMock()
     client.turn.side_effect = [ToolTurnResponse(calls, text="Thinking") for calls in turns]
     return asyncio.run(
         run_agent_episode(
-            worker, RolloutRequest("task", 0), cfg=EpisodeConfig(harness="vlm-tools"), client=client
+            worker,
+            RolloutRequest("task", 0),
+            cfg=EpisodeConfig(harness="vlm-tools", **settings),
+            client=client,
         )
     )
 
@@ -607,6 +627,72 @@ def test_idle_turns_are_bounded_and_motion_resets_the_counter(mode):
     result = _scripted(Worker(), *initial, move, *([idle] * limit))
     assert result.turns == len(initial) + 1 + limit
     assert result.stop_reason == "no_progress" and result.sim_steps == 1
+
+
+@pytest.mark.parametrize("configured,expected", [(None, 10), (1, 1), (12, 12)])
+def test_depth_batch_guidance_and_idle_limit(configured, expected):
+    worker = Worker()
+    pixels = [[4, 2], [0, 0]] * 32
+    batch = [ToolCall("batch", "inspect_depth", dict(camera="head", pixels=pixels))]
+    probes = [
+        [ToolCall(str(i), "inspect_depth", dict(camera="head", u=4, v=2))]
+        for i in range(expected - 1)
+    ]
+    ep = _scripted(worker, batch, *probes, max_idle_turns=configured)
+    prompt = ep.messages[0]["content"]
+    assert "up to 64 [u, v] pixels in one inspect_depth call" in prompt
+    assert "inspect_depth does not execute a control step" in prompt
+    assert f"After {expected} consecutive turns without a control step" in prompt
+    assert len(json.loads(next(m["content"] for m in ep.messages if m["role"] == "tool"))) == 64
+    assert ep.stop_reason == "no_progress" and ep.turns == expected
+    assert not worker.handler.adapter.calls and ep.sim_steps == ep.rejected_actions == 0
+
+
+@pytest.mark.parametrize("applied,done", [(0, False), (2, False), (0, True), (2, True)])
+def test_ik_rejection_refreshes_public_feedback_and_counts_motion(applied, done):
+    worker = Worker()
+
+    def execute(name, args, limit):
+        obs = snapshot()
+        obs["images"]["head"].fill(255)
+        obs["robot_state"]["arms"]["arm"]["gripper_position"] = 0.25
+        info = dict(applied_steps=applied, ik_rejected=True, elapsed_sim_time_s=0.3, raw_score=42)
+        yield obs, 0, done, False, info
+
+    worker.handler.adapter.execute_command = execute
+    # Even a measured pose matching the target cannot override an explicit IK rejection.
+    move = ToolCall("m", "move_eef", dict(position=[0, 0, 0], quaternion=[1, 0, 0, 0]))
+    ep = _scripted(worker, [move], [ToolCall("end", "finish", {})])
+    assert ep.rejected_actions == 1 and ep.sim_steps == worker.handler.steps == applied
+    assert ep.stop_reason == ("world_done" if done else "finish")
+    reply = next(m for m in ep.messages if m.get("tool_call_id") == "m")
+    assert json.loads(reply["content"]) == {
+        "applied_steps": applied,
+        "ik_rejected": True,
+        "reached": False,
+        "error": "Motion rejected by IK. Check target and reachability.",
+    }
+    for hidden in ("success", "raw_score", "forbidden", "elapsed_sim_time_s"):
+        assert hidden not in json.dumps(ep.messages)
+    if not done:
+        first, fresh = [m["content"] for m in ep.messages if isinstance(m["content"], list)]
+        assert first[1]["image_url"] != fresh[1]["image_url"]
+        state = json.loads(fresh[-1]["text"])
+        assert state["arms"]["arm"]["gripper_position"] == 0.25
+        assert state["remaining_steps"] == 8 - applied
+
+
+def test_zero_step_ik_rejections_count_as_idle(monkeypatch):
+    monkeypatch.setattr(vlm_tools, "MAX_IDLE_TURNS", 2)
+    worker = Worker()
+    worker.handler.adapter.execute_command = lambda *_: iter(
+        [(snapshot(), 0, False, False, {"applied_steps": 0, "ik_rejected": True})]
+    )
+    turns = [[ToolCall(key, "wait_steps", {"steps": 1})] for key in ("a", "b")]
+    ep = _scripted(worker, *turns)
+    assert ep.turns == ep.rejected_actions == 2 and ep.sim_steps == 0
+    assert ep.stop_reason == "no_progress" and "After 2 consecutive" in ep.messages[0]["content"]
+    assert "reached" not in json.loads(ep.messages[-1]["content"])
 
 
 @pytest.mark.parametrize("export", [True, False])
@@ -764,6 +850,10 @@ class ToolSlider(Slider):
                 return  # The adapter made no motion and rejects the request.
             raise RuntimeError("simulator failed")
         assert name == "move_eef"
+        if args["arms"]["arm"]["position"][0] > 1:
+            info = dict(applied_steps=0, ik_rejected=True, elapsed_sim_time_s=0.1, raw_score=42)
+            yield {"proprio":[self.x]}, 0, False, False, info
+            return
         self.x = args["arms"]["arm"]["position"][0]
         yield {"proprio":[self.x]}, 0, False, False, {}
 
@@ -811,14 +901,21 @@ def test_cli_warm_process_survives_rejection_but_not_unstable_motion(tmp_path, m
 
 def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
     suite = _tool_suite(tmp_path)
+    with (suite / "dataset.toml").open("a") as stream:
+        stream.write("\n[runtime]\nepisode_timeout_s = 1800\n")
     script = iter(
         [
+            ToolCall("ik", "move_eef", {"position": [2, 0, 0], "quaternion": [1, 0, 0, 0]}),
             ToolCall("move", "move_eef", {"position": [0.5, 0, 0], "quaternion": [1, 0, 0, 0]}),
             ToolCall("end", "finish", {}),
         ]
     )
 
     async def scripted(self, **kwargs):
+        replies = [m for m in kwargs["messages"] if m["role"] == "tool"]
+        if len(replies) == 1:
+            reply = json.loads(replies[0]["content"])
+            assert reply["ik_rejected"] and not reply["reached"] and "raw_score" not in reply
         return ToolTurnResponse([next(script)])
 
     monkeypatch.setattr(vlm_tools.ChatTools, "turn", scripted)
@@ -828,7 +925,10 @@ def test_cli_worker_and_official_metric(tmp_path, monkeypatch):
     args = ("run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools", "--out", out)
     invoke(*args)
     (row,) = read_records(out / "episodes.jsonl")
-    assert row["harness"] == "vlm-tools" and row["sim_steps"] == 1 and row["success"]
+    assert row["harness"] == "vlm-tools" and row["turns"] == 3 and row["success"]
+    assert row["sim_steps"] == 1 and row["status"] == "ok"
+    settings = json.loads((out / "manifest.json").read_text())["settings"]
+    assert settings["episode_timeout_s"] == 1800 and "max_idle_turns" not in settings
     assert json.loads((out / "metric.json").read_text())["wins"] == 1
     invoke(*args, "--resume")
     assert len(list(read_records(out / "episodes.jsonl"))) == 1
