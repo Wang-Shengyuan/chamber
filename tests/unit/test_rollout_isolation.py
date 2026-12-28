@@ -234,6 +234,46 @@ def test_worker_spec_rejects_secrets_in_all_runtime_overlays(tmp_path, secret):
             WorkerSpec.from_task(task, sandbox="local", **overlay)
 
 
+def test_optional_hub_adapter_runtime_vars_survive_while_secrets_stay_blocked():
+    optional_safe = {
+        "ROBOCASA_ASSET_ROOT": "/assets/robocasa",
+        "ROBODOJO_EXTS": "/kit/exts/v2",
+        "ROBODOJO_KIT_ARGS": "--/renderer/multiGpu/enabled=false",
+        "ROBODOJO_SHADER_SEED": "/cache/shaders",
+        "ROBODOJO_SHADER_KEY": "rtx5090-kit51",
+        "RUABENCH_PLANNER_PYTHON": "/opt/ruabench/.venv-planner/bin/python",
+        "RUABENCH_SEED_CACHE_ROOT": "/cache/rua",
+        "RUABENCH_OVERLAY": "/opt/ruabench/overlay",
+        "RUABENCH_KIT_CACHE": "/tmp/rua/kit",
+        "RUABENCH_COMPILER_TMP_ROOT": "/tmp/rua/compiler",
+        "RUABENCH_BUFFER_DIR": "/tmp/rua/buffers",
+        "RUABENCH_TEXTURE_CACHE": "/tmp/rua/textures",
+        "RUABENCH_COLLECTION_STARTUP_TIMEOUT_S": "600",
+        "GENIESIM_KIT_RUNTIME_DIR": "/tmp/genie/kit",
+        "GENIESIM_OMNI_DOCUMENTS_DIR": "/tmp/genie/docs",
+        "AMENT_PREFIX_PATH": "/opt/ros/jazzy",
+        "INSTRUCTMOVE_KIT_ARGS": "--headless",
+        "LIBERO_PRO_DATA": "/assets/libero-pro",
+        "MIND2ACT_KIT_ARGS": "--headless",
+        "ROBOLAB_KIT_ARGS": "--headless",
+        "ROBOWILD_ASSET_ROOT": "/assets/robowild",
+        "ROBOWILD_KIT_ARGS": "--headless",
+        "HF_ENDPOINT": "https://hf-mirror.com",
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0",
+        "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_NVIDIA_CUROBO": "0.0.0",
+    }
+    lookalike_secrets = {
+        "ROBODOJO_API_KEY": MARKER,
+        "RUABENCH_TOKEN": MARKER,
+        "ROBOCASA_SECRET_ROOT": MARKER,
+        "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SECRET": MARKER,
+        "HF_TOKEN": MARKER,
+    }
+    filtered = subprocess_env(optional_safe | lookalike_secrets)
+    assert filtered == optional_safe
+    assert filtered.keys().isdisjoint(lookalike_secrets)
+
+
 def test_dataset_cannot_expand_allowlist(tmp_path, marked):
     suite = make_slider_suite(tmp_path)
     with (suite / "dataset.toml").open("a") as stream:
