@@ -32,7 +32,7 @@ import contextlib
 import dataclasses
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from chamber.gpu.pool import GpuDevice, GpuLease, GpuPool
@@ -52,7 +52,7 @@ from chamber.rollout.protocol import (
     RolloutRequest,
     TopologyMode,
 )
-from chamber.rollout.wire import breaks_world
+from chamber.rollout.wire import WorkerCrashedError, breaks_world
 from chamber.rollout.worker_group import (
     PoolCounters,
     WorkerGroup,
@@ -67,6 +67,39 @@ from chamber.rollout.worker_spec import (
 )
 
 Lifecycle = Literal["warm_reset", "cold_sandbox"]
+
+
+@dataclass
+class BootCircuit:
+    """Stop repeating one failed launch until the next run. A successful boot disables it."""
+
+    min_tasks: int = 1
+    succeeded: bool = False
+    cause: str = ""
+    consecutive: int = 0
+    tasks: set[str] = field(default_factory=set)
+
+    @property
+    def blocked(self) -> bool:
+        return not self.succeeded and self.consecutive >= 3 and len(self.tasks) >= self.min_tasks
+
+    def failed(self, spec: WorkerSpec, worker_id: str, error: Exception) -> None:
+        if self.succeeded or self.blocked:
+            return
+        cause = ""
+        if isinstance(error, WorkerCrashedError):
+            # The worker ID and log path vary on every attempt. A bare EOF without
+            # a diagnostic is insufficient evidence to suppress sibling tasks.
+            cause = error.boot_cause or ""
+            if not cause and self.min_tasks == 1:
+                cause = str(error).removeprefix(f"{worker_id}: ").partition(" (see ")[0]
+            cause = " ".join(cause.replace(worker_id, "<worker>").split())
+        if cause != self.cause:
+            self.cause, self.consecutive = cause, 0
+            self.tasks.clear()
+        if cause:
+            self.consecutive += 1
+            self.tasks.add(spec.task_dir or spec.name)
 
 
 class BootGate:
@@ -237,6 +270,7 @@ class WarmWorldPool:
         self.counters = PoolCounters()
         self.reset_limiter = limiter or ResetLimiter(max_parallel_resets)
         self.boot_gate = boot_gate or BootGate(max_parallel_boots_per_gpu)
+        self.boot_circuits = [BootCircuit()]
         self._prefetch_used = False
         self._idle: asyncio.Queue[WorkerSlot | None] = asyncio.Queue()
         self._live: dict[str, WorkerSlot] = {}
@@ -346,7 +380,16 @@ class WarmWorldPool:
             per_worker_headroom_gb=self.per_worker_headroom_gb,
         )
 
+    def check_boot(self) -> None:
+        for circuit in self.boot_circuits:
+            if circuit.blocked:
+                raise WorkerCrashedError(
+                    f"{self.spec.name}: worker boot skipped after {circuit.consecutive} "
+                    f"identical boot failures: {circuit.cause}"
+                )
+
     async def _boot(self) -> WorkerSlot:
+        self.check_boot()
         return await self.start_worker(*await self._lease())
 
     async def _lease(self) -> tuple[str, GpuLease]:
@@ -363,10 +406,14 @@ class WarmWorldPool:
         """Boot `worker_id` on its held `lease` (released if the boot fails)."""
         self._started = True
         worker = None
+        attempted = False
         try:
             async with self.boot_gate.hold(lease):
                 if self._closed:
                     raise RolloutError("pool is closed")
+                # A concurrent failure can trip the circuit while we wait for the GPU.
+                self.check_boot()
+                attempted = True
                 worker = self.factory(self.spec, lease, worker_id)
                 if self.live:
                     self.live.bind(self, worker, lease)
@@ -377,12 +424,18 @@ class WarmWorldPool:
                 boot = worker.boot_sec or (time.monotonic() - t0)
             group = WorkerGroup.create(worker, lease, self.cold)
         except BaseException as exc:
+            if attempted and isinstance(exc, Exception):
+                self.counters.boot_failures += 1
+                for circuit in self.boot_circuits:
+                    circuit.failed(self.spec, worker_id, exc)
             failed = WorkerGroup(worker) if worker is not None else None
             await _rollback(exc, self._cleanup(failed, lease))
             raise
         slot = group.slots[0]
         self._live[worker_id] = slot
         self.counters.boots += 1
+        for circuit in self.boot_circuits:
+            circuit.succeeded = True
         self.counters.boot_sec_total += boot
         self.counters.boot_secs.append(boot)
         self.counters.peak_live_workers = max(self.counters.peak_live_workers, len(self._live))
@@ -799,8 +852,6 @@ class WarmWorldPool:
             slot = await self._boot()
         except BaseException as exc:
             self.size = max(0, self.size - 1)
-            if booting and isinstance(exc, Exception):
-                self.counters.boot_failures += 1
             viable = any(not s.retired for s in self._live.values())
             if not self._closed and not viable and self._replacing == 1:
                 self._dead = RolloutError(

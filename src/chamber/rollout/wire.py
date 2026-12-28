@@ -21,6 +21,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import struct
@@ -56,6 +57,7 @@ class WorkerCrashedError(RolloutError):
 
     error_kind: ErrorKind = "infra_error"
     applied_steps = 0
+    boot_cause: str | None = None
 
 
 def _valid_progress(steps: Any, lanes: Any) -> bool:
@@ -448,6 +450,65 @@ class _ScalarWireOps:
         return self._verify(await self.call({"op": "verify"}, timeout_s=self.verify_timeout_s))
 
 
+_EXCEPTION = re.compile(r"^[\w.]*(?:Error|Exception|Exit|Interrupt):")
+_DIAGNOSTIC = re.compile(
+    r"error|fatal|failed|missing|cannot|can't|could not|not found|not set|no such|no module|"
+    r"denied|bwrap:|undefined symbol|segmentation fault",
+    re.I,
+)
+_PRIVATE_DIAGNOSTIC = re.compile(
+    r"=|://|[{}]|\bauth\b|authorization|bearer|cookie|password|passwd|credential|secret|token|"
+    r"(?:api|access|private)[_ -]?key|\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]+",
+    re.IGNORECASE,
+)
+
+
+def _boot_diagnostic(log: IO[bytes], start: int, env: Mapping[str, str]) -> str | None:
+    """Inspect only this launch's tail. Prefer the exception over shutdown chatter."""
+    try:
+        # Keep the child's stderr write-only. Don't follow a replacement file
+        # or block on a pipe if the pathname changed during the launch.
+        original = os.fstat(log.fileno())
+        fd = os.open(log.name, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not os.path.samestat(original, os.fstat(fd)):
+                return None
+            offset = max(start, original.st_size - 8192)
+            data = os.pread(fd, 8192, offset)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    if offset > start:
+        data = data.partition(b"\n")[2]  # A partial line can lack its credential label.
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", data.decode(errors="replace"))
+    fallback = None
+    for line in reversed(text.splitlines()):
+        line = " ".join(line.split())
+        if not line or not line.isprintable():
+            continue
+        exception = _EXCEPTION.match(line)
+        if _PRIVATE_DIAGNOSTIC.search(line):
+            if exception:
+                return exception[0] + " [redacted]"
+            continue
+        if not exception and (fallback or not _DIAGNOSTIC.search(line)):
+            continue
+        # A launcher may echo a host credential supplied through its own arguments.
+        if any(
+            value and value in line and _PRIVATE_DIAGNOSTIC.search(name)
+            for name, value in os.environ.items()
+        ):
+            return exception[0] + " [redacted]" if exception else None
+        for value in env.values():
+            if len(value) >= 4:
+                line = line.replace(value, "<env>")
+        if exception:
+            return line[:300]
+        fallback = line[:300]
+    return fallback
+
+
 class SubprocessWorldWorker(_ScalarWireOps):
     """A `WorldWorker` / `BatchedWorldWorker` backed by a `serve_worker` child process.
 
@@ -496,9 +557,11 @@ class SubprocessWorldWorker(_ScalarWireOps):
 
     async def start(self) -> None:
         t0 = time.monotonic()
+        log_start = 0
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             self._log = open(self.log_path, "ab")  # noqa: SIM115 - closed in close()
+            log_start = os.fstat(self._log.fileno()).st_size
         # Direct callers can pass an inherited environment, or mutate it before start.
         # The Linux supervisor must never receive host credentials, even briefly.
         env = subprocess_env(self.env)
@@ -566,10 +629,17 @@ class SubprocessWorldWorker(_ScalarWireOps):
             await self.kill()
             raise
         if not hello or hello.get("op") != "hello":
+            cause = _boot_diagnostic(self._log, log_start, env) if self._log is not None else None
             await self.kill()
-            raise WorkerCrashedError(
-                f"{self.worker_id}: no hello from {self.command[:3]} (see {self.log_path})"
+            # Inline scripts and other command arguments can contain credentials.
+            command = self.command[:3] if self.command[1:2] == ["-m"] else self.command[:1]
+            detail = f": {cause}" if cause else ""
+            error = WorkerCrashedError(
+                f"{self.worker_id}: no hello from {command}{detail} (see {self.log_path})"
             )
+            if cause and not cause.endswith((": [redacted]", ": <env>")):
+                error.boot_cause = cause
+            raise error
         try:
             self.capabilities = WorkerCapabilities.from_dict(hello.get("capabilities", {}))
             self.child_boot_sec = float(hello.get("boot_sec", 0.0))

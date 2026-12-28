@@ -244,6 +244,11 @@ chamber run -d geniesim@4.0 -t g2op_if_pick_block_color --mode eval \
 ```
 
 Other native world harnesses include `-a open-rua` and `-a mini-swe-agent`.
+For an unauthenticated local `-a vlm-tools` endpoint, leave `CHAMBER_POLICY_API_KEY`
+and `OPENAI_API_KEY` unset and omit `--api-key-file`. Chamber sends no authorization
+header in this case. A placeholder such as `dummy` counts as a credential and
+will cause a model reply containing that word to be rejected.
+
 For `-a vlm-tools`, `--provider-concurrency` limits concurrent Responses requests
 only with `--harness-runtime responses` or `--harness-runtime responses-sync`.
 The Chat Completions path uses the worker count to bound concurrent episodes.

@@ -47,6 +47,7 @@ from chamber.rollout.verl_adapter import (
     to_agent_loop_output,
 )
 from chamber.rollout.warm_pool import (
+    MultiTaskWorldPool,
     WarmWorldPool,
     WorkerSpec,
     packing_plan,
@@ -290,7 +291,6 @@ def test_task_worker_reset_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 def test_longest_first_preserves_return_order_and_task_clusters():
     from chamber.rollout.scheduler import execution_order
-    from chamber.rollout.warm_pool import MultiTaskWorldPool
 
     def hint(request):
         return [1, 10, 10, 3][request.seed]
@@ -315,7 +315,6 @@ def test_longest_first_preserves_return_order_and_task_clusters():
 
 def test_group_lpt_keeps_siblings_and_singletons():
     from chamber.rollout.scheduler import execution_order
-    from chamber.rollout.warm_pool import MultiTaskWorldPool
 
     groups = ["short", "long", None, "short", None, "long", "tie", "tie"]
     jobs = [
@@ -650,6 +649,93 @@ def test_codec_roundtrips_arrays_and_bytes() -> None:
     )
 
 
+def test_no_hello_reports_only_the_current_safe_boot_diagnostic(tmp_path) -> None:
+    log = tmp_path / "boot.log"
+    log.write_text("RuntimeError: stale traceback from the previous attempt\n")
+    code = """
+import sys
+print("x" * 20000, file=sys.stderr)
+print("OPENAI_API_KEY=private-key", file=sys.stderr)
+print("Authorization: Bearer private-token", file=sys.stderr)
+print("\\x1b[31mModuleNotFoundError: No module named 'missing_ext'\\x1b[0m", file=sys.stderr)
+print("shutting down", file=sys.stderr)
+print(file=sys.stderr)
+"""
+
+    async def fail(script):
+        worker = SubprocessWorldWorker("boot", [sys.executable, "-c", script], log_path=log)
+        with pytest.raises(WorkerCrashedError, match="no hello from") as caught:
+            await worker.start()
+        assert not worker.alive
+        return str(caught.value)
+
+    message = asyncio.run(fail(code))
+    assert f"(see {log})" in message
+    assert "ModuleNotFoundError: No module named 'missing_ext'" in message
+    assert "private-" not in message and "\x1b" not in message and "stale" not in message
+    assert "shutting down" not in message and "\n" not in message
+    assert "missing_ext" not in asyncio.run(fail("pass"))
+    plain = asyncio.run(fail("import sys; sys.exit('python: No module named helper')"))
+    assert "python: No module named helper" in plain
+    assert "private-key" in log.read_text()  # Keep the operator's original log intact.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "RuntimeError: OPENAI_API_KEY=opaque-key",
+        "RuntimeError: Authorization: Bearer opaque-value",
+        "RuntimeError: https://user:opaque-login@host/path",
+        "RuntimeError: {'PATH': 'opaque-path'}",
+        "RuntimeError: opaque-asset",
+        "RuntimeError: opaque-host",
+    ],
+)
+def test_no_hello_does_not_publish_environment_or_credentials(tmp_path, line, monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "opaque-host")
+    worker = SubprocessWorldWorker(
+        "boot",
+        [sys.executable, "-c", f"import sys; sys.stderr.write({line!r})"],
+        env={"ASSET_DIR": "opaque-asset"},
+        log_path=tmp_path / "boot.log",
+    )
+    with pytest.raises(WorkerCrashedError, match="no hello from") as caught:
+        asyncio.run(worker.start())
+    assert "opaque-" not in str(caught.value) and caught.value.boot_cause is None
+
+
+def test_no_hello_bounds_a_long_diagnostic(tmp_path) -> None:
+    log = tmp_path / "boot.log"
+    worker = SubprocessWorldWorker(
+        "boot",
+        [sys.executable, "-c", "raise RuntimeError('missing extension ' + 'x' * 1000)"],
+        log_path=log,
+    )
+    with pytest.raises(WorkerCrashedError, match="RuntimeError: missing extension") as caught:
+        asyncio.run(worker.start())
+    assert "x" * 300 not in str(caught.value) and str(caught.value).endswith(f"(see {log})")
+
+
+def test_no_hello_ignores_a_replaced_log(tmp_path) -> None:
+    log = tmp_path / "boot.log"
+    script = """
+import os, sys
+from pathlib import Path
+try:
+    os.pread(2, 1, 0)
+except OSError:
+    print("stderr is write-only", file=sys.stderr)
+log = Path(sys.argv[1])
+log.rename(log.with_suffix(".old"))
+log.write_text("RuntimeError: unrelated diagnostic")
+"""
+    worker = SubprocessWorldWorker("boot", [sys.executable, "-c", script, str(log)], log_path=log)
+    with pytest.raises(WorkerCrashedError, match="no hello from") as caught:
+        asyncio.run(worker.start())
+    assert "unrelated" not in str(caught.value) and caught.value.boot_cause is None
+    assert "stderr is write-only" in log.with_suffix(".old").read_text()
+
+
 def test_reset_timeout_only_applies_to_reset_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHAMBER_RESET_TIMEOUT_S", raising=False)
     assert SubprocessWorldWorker("w", [], call_timeout_s=15).reset_timeout_s == 15
@@ -758,6 +844,86 @@ class CrashingWorld(FakeWorld):
 class UnbootableWorld(FakeWorld):
     async def start(self) -> None:
         raise WorkerCrashedError(f"{self.worker_id}: no hello")
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_identical_first_boot_crashes_stop_queued_launches(multi) -> None:
+    attempts = []
+
+    def factory(spec, lease, wid):
+        attempts.append(wid)
+        return UnbootableWorld(wid)
+
+    async def run():
+        spec = WorkerSpec("bad", vram_gb=1)
+        devices = gpu_pool()
+        options = dict(mode="eval", max_parallel_boots_per_gpu=1)
+        pool = (
+            MultiTaskWorldPool([spec], factory, devices, sizes=4, **options)
+            if multi
+            else WarmWorldPool(spec, factory, devices, size=4, **options)
+        )
+        async with pool:
+            results = await asyncio.gather(
+                *(pool.acquire(RolloutRequest("bad", i)) for i in range(20)), return_exceptions=True
+            )
+            assert all(type(e) is WorkerCrashedError and "no hello" in str(e) for e in results)
+            assert sum("boot skipped" in str(e) for e in results) == 17
+            assert pool.summary()["boot_failures"] == len(attempts) == 3
+            assert pool.summary()["boots"] == 0 and not devices.active_leases()
+        assert not devices.active_leases()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_boot_guard_needs_consecutive_matches_and_no_success() -> None:
+    outcomes = iter(["A", "A", "B", "A", "A", None, "A", "A", "A", None])
+
+    def factory(spec, lease, wid):
+        if cause := next(outcomes):
+            raise WorkerCrashedError(f"{wid}: {cause} (see /logs/{wid}.log)")
+        return FakeWorld(wid)
+
+    async def run():
+        pool = MultiTaskWorldPool([WorkerSpec("t")], factory, GpuPool([]), mode="eval")
+        async with pool:
+            for failures in (5, 3):
+                for _ in range(failures):
+                    with pytest.raises(WorkerCrashedError, match="see /logs"):
+                        await pool.acquire("t")
+                slot = await pool.acquire("t")
+                await pool.release(slot)
+        assert pool.summary()["boots"] == 2 and pool.summary()["boot_failures"] == 8
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_dataset_boot_guard_requires_a_shared_diagnosis() -> None:
+    specs = [WorkerSpec(task, boot_group=("suite",)) for task in "abcde"]
+
+    def factory(spec, lease, wid):
+        if spec.name == "e":
+            return FakeWorld(wid)
+        error = WorkerCrashedError(f"{wid}: no hello from worker (see /logs/{wid}.log)")
+        if spec.name == "a":
+            error.boot_cause = "RuntimeError: missing adapter"
+        raise error
+
+    async def run():
+        worlds = MultiTaskWorldPool(specs, factory, GpuPool([]), mode="eval")
+        async with worlds:
+            # A single bad task and three diagnostic-free EOFs are both insufficient
+            # evidence to skip an untried sibling that happens to use this dataset.
+            for task in "aaabcd":
+                with pytest.raises(WorkerCrashedError, match="no hello from"):
+                    await worlds.acquire(task)
+            with pytest.raises(WorkerCrashedError, match="boot skipped"):
+                await worlds.acquire("a")
+            slot = await worlds.acquire("e")
+            await worlds.release(slot)
+        assert worlds.summary()["boots"] == 1 and worlds.summary()["boot_failures"] == 6
+
+    asyncio.run(asyncio.wait_for(run(), 3))
 
 
 def test_crash_plus_failed_replacement_raises_promptly_instead_of_hanging() -> None:

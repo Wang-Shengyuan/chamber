@@ -9,6 +9,7 @@ from typing import Any
 
 CONTEXT_LENGTH_CODES = ("context_length_exceeded", "ContextWindowExceededError")
 KEEPALIVE_S = 2.0
+RAW_BODY_LIMIT = 2000
 #: `post(url, payload, headers, timeout_s) -> (status, body)`; the body is parsed JSON, or
 #: `{"raw": text}` when it is not JSON.
 PostJson = Callable[[str, Mapping[str, Any], Mapping[str, str], float], Awaitable[tuple[int, Any]]]
@@ -187,7 +188,7 @@ def _decode(text: str, retry_after: str | None = None) -> Any:
     try:
         body = json.loads(text) if text else {}
     except json.JSONDecodeError:
-        body = {"raw": text[:2000]}
+        body = {"raw": text[:RAW_BODY_LIMIT]}
     if retry_after and retry_after.isdecimal() and isinstance(body, dict):
         body["retry_after"] = int(retry_after)
     return body

@@ -3,7 +3,8 @@
 import asyncio
 import json
 import time
-from contextlib import nullcontext, suppress
+from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol
 
@@ -15,13 +16,28 @@ from chamber.rollout.geometry import calibrated_cameras, inspect_depth
 from chamber.rollout.policies import images_of, png_data_url
 from chamber.rollout.protocol import PolicyError, reset_metadata
 from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
-from chamber.rollout.transport import post_json
+from chamber.rollout.transport import RAW_BODY_LIMIT, post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
 MAX_IDLE_TURNS = 10
 MAX_DEPTH_PIXELS = 64
 # Reserve a high-detail frame allowance independently of PNG compression.
 IMAGE_TOKEN_RESERVE = 4096
+# Preserve the ToolModelClient interface for injected clients while making the
+# episode limit available during HTTP backoff.
+episode_deadline: ContextVar[float | None] = ContextVar("episode_deadline", default=None)
+
+
+def _unbilled_usage(receipt) -> bool:
+    """Unknown or malformed charges can veto a replay without entering the journal."""
+    pending = [receipt]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif value is not None and value != 0:
+            return False
+    return True
 
 
 @dataclass
@@ -32,6 +48,7 @@ class RequestProgress:
     dispatched: bool = False
     usage: dict[str, int] | None = None
     usage_inconsistent: bool = False
+    unbilled: bool = True
 
     def dispatch(self):
         self.phase = "request"
@@ -39,12 +56,17 @@ class RequestProgress:
 
     def capture_usage(self, payload):
         """Events and retries report snapshots of one turn, not separate charges."""
-        if not isinstance(payload, dict):
-            return
-        for source in (payload, payload.get("error"), payload.get("response")):
+        pending = [payload]
+        while pending:
+            source = pending.pop()
             if not isinstance(source, dict):
                 continue
-            counts, conflict = _parse_usage(source.get("usage"))
+            pending.extend((source.get("error"), source.get("response")))
+            receipt = source.get("usage")
+            if receipt is None:
+                continue
+            self.unbilled &= _unbilled_usage(receipt)
+            counts, conflict = _parse_usage(receipt)
             self.usage_inconsistent |= conflict
             for key, count in counts.items():
                 if self.usage is None:
@@ -154,9 +176,15 @@ class ChatTools:
     timeout: float
     cache_salt: str | None = None
     semaphore: asyncio.Semaphore | None = None
+    max_retries: int = 3
     progress: RequestProgress = field(default_factory=RequestProgress, init=False)
 
     async def turn(self, *, messages, tools, max_tokens):
+        from chamber.rollout.harnesses.responses_client import (
+            _capture_error_usage,
+            request_with_retries,
+        )
+
         body = dict(
             model=self.model,
             messages=messages,
@@ -169,15 +197,21 @@ class ChatTools:
             body["cache_salt"] = self.cache_salt
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         self.progress = RequestProgress()
-        try:
-            async with self.semaphore or nullcontext():
-                self.progress.dispatch()
-                status, raw = await post_json(
-                    self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
-                )
+
+        async def send():
+            status, raw = await post_json(
+                self.base_url.rstrip("/") + "/chat/completions", body, headers, self.timeout
+            )
             self.progress.capture_usage(raw)
-            if status in (408, 504):
-                raise ProviderTimeoutError("Chat request timed out", self.progress)
+            if status in (408, 504) and isinstance(raw, dict) and isinstance(raw.get("raw"), str):
+                _capture_error_usage(raw["raw"].encode(), self.progress)
+                # post_json bounds non-JSON diagnostics. A truncated receipt is unsafe to replay.
+                if len(raw["raw"]) >= RAW_BODY_LIMIT:
+                    raise ProviderTimeoutError("Chat request timed out", self.progress)
+            return status, raw, raw.get("retry_after") if isinstance(raw, dict) else None
+
+        try:
+            status, raw = await request_with_retries(self, send)
             if status != 200:
                 raise PolicyError(f"tool request failed (HTTP {status})")
             if self.api_key and self.api_key in json.dumps(raw, ensure_ascii=False):
@@ -583,9 +617,13 @@ async def _loop(worker, obs, client, episode, cfg, budget):
                 if loop.time() >= deadline:
                     raise TimeoutError
                 start = time.monotonic()
-                turn = await client.turn(
-                    messages=list(history), tools=schemas, max_tokens=max_tokens
-                )
+                token = episode_deadline.set(deadline)
+                try:
+                    turn = await client.turn(
+                        messages=list(history), tools=schemas, max_tokens=max_tokens
+                    )
+                finally:
+                    episode_deadline.reset(token)
         except BaseException as exc:
             # asyncio.timeout_at wraps the annotated cancellation in TimeoutError.
             receipt = exc.__cause__ if isinstance(exc, TimeoutError) and exc.__cause__ else exc

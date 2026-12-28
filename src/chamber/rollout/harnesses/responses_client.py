@@ -21,11 +21,13 @@ from chamber.rollout.harnesses.vlm_tools import (
     RequestProgress,
     ToolCall,
     ToolTurnResponse,
+    episode_deadline,
     validated_usage,
 )
 from chamber.rollout.protocol import PolicyError
 
-_RETRYABLE_STATUSES = {429, 502, 503}
+_HTTP_TIMEOUTS = {408, 504}
+_RETRYABLE_STATUSES = {429, 502, 503} | _HTTP_TIMEOUTS
 _MODEL_ALIASES = {"k3.2-flash": "kimi-k3.2-flash"}
 
 
@@ -132,11 +134,17 @@ def _capture_error_usage(payload: bytes, progress: RequestProgress) -> None:
                 chunk = "\n".join(data).strip()
                 data.clear()
                 if chunk and chunk != "[DONE]":
-                    with suppress(ValueError, RecursionError):
+                    try:
                         progress.capture_usage(json.loads(chunk))
+                    except (ValueError, RecursionError):
+                        if '"usage"' in chunk:
+                            progress.unbilled = False
         elif line.startswith("data:"):
             value = line[5:]
             data.append(value[1:] if value.startswith(" ") else value)
+        elif '"usage"' in line:
+            # A malformed JSON receipt is not evidence of a free request.
+            progress.unbilled = False
 
 
 def _model_matches(requested: str, returned: str) -> bool:
@@ -200,6 +208,59 @@ def _retry_delay(header, attempt):
         except (TypeError, ValueError, OverflowError):
             delay = 2**attempt
     return min(30.0, max(0.0, delay))
+
+
+async def request_with_retries(client, send, *, retryable=_HTTP_TIMEOUTS):
+    """Retry only complete, unbilled HTTP errors.
+
+    Each send captures usage and returns (status, result, Retry-After). A transport
+    or stream failure escapes immediately, as it may have consumed a partial turn.
+    """
+    progress = client.progress
+    loop = asyncio.get_running_loop()
+    deadline = episode_deadline.get()
+    status = None
+    try:
+        async with asyncio.timeout_at(deadline) as budget:
+            for attempt in range(client.max_retries + 1):
+                progress.phase = "queue"
+                async with client.semaphore or nullcontext():
+                    # Initial queue time belongs to the episode. Retries, including
+                    # backoff and requeueing, share the first dispatch's timeout.
+                    now = loop.time()
+                    if not attempt:
+                        limit = now + client.timeout
+                        deadline = min(limit, deadline) if deadline is not None else limit
+                        budget.reschedule(deadline)
+                    if now >= deadline:
+                        raise TimeoutError
+                    progress.dispatch()
+                    status, result, retry_after = await send()
+                if (
+                    status not in retryable
+                    or attempt == client.max_retries
+                    or not progress.unbilled
+                ):
+                    if status in _HTTP_TIMEOUTS:
+                        raise ProviderTimeoutError(
+                            f"Provider request timed out (HTTP {status})", progress
+                        )
+                    return status, result
+                progress.usage = None
+                progress.usage_inconsistent = False
+                progress.phase = "backoff"
+                delay = _retry_delay(retry_after, attempt)
+                if loop.time() + delay >= deadline:
+                    raise TimeoutError
+                await asyncio.sleep(delay)
+    except TimeoutError:
+        raise ProviderTimeoutError("Provider request timed out", progress) from None
+    except asyncio.CancelledError:
+        # A gateway timeout was already received. Keep that classification
+        # if its retry is interrupted, but preserve ordinary cancellation.
+        if status not in _HTTP_TIMEOUTS:
+            raise
+        raise ProviderTimeoutError("Provider retry interrupted", progress) from None
 
 
 @dataclass
@@ -295,33 +356,23 @@ class ResponsesTools:
 
     async def _request(self, body):
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        for attempt in range(self.max_retries + 1):
-            self.progress.phase = "queue"
-            async with self.semaphore or nullcontext(), asyncio.timeout(self.timeout):
-                self.progress.dispatch()
-                async with self._client.stream(
-                    "POST", self.base_url.rstrip("/") + "/responses", json=body, headers=headers
-                ) as response:
-                    status = response.status_code
-                    if status == 200:
-                        # Once a response starts, never replay a partial turn.
-                        if self.stream:
-                            return await _stream(response, self.progress)
-                        result = json.loads(await response.aread())
-                        self.progress.capture_usage(result)
-                        return result
+
+        async def send():
+            async with self._client.stream(
+                "POST", self.base_url.rstrip("/") + "/responses", json=body, headers=headers
+            ) as response:
+                if response.status_code != 200:
                     # Keep the status even for non-JSON or SSE gateway error responses.
                     _capture_error_usage(await response.aread(), self.progress)
-                    if status in (408, 504):
-                        raise ProviderTimeoutError("Responses request timed out", self.progress)
-                    if (
-                        status not in _RETRYABLE_STATUSES
-                        or attempt == self.max_retries
-                        or any((self.progress.usage or {}).values())
-                    ):
-                        raise PolicyError(f"Responses request failed (HTTP {status})")
-                    delay = _retry_delay(response.headers.get("Retry-After"), attempt)
-            self.progress.usage = None
-            self.progress.usage_inconsistent = False
-            self.progress.phase = "backoff"
-            await asyncio.sleep(delay)
+                    return response.status_code, None, response.headers.get("Retry-After")
+                if self.stream:
+                    result = await _stream(response, self.progress)
+                else:
+                    result = json.loads(await response.aread())
+                    self.progress.capture_usage(result)
+                return 200, result, None
+
+        status, result = await request_with_retries(self, send, retryable=_RETRYABLE_STATUSES)
+        if status != 200:
+            raise PolicyError(f"Responses request failed (HTTP {status})")
+        return result

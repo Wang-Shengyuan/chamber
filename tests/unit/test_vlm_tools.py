@@ -545,6 +545,38 @@ def test_chat_transport_and_malformed_retry(monkeypatch):
     assert ep.rejected_actions == 1 and ep.sim_steps == 0 and ep.completion_tokens == 14
 
 
+@pytest.mark.parametrize("status", [408, 504])
+@pytest.mark.parametrize("outcome", ["success", "billed", "billed_sse", "exhausted"])
+def test_chat_gateway_retries_only_unbilled_errors(monkeypatch, status, outcome):
+    usage = {"completion_tokens": 7}
+    error = {"error": {"usage": usage}}
+    if outcome == "billed_sse":
+        error = {"raw": f"data: {json.dumps(error)}\n\n"}
+    first = (status, {"usage": {"total_tokens": 0}, "retry_after": 0})
+    second = {
+        "success": (200, {"choices": [{"message": {"content": "dummy"}}]}),
+        "billed": (status, error),
+        "billed_sse": (status, error),
+        "exhausted": first,
+    }[outcome]
+    post = AsyncMock(side_effect=[first, second])
+    monkeypatch.setattr(vlm_tools, "post_json", post)
+    client = vlm_tools.ChatTools(
+        "http://localhost/v1", None, "offline", 0, 5, max_retries=1 if outcome == "exhausted" else 3
+    )
+    turn = client.turn(messages=[], tools=[], max_tokens=20)
+    if outcome == "success":
+        reply = asyncio.run(turn)
+        assert reply.text == "dummy" and reply.usage == {}
+    else:
+        with pytest.raises(vlm_tools.ProviderTimeoutError) as caught:
+            asyncio.run(turn)
+        assert caught.value.request_dispatched and caught.value.timeout_phase == "request"
+        if outcome.startswith("billed"):
+            assert caught.value.usage == {"output_tokens": 7}
+    assert post.await_count == 2 and post.await_args_list[0] == post.await_args_list[1]
+
+
 def _scripted(worker, *turns, **settings):
     client = AsyncMock()
     client.turn.side_effect = [ToolTurnResponse(calls, text="Thinking") for calls in turns]

@@ -19,12 +19,16 @@ from chamber.rollout.harnesses.responses_client import (
     _verify,
     resolve_api_key,
 )
-from chamber.rollout.harnesses.vlm_tools import ProviderTimeoutError, run_vlm_tools_episode
+from chamber.rollout.harnesses.vlm_tools import (
+    ChatTools,
+    ProviderTimeoutError,
+    run_vlm_tools_episode,
+)
 from chamber.rollout.protocol import PolicyError, RolloutRequest
 from chamber.rollout.transport import JsonHttp
 from chamber.scoring import read_records, score_runs
 from tests.unit.test_scoring import dataset, invoke
-from tests.unit.test_vlm_tools import Worker
+from tests.unit.test_vlm_tools import Worker, _tool_suite
 
 MODEL = "offline"
 TOOLS = [{"type": "function", "function": {"name": "wait_steps", "parameters": {}}}]
@@ -562,7 +566,7 @@ def test_json_http_enforces_total_deadline_across_phases():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("status", [429, 502, 503])
+@pytest.mark.parametrize("status", [408, 429, 502, 503, 504])
 def test_unbilled_transient_http_errors_retry_before_streaming(status):
     requests = []
 
@@ -588,7 +592,7 @@ def test_unbilled_transient_http_errors_retry_before_streaming(status):
     assert requests == [requests[0]] * 4
 
 
-@pytest.mark.parametrize("status", [429, 502, 503])
+@pytest.mark.parametrize("status", [408, 429, 502, 503, 504])
 def test_zero_usage_retry_never_leaks_into_usageless_success(status):
     requests = []
 
@@ -612,7 +616,7 @@ def test_zero_usage_retry_never_leaks_into_usageless_success(status):
     assert len(requests) == 2
 
 
-@pytest.mark.parametrize("status", [429, 502, 503])
+@pytest.mark.parametrize("status", [408, 429, 502, 503, 504])
 def test_billed_transient_http_errors_never_retry(status):
     requests = []
 
@@ -628,6 +632,9 @@ def test_billed_transient_http_errors_never_retry(status):
                 with patch("asyncio.sleep") as sleep, pytest.raises(PolicyError) as caught:
                     await client.turn(messages=[], tools=TOOLS)
                 sleep.assert_not_awaited()
+                if status in (408, 504):
+                    assert type(caught.value) is ProviderTimeoutError
+                    assert caught.value.timeout_phase == "request"
                 assert caught.value.request_dispatched is True
                 assert caught.value.usage == {"input_tokens": 18000}
             finally:
@@ -637,7 +644,7 @@ def test_billed_transient_http_errors_never_retry(status):
     assert len(requests) == 1
 
 
-@pytest.mark.parametrize("status", [429, 502, 503])
+@pytest.mark.parametrize("status", [408, 429, 502, 503, 504])
 @pytest.mark.parametrize("style", ["single", "multiline", "bom", "unicode_ls"])
 def test_billed_sse_transient_http_errors_never_retry(status, style):
     requests = []
@@ -681,7 +688,43 @@ def test_billed_sse_transient_http_errors_never_retry(status, style):
 
 
 @pytest.mark.parametrize(
-    "status,attempts", [(400, 1), (401, 1), (408, 1), (500, 1), (503, 4), (504, 1)]
+    "body",
+    [
+        '{"response":{"usage":{"total_tokens":"12"}}}',
+        '{"usage":{"extra":{"billed_tokens":7}}}',
+        '{"usage":{"total_tokens":12',
+        'data: {"error":{"usage":{"input_tokens":12}\n\n',
+        "x" * 2200 + '\ndata: {"usage":{"total_tokens":"12"}}\n\n',
+    ],
+    ids=["string", "extra", "partial-json", "partial-sse", "long-sse"],
+)
+@pytest.mark.parametrize("runtime", ["chat", "responses"])
+def test_ambiguous_gateway_charges_veto_retry_without_inventing_usage(body, runtime):
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        return web.Response(text=body, status=504, headers={"Retry-After": "0"})
+
+    async def run():
+        async with server(handler) as url:
+            with pytest.raises(ProviderTimeoutError) as caught:
+                await run_vlm_tools_episode(
+                    Worker(),
+                    RolloutRequest("task", 0),
+                    cfg=EpisodeConfig(harness="vlm-tools", harness_runtime=runtime),
+                    base_url=url,
+                    model=MODEL,
+                )
+        assert caught.value.token_usage == {} and caught.value.turns == 0
+
+    asyncio.run(run())
+    assert calls == 1
+
+
+@pytest.mark.parametrize(
+    "status,attempts", [(400, 1), (401, 1), (408, 4), (500, 1), (503, 4), (504, 4)]
 )
 def test_http_retry_limit(status, attempts):
     requests = 0
@@ -700,11 +743,73 @@ def test_http_retry_limit(status, attempts):
                 assert type(caught.value) is (
                     ProviderTimeoutError if status in (408, 504) else PolicyError
                 )
+                if status in (408, 504):
+                    assert caught.value.timeout_phase == "request"
+                    assert caught.value.request_dispatched is True
             finally:
                 await client.close()
 
     asyncio.run(run())
     assert requests == attempts
+
+
+@pytest.mark.parametrize("budget", ["request", "episode"])
+def test_gateway_backoff_must_fit_remaining_budget(budget):
+    async def run():
+        sem = asyncio.Semaphore(1)
+        timeout = 1 if budget == "request" else 60
+        client = ResponsesTools("http://localhost/v1", None, MODEL, timeout=timeout, semaphore=sem)
+        cfg = EpisodeConfig(harness="vlm-tools", episode_timeout_s=1 if budget == "episode" else 60)
+        reply = httpx.Response(
+            504, headers={"Retry-After": "20"}, json={"usage": {"total_tokens": 0}}
+        )
+        with (
+            patch.object(client._client, "send", return_value=reply) as send,
+            patch("asyncio.sleep") as sleep,
+            pytest.raises(ProviderTimeoutError) as caught,
+        ):
+            await run_vlm_tools_episode(Worker(), RolloutRequest("t", 0), client=client, cfg=cfg)
+        sleep.assert_not_awaited()
+        send.assert_awaited_once()
+        assert not sem.locked()
+        assert caught.value.request_dispatched and caught.value.timeout_phase == "backoff"
+        assert caught.value.turns == 0 and caught.value.token_usage == {}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("phase", ["backoff", "queue", "request"])
+def test_cancelled_gateway_retry_reports_actual_phase(phase):
+    async def run():
+        sem = asyncio.Semaphore(1)
+        client = ResponsesTools("http://localhost/v1", None, MODEL, semaphore=sem)
+        waiting = asyncio.Event()
+
+        async def send(request, **kwargs):
+            if client.progress.dispatched and waiting.is_set():
+                await asyncio.Future()
+            return httpx.Response(408, headers={"Retry-After": "0"})
+
+        async def backoff(delay):
+            assert not sem.locked()
+            if phase == "queue":
+                await sem.acquire()
+            waiting.set()
+            if phase == "backoff":
+                await asyncio.Future()
+
+        try:
+            with patch.object(client._client, "send", send), patch("asyncio.sleep", backoff):
+                pending = asyncio.create_task(client.turn(messages=[], tools=TOOLS))
+                await asyncio.wait_for(waiting.wait(), 2)
+                pending.cancel()
+                with pytest.raises(ProviderTimeoutError) as caught:
+                    await pending
+            assert caught.value.request_dispatched and caught.value.timeout_phase == phase
+        finally:
+            await client.close()
+
+    asyncio.run(run())
 
 
 def test_sync_limits_and_rate_limit():
@@ -783,22 +888,84 @@ def test_key_precedence(monkeypatch):
         assert resolve_api_key("virtual") == "file-value"
 
 
-def test_cli_retry_resume_and_secrecy(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("runtime", ["chat", "responses", "responses-sync"])
+def test_cli_unauthenticated_loopback_accepts_dummy(tmp_path, monkeypatch, runtime):
+    monkeypatch.delenv("CHAMBER_POLICY_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert resolve_api_key() is None
+    suite = _tool_suite(tmp_path)
+    out = tmp_path / "out"
+    headers = []
+
+    async def handler(request):
+        headers.append(request.headers.get("Authorization"))
+        finish = dict(CALL, name="finish", arguments="{}")
+        if runtime == "chat":
+            msg = dict(content="a dummy object", tool_calls=[dict(id="one", function=finish)])
+            return web.json_response(dict(choices=[dict(message=msg)]))
+        text = dict(type="message", content=[dict(type="output_text", text="a dummy object")])
+        if runtime == "responses":
+            return await sse(request, [text, finish])
+        return web.json_response(dict(model=MODEL, status="completed", output=[text, finish]))
+
+    async def run():
+        async with server(handler) as url:
+            monkeypatch.setenv("OPENAI_BASE_URL", url)
+            await asyncio.to_thread(
+                invoke, "run", "-p", suite / "slide-a", "--env", "local", "-a", "vlm-tools",
+                "--out", out, "--model", MODEL, "--harness-runtime", runtime,
+            )  # fmt: skip
+
+    asyncio.run(run())
+    (row,) = read_records(out / "episodes.jsonl")
+    assert row["status"] == "ok" and row["turns"] == 1
+    assert headers == [None]
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
+@pytest.mark.parametrize("api_key", [None, "", "dummy", "test-credential"])
+@pytest.mark.parametrize("chat", [False, True])
+def test_loopback_key_and_output_guard(host, api_key, chat):
+    auth = []
+    text = "dummy object" if not api_key else f"echo {api_key}"
+
+    async def send(self, request, **kwargs):
+        auth.append(request.headers.get("Authorization"))
+        if chat:
+            return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+        item = dict(type="message", content=[dict(type="output_text", text=text)])
+        return httpx.Response(200, json=dict(model=MODEL, status="completed", output=[item]))
+
+    async def run():
+        url = f"http://{host}:28884/pool/v1"
+        client = (
+            ChatTools(url, api_key, MODEL, 0, 5)
+            if chat
+            else ResponsesTools(url, api_key, MODEL, stream=False)
+        )
+        with patch.object(httpx.AsyncClient, "send", send):
+            try:
+                turn = client.turn(messages=[], tools=TOOLS, max_tokens=64)
+                if api_key:
+                    with pytest.raises(PolicyError, match="Credentials detected") as caught:
+                        await turn
+                    assert api_key not in str(caught.value) + repr(client)
+                else:
+                    assert (await turn).text == text
+            finally:
+                if not chat:
+                    await client.close()
+
+    asyncio.run(run())
+    # A pooled Responses client also posts a session release on close.
+    assert auth == [f"Bearer {api_key}" if api_key else None] * (1 if chat else 2)
+
+
+@pytest.mark.parametrize("status,error_type", [(429, "PolicyError"), (504, "ProviderTimeoutError")])
+def test_cli_retry_resume_and_secrecy(tmp_path, monkeypatch, caplog, status, error_type):
     sentinel = "synthetic-test-value"
     monkeypatch.setenv("CHAMBER_POLICY_API_KEY", sentinel)
-    suite = dataset(tmp_path)
-    with (suite / "adapter.py").open("a") as stream:
-        stream.write("""
-class ToolSlider(Slider):
-    def action_space_info(self):
-        return dict(super().action_space_info(), robot_spec={"arms":{"arm":{}}})
-
-    def tool_capabilities(self):
-        return ["move_eef","wait_steps"]
-
-def make_world(**kwargs):
-    return ToolSlider(**kwargs)
-""")
+    suite = _tool_suite(tmp_path)
     out = tmp_path / "out"
     calls = 0
 
@@ -809,7 +976,7 @@ def make_world(**kwargs):
         body = await request.json()
         assert not body["stream"] and body["reasoning"]["effort"] == "high"
         if calls <= 4:
-            return web.Response(status=429, text=sentinel, headers={"Retry-After": "0"})
+            return web.Response(status=status, text=sentinel, headers={"Retry-After": "0"})
         return web.json_response(
             dict(
                 model=MODEL, status="completed", output=[dict(CALL, name="finish", arguments="{}")]
@@ -839,10 +1006,15 @@ def make_world(**kwargs):
             )
             await asyncio.to_thread(invoke, *args)
             (first,) = read_records(out / "episodes.jsonl")
-            assert calls == 4 and first["status"] == "error" and "429" in first["error"]
-            assert first["error_type"] == "PolicyError"
+            assert calls == 4 and first["status"] == "error"
+            assert first["error_type"] == error_type
+            assert first["request_dispatched"] and first["turns"] == 0
+            if status == 504:
+                assert first["stop_reason"] == "timeout" and first["timeout_phase"] == "request"
+            else:
+                assert "429" in first["error"]
             await asyncio.to_thread(
-                invoke, *args, "--resume", "-f", "PolicyError", "--request-timeout", "1800"
+                invoke, *args, "--resume", "-f", error_type, "--request-timeout", "1800"
             )
 
     asyncio.run(run())

@@ -29,6 +29,60 @@ def _invoke(*args: str):
     return runner.invoke(app, [str(a) for a in args])
 
 
+@pytest.mark.parametrize("agent", ["random", "vlm-tools"])
+def test_boot_circuit_keeps_checkpoint_complete_and_resumable(tmp_path, monkeypatch, agent):
+    from chamber.rollout.harnesses.vlm_tools import ChatTools, ToolCall, ToolTurnResponse
+    from chamber.scoring import read_records
+    from tests.unit.test_native_adapter import write_native_task
+    from tests.unit.test_scoring import dataset, invoke
+    from tests.unit.test_vlm_tools import _tool_suite
+
+    async def finish(self, **kwargs):
+        return ToolTurnResponse([ToolCall("end", "finish", {})])
+
+    monkeypatch.setattr(ChatTools, "turn", finish)
+    monkeypatch.delenv("ROBODOJO_EXTS", raising=False)
+    suite = _tool_suite(tmp_path)
+    adapter = suite / "adapter.py"
+    other = dataset(tmp_path, "different-suite")
+    (other / "adapter.py").write_text(adapter.read_text())
+    adapter.write_text(
+        'import os\nif not os.getenv("ROBODOJO_EXTS"):\n'
+        '    raise RuntimeError("missing simulator extension")\n' + adapter.read_text()
+    )
+    tasks = [suite / "slide-a", suite / "slide-b"]
+    for i in range(4):
+        tasks.append(write_native_task(suite, f"extra-{i}", 'adapter = "../adapter.py:make_world"'))
+    out = tmp_path / "run"
+    args = (
+        "run", "--env", "local", "--workers", "1", "--out", out,
+        "-a", agent, "--policy-url", "http://localhost/v1",
+        *[arg for path in [*tasks, other / "slide-a"] for arg in ("-p", path)],
+    )  # fmt: skip
+    result = invoke(*args)
+    pool = (
+        result["world"]["pool"]
+        if agent == "vlm-tools"
+        else result["stats"]["extra"]["rollout"]["worlds"]
+    )
+    assert pool["boots"] == 1 and pool["boot_failures"] == 3
+    journal = out / "episodes.jsonl"
+    rows = list(read_records(journal))
+    assert len(rows) == result["coverage"]["planned"] == len(tasks) + 1
+    assert result["coverage"]["missing"] == 0 and result["coverage"]["completed"] == 1
+    errors = [r for r in rows if r["status"] == "error"]
+    assert {Path(r["task_path"]) for r in errors} == set(tasks)
+    assert all(r["error_type"] == "WorkerCrashedError" and r["reward"] == 0 for r in errors)
+    assert all("RuntimeError: missing simulator extension" in r["error"] for r in errors)
+    assert sum("no hello from" in r["error"] for r in errors) == 3
+    assert sum("boot skipped" in r["error"] for r in errors) == 3
+    monkeypatch.setenv("ROBODOJO_EXTS", "available")
+    resumed = invoke(*args, "--resume", "-f", "WorkerCrashedError")
+    retries = list(read_records(journal))[len(rows) :]
+    assert len(retries) == len(tasks) and all(r["attempt_index"] == 1 for r in retries)
+    assert resumed["coverage"]["completed"] == len(rows)
+
+
 def test_plan_mode_is_unchanged_without_run_flags(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("CHAMBER_CACHE_DIR", str(tmp_path))
     result = _invoke("rollout", "-p", PUSH, "--gpu-vram-gb", "24", "--gpus", "2")

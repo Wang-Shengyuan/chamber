@@ -52,6 +52,8 @@ class WorkerSpec:
     world_python: str | None = None
     native: bool = False
     prepend_path: Mapping[str, list[str]] = field(default_factory=dict)
+    # Dataset and adapter identity, independent of per-task instructions and seeds.
+    boot_group: tuple[str, ...] | None = None
 
     @classmethod
     def from_task(
@@ -208,6 +210,7 @@ class WorkerSpec:
                 "env": env,
                 "cwd": "/",
                 "sandbox": launch.sandbox,
+                "boot_group": (str(task.source.root),),
             }
             if "env" in overrides:
                 overrides["env"] = {**env, **overrides["env"]}
@@ -231,6 +234,7 @@ class WorkerSpec:
         overrides: Mapping[str, Any],
     ) -> "WorkerSpec":
         """A native adapter task's recipe (`chamber.rollout.adapters.task`)."""
+        from chamber.rollout.adapters import adapter_file
         from chamber.rollout.adapters.task import (
             BOUND_KEYS,
             NATIVE_ENGINE,
@@ -266,12 +270,21 @@ class WorkerSpec:
         env = {**task.runtime.get("env", {}), **launch.env}
         if launch.sandbox in ("local", "bwrap") and "env" in overrides:
             overrides["env"] = {**env, **overrides["env"]}
+        ref = adapter or task.meta.world.adapter
+        path = adapter_file(ref, task_dir, task.source.root, allow_module=adapter is not None)
+        deps = task.meta.world.deps
         fields: dict[str, Any] = {
             "name": name or task_dir.name,
             "command": launch.command,
             "env": env,
             "cwd": "/",
             "native": True,
+            "boot_group": (
+                str(task.source.root),
+                str(path or ref),
+                ref.rpartition(":")[2],
+                str(deps.docker_image if deps else ""),
+            ),
             "vram_gb": res.vram_gb + cost * (num_envs - 1),
             "num_envs": num_envs,
             "max_envs": task.runtime.get("max_envs", 1),

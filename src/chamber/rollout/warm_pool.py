@@ -25,6 +25,7 @@ from chamber.rollout.protocol import (
 )
 from chamber.rollout.single_pool import (
     MIN_PROBE_VRAM_GB,
+    BootCircuit,
     BootGate,
     Lifecycle,
     VramCalibration,
@@ -88,6 +89,7 @@ class MultiTaskWorldPool:
         self.pools: dict[str, WarmWorldPool] = {}
         self.reset_limiter = ResetLimiter(max_parallel_resets)
         boot_gate = BootGate(max_parallel_boots_per_gpu)
+        boot_circuits = {}
         self.prefetch_queue = PrefetchQueue(self.drain_intents)
         for spec in specs:
             key = task_key(spec.task_dir or spec.name)
@@ -134,6 +136,19 @@ class MultiTaskWorldPool:
                 live=live,
                 prefetch_queue=self.prefetch_queue,
             )
+            if spec.boot_group:
+                # Share evidence only across the same dataset and runtime. A single
+                # broken task must not prevent a sibling's first launch.
+                launch = (
+                    spec.boot_group,
+                    spec.engine,
+                    spec.sandbox,
+                    spec.world_python,
+                    spec.command[:1],
+                    tuple(sorted(spec.env.items())),
+                )
+                circuit = boot_circuits.setdefault(launch, BootCircuit(min_tasks=2))
+                self.pools[key].boot_circuits.append(circuit)
         lifecycles = {pool.lifecycle for pool in self.pools.values()}
         self.lifecycle = lifecycles.pop() if len(lifecycles) == 1 else "mixed"
         if max_resident_workers is not None and max_resident_workers < 1:
@@ -534,6 +549,8 @@ class MultiTaskWorldPool:
                     pool = self.pool_for(task)
                     if pool.cold or self._resident[pool] >= min(count, pool.size):
                         continue
+                    if any(c.blocked for c in pool.boot_circuits):
+                        continue
                     probe = (
                         await self.live.available(pool)
                         if self.live
@@ -602,6 +619,7 @@ class MultiTaskWorldPool:
                 async with self._admission:
                     if self._closed:
                         raise RolloutError("pool is closed")
+                    pool.check_boot()
                     self._changed.clear()
                     if self._warming and not any(owner is pool for owner, _ in self._idle.values()):
                         for job in list(self._warming):
@@ -691,14 +709,12 @@ class MultiTaskWorldPool:
         try:
             slot = await pool.start_worker(worker_id, lease)
             slot.checkout_boot_ms = (time.monotonic() - started) * 1000
-        except BaseException as exc:
+        except BaseException:
             self._resident[pool] -= 1
             self._changed.set()
             # Cancellation before start_worker takes ownership leaves both leases held.
             if self.live and self.live.rollback_unbound(lease):
                 await self.gpu_pool.release(lease)
-            if isinstance(exc, Exception):
-                pool.counters.boot_failures += 1
             raise
         finally:
             self._booting -= 1
