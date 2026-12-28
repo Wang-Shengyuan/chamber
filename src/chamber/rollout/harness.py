@@ -70,6 +70,7 @@ from chamber.rollout.episode import (
 )
 from chamber.rollout.protocol import PolicyError, RolloutRequest, VerifyResult
 from chamber.rollout.session_bridge import WarmWorldBridge, agent_options, install_client
+from chamber.rollout.task_worker import verdict_from_rewards
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError
 
 HARNESS_NAME = "mini-swe-agent"
@@ -1051,27 +1052,16 @@ def build_agent_env(launch: Any, workspace: Path) -> dict[str, str]:
     return env
 
 
-def verdict_from_rewards(rewards: Mapping[str, float]) -> VerifyResult:
-    """The episode verdict of a `reward.json` (as `task_worker` grades world episodes)."""
-    from chamber.runtime.verify_runner import FULL, SUCCESS
-
-    success = rewards.get(SUCCESS)
-    reward = success if success is not None else sum(rewards.values()) / max(len(rewards), 1)
-    return VerifyResult(
-        reward=float(reward),
-        success=bool(success is not None and success >= FULL),
-        breakdown={k: float(v) for k, v in rewards.items()},
-    )
-
-
-async def grade_build(launch: Any, output_dir: Path, *, timeout_s: float | None = None) -> Any:
+async def grade_build(
+    launch: Any, output_dir: Path, *, timeout_s: float | None = None
+) -> VerifyResult:
     """Grade a finished build episode's deliverables with `chamber.runtime.verify_runner`.
 
     Runs `python -m chamber.runtime.verify_runner` (the same `grade()` as every Harbor
     trial) in the engine interpreter (`chamber.rollout.launch.engine_python`), in a fresh
     grading dir made only now that the agent is gone: a copy of the deliverables, a
-    pristine copy of the inputs and the verifier dir. A grader that fails, times out or
-    writes no `reward.json` scores every reward key 0.0."""
+    pristine copy of the inputs and the verifier dir. Require a clean exit, a valid
+    verifier status and complete, finite rewards."""
     from chamber.rollout.launch import chamber_pythonpath, engine_python
 
     root = Path(tempfile.mkdtemp(prefix="chamber-grade-")).resolve()
@@ -1107,20 +1097,34 @@ async def grade_build(launch: Any, output_dir: Path, *, timeout_s: float | None 
             start_new_session=True,
         )
         try:
-            await asyncio.wait_for(proc.wait(), timeout_s or launch.verify_timeout_s)
+            timeout = launch.verify_timeout_s if timeout_s is None else timeout_s
+            code = await asyncio.wait_for(proc.wait(), timeout)
         except TimeoutError:
-            pass
+            return VerifyResult.invalid("VerifierTimeoutError", launch.reward_keys)
         finally:
             if proc.returncode is None:
                 _kill_group(proc)
                 with contextlib.suppress(BaseException):
                     await asyncio.shield(proc.wait())
+        if code != 0:
+            return VerifyResult.invalid("VerifierExitError", launch.reward_keys)
         try:
             raw = json.loads(reward_path.read_text())
-            rewards = {k: float(raw.get(k, 0.0)) for k in launch.reward_keys}
-        except (OSError, ValueError, TypeError, AttributeError):
-            rewards = dict.fromkeys(launch.reward_keys, 0.0)
-        return verdict_from_rewards(rewards)
+            details = json.loads((reward_path.parent / "details.json").read_text())
+        except ValueError as exc:
+            return VerifyResult.invalid(type(exc).__name__, launch.reward_keys)
+        if (
+            not isinstance(details, dict)
+            or details.get("status") != "ok"
+            or details.get("reward_valid") is not True
+        ):
+            error = details.get("error_type") if isinstance(details, dict) else None
+            return VerifyResult.invalid(error or "InvalidRewardError", launch.reward_keys)
+        verdict = verdict_from_rewards(raw, launch.reward_keys)
+        verdict.trainable &= details.get("trainable") is True
+        return verdict
+    except OSError as exc:
+        return VerifyResult.invalid(type(exc).__name__, launch.reward_keys)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

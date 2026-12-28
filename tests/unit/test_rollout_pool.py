@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from chamber.gpu.pool import GpuDevice, GpuLease, GpuPool
+from chamber.rollout.adapters.worker import AdapterHandler
 from chamber.rollout.protocol import (
     GrpoGroupRequest,
     ModeViolationError,
@@ -44,7 +45,9 @@ from chamber.rollout.verl_adapter import (
     ChamberVerlAgentLoop,
     GrpoStepRunner,
     compute_grpo_advantages,
+    compute_turn_advantages,
     to_agent_loop_output,
+    verl_records,
 )
 from chamber.rollout.warm_pool import (
     MultiTaskWorldPool,
@@ -548,6 +551,71 @@ def test_vectorized_workers_run_lockstep_through_the_same_pool() -> None:
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("lanes", [[None], [None, None, None], [1, 0], [0, 0], [0, None]])
+def test_batch_verification_rejects_ambiguous_or_misaligned_results(lanes):
+    class BadBatch(FakeVectorWorld):
+        async def verify_batch(self):
+            return [VerifyResult(1, True, lane=lane) for lane in lanes]
+
+    async def run():
+        pool = make_pool(size=1, factory=lambda spec, lease, wid: BadBatch(wid, num_envs=2))
+        async with AsyncRolloutPool(pool, FakePolicy(), max_turns=1) as rollout:
+            return await rollout.run(GrpoGroupRequest("t", 0, 2).expand())
+
+    results = asyncio.run(run())
+    assert len(results) == 2
+    assert all(t.error and t.error_kind and not t.success for t in results)
+    assert all(not t.reward_valid and not t.trainable for t in results)
+    assert not GrpoStepRunner.build_batch([results]).samples
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"valid": False},
+        {"info": {"valid": False}},
+        {"native_scores": {"valid": False}},
+        {"progress": float("nan")},
+        {"progress": float("inf")},
+    ],
+)
+def test_invalid_native_lane_does_not_discard_or_bias_its_peer(bad):
+    adapter = SimpleNamespace(
+        reset_batch=lambda seeds, options: [{}, {}],
+        step_batch=lambda actions: pytest.fail("no simulation needed"),
+        verify_batch=lambda: [{"success": True}, {"success": True, **bad}],
+    )
+    handler = AdapterHandler(adapter, max_steps=1, num_envs=2)
+    handler.reset_batch([2, 2])
+    worker = SubprocessWorldWorker("w", [])
+    worker.call = AsyncMock(return_value={"results": handler.verify_batch()})
+    group = [RolloutTrajectory(r) for r in GrpoGroupRequest("t", 2, 2).expand()]
+    for traj, result in zip(group, asyncio.run(worker.verify_batch()), strict=True):
+        traj.record_verdict(result)
+    win, invalid = group
+    assert win.reward_valid and win.trainable and win.success
+    assert not invalid.reward_valid and not invalid.trainable and invalid.error_kind
+    assert not invalid.success and invalid.episode_reward == 0
+    batch = GrpoStepRunner.build_batch([group])
+    assert batch.trajectories == [win] and batch.samples[0].advantage == 0
+    handler.reset_batch([2])
+    assert [v["lane"] for v in handler.verify_batch()] == [0]
+
+
+def test_batch_verification_uses_scalar_timeout_and_preserves_invalid_verdict():
+    worker = SubprocessWorldWorker("w", [], call_timeout_s=2, verify_timeout_s=900)
+    raw = dict(
+        reward=0, success=False, reward_valid=False, trainable=False, error_kind="infra_error"
+    )
+    worker.call = AsyncMock(side_effect=[raw, {"results": [raw]}])
+    scalar = asyncio.run(worker.verify())
+    (batched,) = asyncio.run(worker.verify_batch())
+    assert [call.kwargs.get("timeout_s") for call in worker.call.await_args_list] == [900, 900]
+    for result in (scalar, batched):
+        assert not result.reward_valid and not result.trainable
+        assert result.error_kind == "infra_error"
+
+
 def test_benchmark_stats() -> None:
     req = RolloutRequest(task_dir="t", seed=0)
     trajs = []
@@ -581,6 +649,45 @@ def test_grpo_advantages_are_group_relative() -> None:
     assert adv[0] == pytest.approx(-1.0, abs=1e-5) and adv[1] == pytest.approx(1.0, abs=1e-5)
     assert adv[2:] == [0.0, 0.0]
     assert compute_grpo_advantages([1.0, 3.0], ["a", "a"], scale="none") == [-1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"reward_valid": False},
+        {"trainable": False},
+        {"native_scores": {"valid": False}},
+        {"reward_breakdown": {"valid": 0.0}},
+        {"reset_info": {"valid": False}},
+        {"turns": [TurnRecord(0, [], [], [], info={"valid": False})]},
+        {"episode_reward": float("nan")},
+        {"reward_breakdown": {"progress": float("inf")}},
+        {"turn_rewards": [float("-inf")]},
+    ],
+)
+def test_grpo_excludes_bad_rewards_before_normalizing_peers(flags):
+    first, second = GrpoGroupRequest("t", 0, 2).expand()
+    good = RolloutTrajectory(first, episode_reward=1, success=True, turn_rewards=[1])
+    bad = RolloutTrajectory(second, **{"turn_rewards": [0], **flags})
+    group = [good, bad]
+    batch = GrpoStepRunner.build_batch([group])
+    assert batch.trajectories == [good] and batch.samples[0].advantage == 0
+    assert batch.mean_reward == batch.success_rate == 1
+    assert compute_turn_advantages(group) == [[0.0], []]
+    assert len(verl_records(group)) == 1
+    out = to_agent_loop_output(bad)
+    assert out.reward_score is None and not out.extra_fields["trainable"]
+    assert out.extra_fields["reward_valid"] == (flags == {"trainable": False})
+    json.dumps(out.as_dict(), allow_nan=False)
+
+
+def test_grpo_keeps_true_zero_and_rejects_nonfinite_raw_rewards():
+    win, miss = GrpoGroupRequest("t", 0, 2).expand()
+    group = [RolloutTrajectory(win, episode_reward=1), RolloutTrajectory(miss, episode_reward=0)]
+    batch = GrpoStepRunner.build_batch([group])
+    assert [sample.advantage for sample in batch.samples] == pytest.approx([1, -1], abs=1e-5)
+    with pytest.raises(ValueError, match="finite"):
+        compute_grpo_advantages([0, float("nan")], ["g", "g"])
 
 
 def test_verl_agent_loop_output_contract() -> None:

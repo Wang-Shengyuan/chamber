@@ -35,7 +35,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from chamber.rollout.protocol import GrpoGroupRequest, RolloutRequest, RolloutTrajectory
+from chamber.rollout.protocol import (
+    GrpoGroupRequest,
+    RolloutRequest,
+    RolloutTrajectory,
+    finite_rewards,
+    reward_flags,
+)
 from chamber.rollout.scheduler import AsyncRolloutPool
 
 
@@ -57,17 +63,43 @@ class AgentLoopOutput:
         return dict(self.__dict__)
 
 
+def _reward_status(traj: RolloutTrajectory) -> tuple[bool, bool]:
+    """Recheck at consumption, including trajectories from older or external workers."""
+    valid, trainable = reward_flags(
+        traj.native_scores,
+        traj.reward_breakdown,
+        traj.reset_info,
+        *(t.info for t in traj.turns),
+    )
+    valid = (
+        traj.error is None
+        and traj.reward_valid
+        and valid
+        and finite_rewards(
+            (traj.episode_reward, *traj.reward_breakdown.values(), *traj.turn_rewards)
+        )
+    )
+    return valid, valid and trainable and traj.trainable
+
+
+def _trainable(traj: RolloutTrajectory) -> bool:
+    return _reward_status(traj)[1]
+
+
 def to_agent_loop_output(traj: RolloutTrajectory) -> AgentLoopOutput:
+    valid, trainable = _reward_status(traj)
     first = traj.turns[0] if traj.turns else None
     n_prompt = len(first.prompt_ids) if first is not None else 0
     timing = traj.timing
     return AgentLoopOutput(
         prompt_ids=traj.input_ids[:n_prompt],
         response_ids=traj.input_ids[n_prompt:],
-        response_mask=traj.assistant_loss_mask[n_prompt:],
+        response_mask=traj.assistant_loss_mask[n_prompt:]
+        if trainable
+        else [0] * (len(traj.input_ids) - n_prompt),
         response_logprobs=traj.logprobs[n_prompt:],
         multi_modal_data={"turns": traj.multi_modal_data},
-        reward_score=traj.episode_reward,
+        reward_score=traj.episode_reward if trainable else None,
         num_turns=traj.num_turns,
         metrics={
             "generate_sequences": timing.policy_infer_sec,
@@ -77,13 +109,17 @@ def to_agent_loop_output(traj: RolloutTrajectory) -> AgentLoopOutput:
             "boot": timing.boot_sec,
         },
         extra_fields={
-            "turn_rewards": list(traj.turn_rewards),
-            "reward_breakdown": dict(traj.reward_breakdown),
-            "success": traj.success,
+            "turn_rewards": list(traj.turn_rewards) if valid else [],
+            "reward_breakdown": dict(traj.reward_breakdown) if valid else {},
+            "success": valid and traj.success,
             "policy_versions": list(traj.policy_versions),
             "session_id": traj.request.session_id,
             "group_id": traj.request.group_id,
             "error": traj.error,
+            "error_kind": traj.error_kind or (None if valid else "infra_error"),
+            "error_type": traj.error_type,
+            "reward_valid": valid,
+            "trainable": trainable,
             **(
                 {"turn_reasoning": [t.info.get("reasoning", "") for t in traj.turns]}
                 if any(t.info.get("reasoning") for t in traj.turns)
@@ -194,7 +230,7 @@ class ChamberRemoteVerlAgentLoop:
             response_mask=tokens.get("response_mask", []),
             response_logprobs=tokens.get("response_logprobs"),
             multi_modal_data=tokens.get("multi_modal_data", {}),
-            reward_score=ep.reward,
+            reward_score=ep.reward if ep.reward_valid and ep.trainable else None,
             num_turns=ep.turns,
             metrics={
                 "generate_sequences": ep.policy_sec,
@@ -219,6 +255,8 @@ class ChamberRemoteVerlAgentLoop:
             and len(output.response_logprobs) != len(output.response_ids)
         ):
             raise ValueError("captured response masks and logprobs must align with response_ids")
+        if not ep.reward_valid or not ep.trainable:
+            output.response_mask = [0] * len(output.response_ids)
         return output
 
 
@@ -232,6 +270,8 @@ def compute_grpo_advantages(
     """Group-relative advantages: each reward minus its group's mean (over the group std)."""
     if len(rewards) != len(group_ids):
         raise ValueError("rewards and group_ids must have the same length")
+    if not finite_rewards(rewards):
+        raise ValueError("GRPO rewards must be finite")
     groups: dict[str, list[float]] = {}
     for r, g in zip(rewards, group_ids, strict=True):
         groups.setdefault(g, []).append(float(r))
@@ -254,9 +294,13 @@ def compute_turn_advantages(
 
     The return-to-go of turn `t` is normalized against the same turn of the other
     siblings in its GRPO group (they start from the identical `(task, seed)`).
+    Invalid episodes retain an empty row and contribute to no group's moments.
     """
     rtg: list[list[float]] = []
     for traj in trajectories:
+        if not _trainable(traj):
+            rtg.append([])
+            continue
         acc, out = 0.0, []
         for r in reversed(traj.turn_rewards):
             acc = r + gamma * acc
@@ -309,7 +353,7 @@ class GrpoStepRunner:
     def build_batch(
         groups: Iterable[Sequence[RolloutTrajectory]], *, scale: Literal["std", "none"] = "std"
     ) -> GrpoBatch:
-        trajs = [t for g in groups for t in g if t.error is None]
+        trajs = [t for g in groups for t in g if _trainable(t)]
         gids = [t.request.group_id or t.request.session_id for t in trajs]
         adv = compute_grpo_advantages([t.episode_reward for t in trajs], gids, scale=scale)
         versions = sorted({v for t in trajs for v in t.policy_versions})
@@ -519,9 +563,11 @@ def verl_records(
     if isinstance(items, GrpoBatch):
         pairs = [(s.trajectory, s.advantage) for s in items.samples]
     else:
-        pairs = [(t, None) for t in items if t.error is None]
+        pairs = [(t, None) for t in items]
     rows = []
     for traj, advantage in pairs:
+        if not _trainable(traj):
+            continue
         row = _jsonable(to_agent_loop_output(traj).as_dict())
         row["extra_fields"]["staleness"] = traj.staleness
         row["extra_fields"]["min_policy_version_id"] = traj.min_policy_version_id

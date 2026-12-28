@@ -89,6 +89,8 @@ def test_harness_metrics(tmp_path):
     read_trajectory(path, episode)
     doc = harness_episode_atif_dict(episode, session_id="s", task_dir="t", seed=1)
     expected = dict(
+        reward_valid=True,
+        trainable=True,
         valid_agent_turns=1,
         format_errors=1,
         sim_steps=4,

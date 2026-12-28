@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from typer.testing import CliRunner
@@ -32,6 +33,7 @@ from chamber.rollout.harness import (
     EphemeralHarnessInstall,
     HarnessSpec,
     build_mini_swe_agent_config,
+    grade_build,
     reference_images,
     run_build_episode,
 )
@@ -357,7 +359,58 @@ def test_a_wrong_deliverable_scores_zero_whatever_the_agent_claims(
             )
         )
     assert episode.reward == 0.0 and not episode.success
+    assert episode.reward_valid and episode.trainable and episode.error_kind is None
     assert episode.breakdown["width_score"] == 0.0 and episode.breakdown["input_intact"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "raise RuntimeError('broken grader')",
+        "return {}",
+        "return {'success': 1}",
+        "return {'success': 1, 'width_score': 'bad', 'input_intact': 1}",
+        "return {'success': 1, 'width_score': 1, 'input_intact': float('inf')}",
+        "import os; os._exit(0)",  # No reward file.
+        "import os; ctx.reward_path.write_text('not JSON'); os._exit(0)",
+        "import os, json; ctx.reward_path.write_text("
+        "json.dumps(dict.fromkeys(ctx.reward_keys, 1))); os._exit(1)",
+    ],
+)
+def test_broken_build_grader_never_produces_a_training_sample(build_task, tmp_path, body):
+    (build_task / "verify/checks.py").write_text(f"def verify(ctx):\n    {body}\n")
+    verdict = asyncio.run(grade_build(load_task_launch(build_task), tmp_path / "out"))
+    assert verdict.reward == 0 and not verdict.success
+    assert not verdict.reward_valid and not verdict.trainable and verdict.error_kind
+
+
+def test_build_grader_cannot_start(build_task, tmp_path, monkeypatch):
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError))
+    verdict = asyncio.run(grade_build(load_task_launch(build_task), tmp_path / "out"))
+    assert not verdict.reward_valid and not verdict.trainable
+    assert verdict.error_kind == "infra_error" and verdict.error_type == "FileNotFoundError"
+
+
+def test_build_timeout_rejects_even_a_written_reward(build_task, tmp_path, monkeypatch):
+    from chamber.rollout import harness
+
+    async def spawn(*args, env, **kwargs):
+        path = Path(env["CHAMBER_REWARD_PATH"])
+        path.write_text('{"success": 1, "width_score": 1, "input_intact": 1}')
+
+        async def wait():
+            if proc.returncode is None:
+                raise TimeoutError
+            return proc.returncode
+
+        proc = SimpleNamespace(wait=wait, returncode=None)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(harness, "_kill_group", lambda proc: setattr(proc, "returncode", -9))
+    verdict = asyncio.run(grade_build(load_task_launch(build_task), tmp_path / "out"))
+    assert not verdict.reward_valid and not verdict.trainable and verdict.error_kind
+    assert "Timeout" in verdict.error_type and not verdict.success
 
 
 def build_batch(task: Path, reps: int) -> dict[str, Any]:
@@ -372,17 +425,26 @@ def build_batch(task: Path, reps: int) -> dict[str, Any]:
     }
 
 
-def test_generator_runs_build_tasks_without_any_warm_world(build_task: Path, reports: Path) -> None:
+@pytest.mark.parametrize("broken", [False, True])
+def test_generator_runs_build_tasks_without_any_warm_world(build_task, reports, broken):
+    if broken:
+        (build_task / "verify/checks.py").write_text("def verify(ctx):\n    raise RuntimeError\n")
     calls: list[Path] = []
     install = stub_install(calls)
 
     async def main(server: MockSkycap) -> tuple[Any, ChamberSkycapGenerator]:
         gen = ChamberSkycapGenerator(
             generator_cfg(),
-            {"harness": "mini-swe-agent", "max_turns": 5, "episode_timeout_s": 60},
+            {
+                "harness": "mini-swe-agent",
+                "max_turns": 5,
+                "episode_timeout_s": 60,
+                "max_retries": 1,
+            },
             [server.url],
             None,  # Build tasks only: no world pool at all.
             include_images=True,
+            check_first_batch=not broken,
             hooks=fake_hooks(server),
             harness_install=install,
         )
@@ -394,6 +456,11 @@ def test_generator_runs_build_tasks_without_any_warm_world(build_task: Path, rep
 
     with MockSkycap(always("```bash\necho done\n```")) as server:
         out, gen = asyncio.run(main(server))
+    if broken:
+        assert out["stop_reasons"] == ["error", "error"] and out["loss_masks"] == [[0], [0]]
+        assert len(gen.pool.finished) == 2
+        assert all(not a["trainable"] and not a["reward_valid"] for a in gen.pool.finished.values())
+        return
     assert out["rewards"] == [1.0, 1.0] and out["stop_reasons"] == ["complete", "complete"]
     assert all(len(p) == 3 for p in out["pixel_values"])  # the 3 reference images
     m = out["rollout_metrics"]

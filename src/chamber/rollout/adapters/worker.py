@@ -32,7 +32,12 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from chamber.rollout.action_spec import ActionSpec, ObservationSpec
-from chamber.rollout.protocol import validate_reset_seeds
+from chamber.rollout.protocol import (
+    VerifyResult,
+    check_batch_verdicts,
+    reward_flags,
+    validate_reset_seeds,
+)
 from chamber.rollout.wire import InvalidActionError, WorkerCallError
 
 MODULE = "chamber.rollout.adapters.worker"
@@ -397,6 +402,7 @@ class AdapterHandler:
         self._virtual_steps = 0
         self.episode_return = 0.0
         self.last_info: dict[str, Any] = {}
+        self.reward_valid = self.trainable = True
         self.success: bool | None = None
         self.success_latched = False
         self.terminal = False
@@ -570,6 +576,10 @@ class AdapterHandler:
             str(k): v if k == "receipt" and isinstance(v, Mapping) else jsonable(v)
             for k, v in info.items()
         }
+        # A later render or step must not erase an SDK validity veto.
+        valid, trainable = reward_flags(self.last_info)
+        self.reward_valid &= valid
+        self.trainable &= trainable
         flag = _flag(info)
         if flag is not None and not self.success_latched:
             self.success = flag
@@ -627,6 +637,7 @@ class AdapterHandler:
         self._frozen_obs = None
         self._virtual_steps = 0
         self.last_info, self.success, self.terminal = {}, None, False
+        self.reward_valid = self.trainable = True
         self.success_latched = False
         self.terminated = self.truncated = False
         self.end_reason = None
@@ -874,12 +885,33 @@ class AdapterHandler:
 
     def verify(self) -> dict[str, Any]:
         if self.lane is not None and self.independent:
-            return self._grade(self.adapter.grade_lane(self.lane))
-        return self._grade(
-            self.adapter.grade() if callable(getattr(self.adapter, "grade", None)) else None
-        )
+            graded = self.adapter.grade_lane(self.lane)
+        elif callable(getattr(self.adapter, "grade", None)):
+            graded = self.adapter.grade()
+        else:
+            return self._grade(None)
+        if graded is None:
+            return vars(VerifyResult.invalid("MissingRewardError"))
+        return self._grade(graded)
 
     def _grade(self, graded):
+        result = self._scores(graded)
+        metadata = graded if isinstance(graded, Mapping) else {}
+        valid, trainable = reward_flags(
+            metadata, metadata.get("info") or {}, result.get("native_scores", {})
+        )
+        if not (self.reward_valid and valid):
+            result.update(
+                reward=0.0,
+                success=False,
+                reward_valid=False,
+                error_kind=metadata.get("error_kind") or "env_unstable",
+            )
+        if not (self.trainable and trainable):
+            result["trainable"] = False
+        return result
+
+    def _scores(self, graded):
         if graded is not None:
             if not isinstance(graded, Mapping):
                 graded = {"success": graded}
@@ -890,8 +922,8 @@ class AdapterHandler:
                     raise ValueError(f"grade.{key} must be a finite scalar")
                 return values[0]
 
-            # Preserve the adapter's detailed scores even if its final predicate is transient.
-            flag = 1.0 if self.success_latched else scalar("success")
+            # The latch stops motion. Only the final grade can award a terminal hold.
+            flag = scalar("success")
             if flag not in (0, 1):
                 raise ValueError("grade.success must be binary")
             success = bool(flag)
@@ -902,17 +934,24 @@ class AdapterHandler:
                 reward = 1.0
             if graded.get("raw_score") is not None:
                 scalar("raw_score")
-            breakdown = {
-                str(k): float(_scalar(v))
-                for k, v in graded.items()
-                if k != "reward" and _numbers(v) is not None
-            }
+            breakdown = {}
+            for k, v in graded.items():
+                if k in ("reward", "reward_valid", "trainable", "valid", "lane"):
+                    continue
+                if _numbers(v) is None:
+                    continue
+                value = float(_scalar(v))
+                if not math.isfinite(value):
+                    raise ValueError(f"grade.{k} must be finite")
+                breakdown[str(k)] = value
             breakdown["success"] = flag
             result = {"reward": reward, "success": success, "breakdown": breakdown}
             if graded.get("native_scores") is not None:
                 # The wire codec preserves nested scores. Diagnostic jsonable() truncates them.
                 result["native_scores"] = dict(graded["native_scores"])
             return result
+        if not math.isfinite(self.episode_return):
+            raise ValueError("grade.return must be finite")
         breakdown = {"return": float(self.episode_return)}
         if self.success is None:
             return {"reward": 0.0, "success": False, "breakdown": breakdown}
@@ -947,8 +986,13 @@ class AdapterHandler:
         if indices:
             selected = getattr(self.adapter, "verify_lanes", None)
             grades = selected(indices) if callable(selected) else self.adapter.verify_batch()
+            if not callable(selected):
+                check_batch_verdicts(grades, self.num_envs)
             for i in indices:
-                self.finished[i] = self.rows[i]._grade(grades[i])
+                try:
+                    self.finished[i] = self.rows[i]._grade(grades[i])
+                except (KeyError, IndexError, ValueError, TypeError, OverflowError):
+                    self.finished[i] = vars(VerifyResult.invalid("InvalidRewardError"))
             self.active.difference_update(indices)
 
     def step_batch(self, actions):
@@ -1015,10 +1059,8 @@ class AdapterHandler:
 
     def verify_batch(self):
         self._freeze(self.active.copy())
-        return [
-            self.finished.get(i, {"reward": 0.0, "success": False, "breakdown": {}})
-            for i in range(self.num_envs)
-        ]
+        # Only lanes requested at reset have verdicts. Never fabricate padding rewards.
+        return [dict(self.finished[i], lane=i) for i in sorted(self.finished)]
 
     def close(self) -> None:
         if callable(getattr(self.adapter, "close", None)):

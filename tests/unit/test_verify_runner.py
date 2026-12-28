@@ -150,9 +150,13 @@ def test_declarative_scene_grading_without_checks(tmp_path: Path, monkeypatch) -
 
 
 def test_world_metrics_fallback_and_stage_keys(tmp_path: Path, monkeypatch) -> None:
+    _sign(tmp_path, _record(metrics={}))
+    rewards, details = _run(tmp_path, _env(tmp_path), monkeypatch)
+    assert rewards == {"success": 0.0} and not details["reward_valid"]
     _sign(tmp_path, _record())
     rewards, details = _run(tmp_path, _env(tmp_path), monkeypatch)
-    assert rewards == {"success": 1.0} and details["graded_by"] == "world metrics"
+    assert rewards == {"success": 1.0} and details["reward_valid"]
+    assert details["graded_by"] == "world metrics"
     # A declared stage key the grader does not return comes from the stage history.
     _checks(tmp_path, "def verify(ctx):\n    return {'success': 0.25}\n")
     scene = tmp_path / "scene.yaml"
@@ -176,14 +180,17 @@ def test_rewards_are_clamped_and_success_defaults_to_all_keys(tmp_path: Path, mo
         tmp_path,
         "def verify(ctx):\n    return {'a': 7, 'b': float('nan'), 'c': -1, 'd': True}\n",
     )
-    rewards, _ = _run(tmp_path, _env(tmp_path, "a,b,c,d,success"), monkeypatch)
+    rewards, details = _run(tmp_path, _env(tmp_path, "a,b,c,d,success"), monkeypatch)
     assert rewards == {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "success": 0.0}
+    assert not details["reward_valid"] and not details["trainable"]
     _checks(tmp_path, "def verify(ctx):\n    return {'a': 1.0, 'b': 0.99995}\n")
-    rewards, _ = _run(tmp_path, _env(tmp_path, "a,b,success"), monkeypatch)
+    rewards, details = _run(tmp_path, _env(tmp_path, "a,b,success"), monkeypatch)
     assert rewards == {"a": 1.0, "b": 0.99995, "success": 1.0}
+    assert details["reward_valid"] and details["trainable"]
     _checks(tmp_path, "def verify(ctx):\n    return {'a': 1.0}\n")  # b missing -> 0.
-    rewards, _ = _run(tmp_path, _env(tmp_path, "a,b,success"), monkeypatch)
+    rewards, details = _run(tmp_path, _env(tmp_path, "a,b,success"), monkeypatch)
     assert rewards == {"a": 1.0, "b": 0.0, "success": 0.0}
+    assert not details["reward_valid"] and not details["trainable"]
 
 
 @pytest.mark.parametrize(
@@ -203,6 +210,7 @@ def test_broken_graders_score_zero_with_a_reason(
     rewards, details = _run(tmp_path, _env(tmp_path, "success,progress"), monkeypatch)
     assert rewards == {"success": 0.0, "progress": 0.0}
     assert reason in details["status"]
+    assert not details["reward_valid"] and not details["trainable"] and details["error_kind"]
     assert not (tmp_path / "verify" / "__pycache__").exists()
 
 

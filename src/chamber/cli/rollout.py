@@ -461,6 +461,9 @@ def _record_result(opts, request, episode, error: BaseException | None, started,
         result["error_info"] = {"type": kind, "message": message}
         if isinstance(error, HarnessFailure):
             result["error_info"].update(error.diagnostics())
+    elif episode is not None and not episode.reward_valid:
+        result["error"] = episode.error_type or "InvalidRewardError"
+        result["error_info"] = {"type": result["error"], "error_kind": episode.error_kind}
     if checkpoint := opts.get("checkpoint"):
         checkpoint.record(request, episode, error, time.monotonic() - started)
     if episode is not None:
@@ -783,7 +786,8 @@ async def run_world_rollout(task_dirs: list[Path], opts: dict[str, Any]) -> dict
                     )
                 ]
                 batch = GrpoStepRunner.build_batch(done)
-                trajectories += batch.trajectories
+                # Training filters invalid rewards. Evaluation still accounts for every request.
+                trajectories.extend(t for group in done for t in group)
             wall = time.monotonic() - t0
     summary = rollout.summary()
     stale = summary["staleness"]

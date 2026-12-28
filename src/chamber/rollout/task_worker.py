@@ -45,6 +45,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from chamber.rollout.protocol import VerifyResult, finite_rewards
+
 MODULE = "chamber.rollout.task_worker"
 PHYSICS_MODES = ("auto", "native", "reference")
 
@@ -238,7 +240,7 @@ class EnvBatchHandler:
 
     def verify_batch(self) -> list[dict[str, Any]]:
         metrics = self._metrics()
-        return [self._grade(i, metrics[i]) for i in self.live]
+        return [dict(self._grade(i, metrics[i]), lane=i) for i in self.live]
 
     # ------------------------------------------------------------------ single-env ops
 
@@ -296,21 +298,36 @@ class EnvBatchHandler:
         )
         write_episode_record(artifacts, record)
         env_vars = self.launch.verify_env(artifacts, verifier / "reward.json")
-        ctx = verify_runner.context_from_env(env_vars)
-        entry = Path(env_vars["CHAMBER_VERIFY_ENTRY"])
-        with _record_secret_env():
-            try:
+        try:
+            ctx = verify_runner.context_from_env(env_vars)
+            entry = Path(env_vars["CHAMBER_VERIFY_ENTRY"])
+            with _record_secret_env():
                 rewards = verify_runner.grade(ctx, entry)
-            except Exception as exc:  # noqa: BLE001 - a failing grader scores 0 with its reason
-                rewards = dict.fromkeys(ctx.reward_keys, 0.0)
-                ctx.note("status", f"{type(exc).__name__}: {exc}")
-        success = rewards.get(verify_runner.SUCCESS)
-        reward = success if success is not None else sum(rewards.values()) / max(len(rewards), 1)
-        return {
-            "reward": float(reward),
-            "success": bool(success is not None and success >= verify_runner.FULL),
-            "breakdown": rewards,
-        }
+        except Exception as exc:
+            return vars(VerifyResult.invalid(type(exc).__name__, self.launch.reward_keys))
+        if not ctx.reward_valid:
+            return vars(VerifyResult.invalid("InvalidRewardError", ctx.reward_keys))
+        return vars(verdict_from_rewards(rewards, ctx.reward_keys))
+
+
+def verdict_from_rewards(rewards: Mapping[str, float], keys: Sequence[str] = ()) -> VerifyResult:
+    """Validate the complete verifier output before reducing world or build rewards."""
+    from chamber.runtime.verify_runner import FULL, SUCCESS
+
+    if (
+        not isinstance(rewards, Mapping)
+        or not rewards
+        or not all(k in rewards for k in keys)
+        or not finite_rewards(rewards.values())
+    ):
+        return VerifyResult.invalid("InvalidRewardError", keys)
+    success = rewards.get(SUCCESS)
+    reward = success if success is not None else sum(rewards.values()) / len(rewards)
+    return VerifyResult(
+        reward=float(reward),
+        success=bool(success is not None and success >= FULL),
+        breakdown={k: float(v) for k, v in rewards.items()},
+    )
 
 
 @contextlib.contextmanager

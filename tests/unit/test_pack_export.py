@@ -201,6 +201,42 @@ def test_tampered_record_and_trajectory_are_flagged(job: Path) -> None:
     assert ep.trajectory_verified is False
 
 
+def test_invalid_harbor_rewards_cannot_enter_passing_export(tmp_path):
+    job = tmp_path / "job"
+    for name, status in {
+        "clean": {"reward_valid": True},
+        "infra": {"reward_valid": False, "exception_info": {"exception_type": "ApiError"}},
+        "untrainable": {"trainable": False},
+        "broken": {},
+        "stale": {"verifier_result": None},
+        "empty": {"verifier_result": {"rewards": {}}},
+        "timeout": {"exception_info": {"exception_type": "VerifierTimeoutError"}},
+        "step": {"step_results": [{"exception_info": {"policy": {"has_valid_reward": False}}}]},
+        "nan": {},
+        "missing": {},
+    }.items():
+        trial = job / name
+        verifier = trial / "verifier"
+        verifier.mkdir(parents=True)
+        (trial / "result.json").write_text(json.dumps({"trial_name": name, **status}))
+        if name != "missing":
+            rewards = {"success": 1, "progress": float("nan") if name == "nan" else 1}
+            (verifier / "reward.json").write_text(json.dumps(rewards))
+        if name == "broken":
+            (verifier / "details.json").write_text('{"reward_valid": false, "trainable": false}')
+    episodes = {ep.trial_id: ep for ep in collect([job])}
+    for name in ("infra", "broken", "stale", "empty", "timeout", "step", "nan", "missing"):
+        ep = episodes[name]
+        assert ep.outcome == "error" and not ep.success and ep.reward == 0
+        assert not ep.reward_valid and not ep.trainable and ep.error_kind
+    assert not episodes["untrainable"].trainable
+    report = export_pack([job], tmp_path / "pack", formats=["jsonl"], outcome_filter="success")
+    assert report["counts"]["collected"]["total"] == 10
+    assert report["counts"]["exported"]["total"] == 1
+    manifest = json.loads(Path(report["manifest"]).read_text())
+    assert manifest["episodes"][0]["trial_id"] == "clean"
+
+
 def test_raw_artifacts_dir_without_harbor_result(tmp_path: Path, task_dir: Path) -> None:
     raw = tmp_path / "raw"
     trial = make_trial(raw, "local", task_dir, reward=None)
@@ -296,6 +332,8 @@ def test_export_all_formats(job: Path, tmp_path: Path) -> None:
         (out / "trajectories" / "reach__crash.atif.json").read_text()
     )
     assert crash.final_metrics.extra["outcome"] == "error" and len(crash.steps) == 1
+    assert not crash.final_metrics.extra["reward_valid"]
+    assert not crash.final_metrics.extra["trainable"]
 
     # ---- JSONL
     records = [json.loads(line) for line in (out / JSONL_NAME).read_text().splitlines()]
@@ -311,6 +349,7 @@ def test_export_all_formats(job: Path, tmp_path: Path) -> None:
     assert ok["images"] and all((out / p).is_file() for p in ok["images"])
     assert ok["reward"] == 1.0 and ok["task_id"] == TASK_NAME
     assert ok["metadata"]["record_verified"] is True
+    assert ok["metadata"]["reward_valid"] and ok["metadata"]["trainable"]
 
     # ---- manifest + integrity
     manifest = json.loads((out / MANIFEST_NAME).read_text())

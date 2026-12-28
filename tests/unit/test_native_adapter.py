@@ -524,7 +524,9 @@ def test_aggregate_tool_receives_session_stop_policy(name, stop):
     assert result["applied_steps"] == (1 if stop else 20)
     assert result["done"] and result["terminated"] is stop
     verdict = worker.verify()
-    assert verdict["success"] is stop and verdict["native_scores"]["E2E"] == int(stop)
+    # Stopping early does not overrule the adapter's negative final predicate.
+    assert not verdict["success"] and verdict["reward"] == verdict["breakdown"]["success"] == 0
+    assert verdict["native_scores"]["E2E"] == int(stop)
 
 
 @pytest.mark.parametrize("before,applied", [(0, 0), (0, 2), (2, 0)])
@@ -629,6 +631,24 @@ def test_online_terminal_counts_no_new_action_and_never_resubmits(path, blind):
             assert last["observation"]["proprio"].tolist() == [42]
             assert worker.steps == last["applied_steps"] == later["applied_steps"] == 0
         assert worker.verify()["success"]
+
+
+def test_adapter_validity_veto_survives_later_steps_but_resets_between_episodes():
+    adapter = types.SimpleNamespace(
+        reset=lambda seed, options: {},
+        step=lambda action: ({}, 0, False, {"valid": bool(action[0])}),
+        grade=lambda: {"success": True},
+    )
+    handler = AdapterHandler(adapter, max_steps=2)
+    handler.reset(0)
+    handler.step([0])
+    handler.step([1])
+    result = handler.verify()
+    assert not result["reward_valid"] and not result["trainable"] and result["error_kind"]
+    handler.reset(1)
+    assert handler.verify()["success"]
+    adapter.grade = lambda: None
+    assert not handler.verify()["reward_valid"]
 
 
 def test_blind_batch_stops_dispatching_a_finished_lane():

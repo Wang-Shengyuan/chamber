@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 
 from chamber.rollout.prefetch import PreparedWorker
-from chamber.rollout.protocol import RolloutRequest, WorldWorker
+from chamber.rollout.protocol import RolloutRequest, WorldWorker, check_batch_verdicts
 from chamber.rollout.worker_group import CheckoutResult, WorkerSlot
 
 
@@ -84,6 +84,7 @@ class CoalescingBatchCoordinator:
             values = {i: v for i, (v, _) in self.pending.items()}
             if all(v is None for v in values.values()):
                 results = await self.worker.verify_batch()
+                check_batch_verdicts(results, self.count)
                 ready = list(values)
                 self.active.clear()
             elif all(isinstance(v, tuple) for v in values.values()):

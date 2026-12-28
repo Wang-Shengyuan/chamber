@@ -784,6 +784,31 @@ def test_safe_control_plane(monkeypatch):
     asyncio.run(asyncio.wait_for(main(), 5))
 
 
+def test_remote_verifier_error_masks_the_entire_captured_episode(monkeypatch):
+    async def run(*args, **kwargs):
+        return SkycapEpisode(
+            reward_valid=False,
+            trainable=False,
+            error_kind="infra_error",
+            error_type="VerifierTimeoutError",
+        )
+
+    async def main():
+        async with serving(monkeypatch, run) as (_, url):
+            loop = ChamberRemoteVerlAgentLoop(
+                {"remote_rollout_urls": [url]},
+                model_name="m",
+                capture=lambda _: {"response_ids": [1, 2], "response_mask": [1, 1]},
+            )
+            out = await loop.run(**PAYLOAD)
+            assert out.reward_score is None and out.response_mask == [0, 0]
+            assert not out.extra_fields["reward_valid"] and not out.extra_fields["trainable"]
+            assert out.extra_fields["error_kind"] == "infra_error"
+            assert out.extra_fields["error_type"] == "VerifierTimeoutError"
+
+    asyncio.run(asyncio.wait_for(main(), 5))
+
+
 def test_verl_remote_capture_and_scoring(monkeypatch):
     async def run(worker, request, *, config, base_url, model, **kwargs):
         assert request.task_dir == TASK and request.seed == 42

@@ -602,9 +602,12 @@ def test_chat_replay_uses_canonical_arguments_and_cached_reply():
 
 
 @pytest.mark.parametrize(("tick", "terminal"), [(1, True), (3, True), (3, False)])
-def test_native_success_stops_inside_motion_and_survives_regrading(tick, terminal):
+@pytest.mark.parametrize("held", [False, True])
+def test_transient_success_stops_motion_but_final_hold_decides_credit(tick, terminal, held):
     class Transient(World):
-        ticks = 0
+        def reset(self, seed, options):
+            self.ticks = 0
+            return super().reset(seed, options)
 
         def set_agent_session(self, enabled):
             self.suppress_native = enabled
@@ -618,7 +621,9 @@ def test_native_success_stops_inside_motion_and_survives_regrading(tick, termina
                 yield obs, 0, won and terminal, False, {"success": won}
 
         def grade(self):
-            return {"success": False, "native_scores": {"detail": 0.5}}
+            # LIBERO checks every tick of a terminal hold after the tool stops.
+            success = self.ticks >= tick and all([True, held, True])
+            return {"success": success, "reward": float(success), "native_scores": {"detail": 0.5}}
 
     worker = Worker()
     world = Transient()
@@ -627,7 +632,8 @@ def test_native_success_stops_inside_motion_and_survives_regrading(tick, termina
     result = _scripted(worker, [move, ToolCall("late", "wait_steps", {"steps": 1})])
     assert result.turns == 1 and result.stop_reason == "world_done"
     assert result.sim_steps == world.ticks == tick
-    assert result.success and result.reward == result.breakdown["success"] == 1
+    assert result.success is held and result.reward == result.breakdown["success"] == float(held)
+    assert result.reward_valid and result.trainable
     assert result.native_scores == {"detail": 0.5}
     assert json.loads(result.messages[-1]["content"]) == {"applied_steps": tick, "reached": True}
     assert "success" not in json.dumps(result.messages)
