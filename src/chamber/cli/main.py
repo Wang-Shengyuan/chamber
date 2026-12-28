@@ -2279,11 +2279,13 @@ def verify_warm_reset(
     sandbox: str = "auto",
 ) -> None:
     """Run a simulator and compare warm replays to an independent cold episode."""
+    import tempfile
+
     from chamber.cli.rollout import _gpu_pool
     from chamber.rollout.equivalence import probe_reset_equivalence
     from chamber.rollout.warm_pool import WarmWorldPool, WorkerSpec, subprocess_worker_factory
 
-    async def probe():
+    async def probe(log_dir: str):
         sequence = json.loads(actions.read_text())
         options = json.loads(reset_options)
         if not isinstance(sequence, list) or not isinstance(options, dict):
@@ -2298,7 +2300,7 @@ def verify_warm_reset(
             adapter=adapter,
             adapter_kwargs=kwargs or None,
         )
-        factory = subprocess_worker_factory()
+        factory = subprocess_worker_factory(log_dir=log_dir)
         devices = _gpu_pool(None, 1, None)
         cold = WarmWorldPool(spec, factory, devices, mode="eval")
         warm = WarmWorldPool(spec, factory, devices)
@@ -2317,10 +2319,13 @@ def verify_warm_reset(
             finally:
                 await warm.close()
 
-    try:
-        result = asyncio.run(probe())
-    except (OSError, ValueError, RuntimeError) as exc:
-        _fail(str(exc))
+    with tempfile.TemporaryDirectory(prefix="chamber-reset-") as log_dir:
+        try:
+            result = asyncio.run(probe(log_dir))
+        except (OSError, ValueError, RuntimeError) as exc:
+            # Keep the sanitized diagnostic without pointing to a deleted log.
+            message = str(exc).partition(f" (see {log_dir}/")[0]
+            _fail(message.partition(f"; see {log_dir}/")[0])
     typer.echo(json.dumps(result))
     raise typer.Exit(int(not result["passed"]))
 
