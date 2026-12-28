@@ -398,7 +398,8 @@ the episode open. The check compares exact observations, outcomes, receipts
 and grades against a cold process after reuse, reordered resets, prefetch
 hits and misses, and a caller abort. It exits nonzero on drift.
 
-Failed probes retain worker logs and print the directory to stderr.
+If a probe fails after creating worker logs, it retains them and prints
+their directory to stderr.
 Use `--log-dir DIR` to keep logs even on success. Each run creates a private
 subdirectory under `DIR` with separate `cold/` and `warm/` logs. Review raw
 worker output for sensitive values before sharing it.

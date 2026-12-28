@@ -203,6 +203,7 @@ def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
     assert str(run) in result.stderr
     assert not run.stat().st_mode & 0o077
     for phase in ("cold", "warm"):
+        assert (run / phase).stat().st_mode & 0o777 == 0o700
         assert list((run / phase).glob("*.log"))
     again = CliRunner().invoke(app, [*args, "--log-dir", str(logs)])
     assert again.exit_code == 0
@@ -269,7 +270,8 @@ marker.touch()
     )
     assert result.exit_code == 1
     assert "ModuleNotFoundError" in result.output and "missing_reset_dependency" in result.output
-    assert "private-value" not in result.output and "see None" not in result.output
+    assert not result.stdout
+    assert "private-value" not in result.stderr and "see None" not in result.stderr
     (log,) = tmp_path.glob(f"chamber-reset-*/{phase}/*.log")
     assert str(log) in result.output
     assert not log.parent.parent.stat().st_mode & 0o077

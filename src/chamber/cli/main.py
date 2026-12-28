@@ -2331,9 +2331,12 @@ def verify_warm_reset(
     keep_logs = True
     try:
         if log_dir is not None:
-            log_dir.mkdir(parents=True, exist_ok=True)
+            log_dir = log_dir.resolve()
+            log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Worker stderr is raw. Isolate each run even under a shared --log-dir.
         logs = Path(mkdtemp(prefix="chamber-reset-", dir=log_dir))
+        for phase in ("cold", "warm"):
+            (logs / phase).mkdir(mode=0o700)
         result = asyncio.run(probe(logs))
         keep_logs = log_dir is not None or not result["passed"]
     except (OSError, ValueError, RuntimeError) as exc:
