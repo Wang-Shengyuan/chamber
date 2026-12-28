@@ -3,6 +3,19 @@
 All notable changes to **Chamber** are documented here and published on
 [GitHub Releases](https://github.com/tsinghua-fib-lab/chamber/releases).
 
+## [v0.1.5](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.5) — 2026-12-27
+
+### Highlights
+- **Hub adapter settings (#28)** — Simulator workers now receive documented runtime settings for Hub adapters, including RoboDojo extensions, RoboCasa assets and the RUA-Bench planner.
+- **Verifier timeout (#29)** — Set `runtime.verify_timeout_s` in `dataset.toml` or use `CHAMBER_VERIFY_TIMEOUT_S` to give slow verifiers more time without extending step or reset timeouts.
+
+### Upgrade
+```bash
+uv tool upgrade chamber-framework
+```
+
+---
+
 ## [v0.1.4](https://github.com/tsinghua-fib-lab/chamber/releases/tag/v0.1.4) — 2026-12-27
 
 ### Highlights
