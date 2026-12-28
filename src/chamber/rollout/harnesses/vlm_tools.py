@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import math
 import time
+from collections.abc import Mapping
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -13,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from chamber.rollout.episode import EpisodeResult, _now, apply_verdict, bound_history_images
 from chamber.rollout.geometry import calibrated_cameras, inspect_depth
+from chamber.rollout.harnesses.tool_motion import EE_ANGLE_TOL, EE_POS_TOL
 from chamber.rollout.policies import images_of, png_data_url
 from chamber.rollout.protocol import PolicyError, reset_metadata
 from chamber.rollout.session_bridge import _snapshot_metadata, agent_options
@@ -342,17 +345,28 @@ def _instructions(arms, max_idle_turns=MAX_IDLE_TURNS):
         "EE poses are world XYZ metres then WXYZ. Use world_xyz from inspect_depth. "
         f"Batch up to {MAX_DEPTH_PIXELS} [u, v] pixels in one inspect_depth call. "
         "inspect_depth does not execute a control step. "
-        "gripper_position is a raw sensor reading. The gripper command is a closed fraction "
+        "The move_eef gripper argument is a closed fraction "
         "(0 open, 1 closed). move_eef reports reached for the requested EE poses "
         "(within 3 mm and 0.02 radians), independent of grip. "
         f"After {max_idle_turns} consecutive turns without a control step the episode ends."
     )
+    described_grip = False
     for name, spec in arms.items():
         offset = spec.get("tcp_offset", spec.get("grasp_center_offset"))
         if offset is not None:
             offset = np.asarray(offset, dtype=float)
             if offset.shape == (3,) and np.isfinite(offset).all():
                 text += f" {name} TCP/grasp-center offset in local EE metres: {offset.tolist()}."
+        tcp = spec.get("tcp_description")
+        if isinstance(tcp, str) and tcp.strip():
+            text += f" {name} TCP: {tcp.strip()}"
+        gripper = spec.get("gripper")
+        description = gripper.get("description") if isinstance(gripper, Mapping) else None
+        if isinstance(description, str) and description.strip():
+            text += f" {name} gripper: {description.strip()}"
+            described_grip = True
+    if not described_grip:
+        text += " gripper_position is a raw sensor reading."
     return text
 
 
@@ -369,9 +383,9 @@ def _reached(obs, targets):
         if norm < 1e-8:
             measured = False
             continue
-        if np.linalg.norm(pose[:3] - target["position"]) > 0.003 or abs(
+        if np.linalg.norm(pose[:3] - target["position"]) > EE_POS_TOL or abs(
             np.dot(pose[3:] / norm, target["quaternion"])
-        ) < np.cos(0.02 / 2):
+        ) < np.cos(EE_ANGLE_TOL / 2):
             return False
     return True if measured else None
 
@@ -406,6 +420,72 @@ def _arguments(call, tools, arms):
     return {"arms": {"arm": args}} if cls is Target else args
 
 
+_PLAN_STATUSES = {
+    "success",
+    "ik_failed",
+    "rrt_failed",
+    "toppra_failed",
+    "empty_path",
+    "planning_failed",
+    "held",
+}
+_MOTION_STATUSES = _PLAN_STATUSES | {"applied", "pending", "reached", "stalled", "failed"}
+
+
+def _motion_status(value):
+    """Allow public motion diagnostics only, never arbitrary simulator strings or objects."""
+    if type(value) is bool or (isinstance(value, str) and value in _MOTION_STATUSES):
+        return value
+    if not isinstance(value, Mapping):
+        return None
+    fields = {}
+    for key in ("requested", "applied", "reached", "stalled"):
+        if type(value.get(key)) is bool:
+            fields[key] = value[key]
+    status = value.get("status")
+    if isinstance(status, str) and status in _MOTION_STATUSES:
+        fields["status"] = status
+    for key in ("pos_err", "yaw_err", "position_error_m", "rotation_error_rad"):
+        number = value.get(key)
+        if type(number) in (int, float) and 0 <= number < math.inf:
+            fields[key] = number
+    return fields or None
+
+
+def _public_receipt(receipt, name, arms):
+    if not isinstance(receipt, Mapping):
+        return {}
+    public = {}
+    plans = receipt.get("planning")
+    if isinstance(plans, Mapping):
+        planning = {}
+        for side in arms:
+            plan = plans.get(side)
+            if not isinstance(plan, Mapping) or type(plan.get("requested")) is not bool:
+                continue
+            status = plan.get("status")
+            if isinstance(status, str) and status in _PLAN_STATUSES:
+                planning[side] = {"requested": plan["requested"], "status": status}
+        if planning:
+            public["planning"] = planning
+    if name == "move_base":
+        base = _motion_status(receipt.get("base"))
+        if isinstance(base, dict):
+            fields = {k: base[k] for k in ("pos_err", "yaw_err", "reached", "stalled") if k in base}
+            if fields:
+                public["base"] = fields
+    for key in ("arm", "hand"):
+        value = receipt.get(key)
+        status = _motion_status(value)
+        if status is not None:
+            public[key] = status
+        elif isinstance(value, Mapping):
+            by_arm = {arm: _motion_status(value.get(arm)) for arm in arms}
+            if valid := {k: v for k, v in by_arm.items() if v is not None}:
+                public[key] = valid
+    return public
+
+
 async def _execute(call, tools, arms, obs, worker, episode, deadline):
     """Return the public reply, optional new exposure and optional stop reason."""
     try:
@@ -438,6 +518,7 @@ async def _execute(call, tools, arms, obs, worker, episode, deadline):
         episode.sim_step_sec += time.monotonic() - start
     episode.sim_steps += res.applied_steps
     reply: dict[str, Any] = {"applied_steps": res.applied_steps}
+    reply.update(_public_receipt(res.info.get("receipt"), call.name, arms))
     rejected = bool(res.info.get("ik_rejected"))
     if rejected:
         episode.rejected_actions += 1
@@ -445,7 +526,11 @@ async def _execute(call, tools, arms, obs, worker, episode, deadline):
             ik_rejected=True, error="Motion rejected by IK. Check target and reachability."
         )
     if call.name == "move_eef":
-        reply["reached"] = False if rejected else _reached(res.observation, args["arms"])
+        failed = any(
+            plan["requested"] and plan["status"].endswith("_failed")
+            for plan in reply.get("planning", {}).values()
+        )
+        reply["reached"] = False if rejected or failed else _reached(res.observation, args["arms"])
     return reply, res.observation, "world_done" if res.done else None
 
 
