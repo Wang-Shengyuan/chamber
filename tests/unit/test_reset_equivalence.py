@@ -159,6 +159,22 @@ def test_changed_warm_pid_fails_probe():
     asyncio.run(run())
 
 
+def test_reset_cli_reports_worker_import_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    task = make_slider_suite(tmp_path) / "slide-a"
+    (task.parent / "adapter.py").write_text("import missing_reset_dependency\n")
+    actions = tmp_path / "actions.json"
+    actions.write_text("[[1]]")
+    result = CliRunner().invoke(
+        app, ["verify-warm-reset", str(task), "--actions", str(actions), "--sandbox", "local"]
+    )
+    assert result.exit_code == 1
+    assert "ModuleNotFoundError" in result.output and "missing_reset_dependency" in result.output
+    assert "see None" not in result.output
+    (log,) = tmp_path.glob("chamber-reset-*/cold/*.log")
+    assert str(log) in result.stderr and log.is_file()
+
+
 def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     task = make_slider_suite(tmp_path) / "slide-a"

@@ -1,19 +1,24 @@
-"""`chamber cloud blsc|ackcs ...`: inspect and clean up BLSC cloud GPU hosts.
+"""`chamber cloud blsc|ackcs|autodl ...`: inspect and manage cloud GPU hosts.
 
-The standalone BLSC / ACKCS subcommands (zones, GPUs, images, prices, live hosts, custom
-images, cleanup). `chamber run --env blsc|blsc-ackcs` itself lives in `chamber.cli.main`;
-it shares `blsc_client` from here.
+AutoDL manages standalone Container Instance Pro hosts. The BLSC and ACKCS
+commands share `blsc_client` with `chamber run --env blsc|blsc-ackcs` in `chamber.cli.main`.
 """
 
 import json
+import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from chamber.cli.common import fail
 
-cloud_app = typer.Typer(help="Cloud GPU hosts for `chamber run --env ...`.", no_args_is_help=True)
+if TYPE_CHECKING:
+    from chamber.cloud.autodl import AutodlClient
+
+cloud_app = typer.Typer(help="Inspect and manage cloud GPU hosts.", no_args_is_help=True)
 blsc_app = typer.Typer(
     help="BLSC (Beijing Supercomputing Center AI Cloud) PostPaid GPU ECS VMs.",
     no_args_is_help=True,
@@ -22,8 +27,10 @@ ackcs_app = typer.Typer(
     help="BLSC Container Cloud (ACKCS) PostPaid vGPU containers that run jobs with bwrap.",
     no_args_is_help=True,
 )
+autodl_app = typer.Typer(help="AutoDL Container Instance Pro GPU hosts.", no_args_is_help=True)
 cloud_app.add_typer(blsc_app, name="blsc")
 cloud_app.add_typer(ackcs_app, name="ackcs")
+cloud_app.add_typer(autodl_app, name="autodl")
 
 
 def blsc_client(credentials_file: Path | None):
@@ -510,4 +517,302 @@ def ackcs_cleanup_cmd(
         raise typer.Exit(1)
 
 
-__all__ = ["ackcs_app", "blsc_app", "blsc_client", "cloud_app"]
+# --------------------------------------------------------------------------- cloud autodl
+
+AutodlCredentialsOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--credentials-file",
+        help="Token file (default: AUTODL_TOKEN, then ~/.chamber/autodl.env).",
+    ),
+]
+AutodlUuidArg = Annotated[str, typer.Argument(help="AutoDL Pro instance UUID (pro-...).")]
+AutodlStopTimeout = Annotated[
+    float, typer.Option("--timeout", min=1, help="Seconds to wait for shutdown per instance.")
+]
+
+
+@contextmanager
+def _autodl_client(credentials_file: Path | None) -> Iterator["AutodlClient"]:
+    """Turn credential, API, ledger and input errors into one clean CLI failure."""
+    from chamber.cloud.autodl import AutodlClient, AutodlCredentials, AutodlError
+
+    try:
+        yield AutodlClient(AutodlCredentials.load(credentials_file))
+    except (AutodlError, ValueError) as exc:
+        fail(f"autodl: {exc}")
+
+
+@autodl_app.command("balance")
+def autodl_balance(credentials_file: AutodlCredentialsOpt = None) -> None:
+    """Show AutoDL wallet balances in CNY."""
+    with _autodl_client(credentials_file) as client:
+        balance = client.balance()
+        typer.echo(
+            f"assets={balance.assets_cny:.3f} CNY\taccumulate={balance.accumulate_cny:.3f} CNY\t"
+            f"voucher_balance={balance.voucher_balance_cny:.3f} CNY"
+        )
+
+
+@autodl_app.command("stock")
+def autodl_stock(
+    region: Annotated[str, typer.Option(help="AutoDL region sign.")],
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """List idle and total GPU counts for one region."""
+    with _autodl_client(credentials_file) as client:
+        for gpu in client.gpu_stock(region):
+            typer.echo(f"{gpu.gpu_name}\tidle={gpu.idle_gpu_num}\ttotal={gpu.total_gpu_num}")
+
+
+@autodl_app.command("specs")
+def autodl_specs() -> None:
+    """Show local GPU model aliases and the default base image (no token required)."""
+    from chamber.cloud.autodl import DEFAULT_BASE_IMAGE, GPU_SPEC_ALIASES
+
+    for model, spec in GPU_SPEC_ALIASES.items():
+        typer.echo(f"{model}\t{spec}")
+    typer.echo(f"default image\t{DEFAULT_BASE_IMAGE}")
+
+
+@autodl_app.command("images")
+def autodl_images(credentials_file: AutodlCredentialsOpt = None) -> None:
+    """List all your private AutoDL images."""
+    with _autodl_client(credentials_file) as client:
+        images = client.list_private_images()
+        for image in images:
+            typer.echo(
+                f"{image.image_uuid}\t{image.name}\t{image.status}\t"
+                f"{image.image_size if image.image_size is not None else ''}\t"
+                f"{image.create_at or ''}"
+            )
+        typer.echo(f"{len(images)} image(s)", err=True)
+
+
+@autodl_app.command("list")
+def autodl_list(
+    show_all: Annotated[
+        bool, typer.Option("--all", help="Also list instances Chamber did not create.")
+    ] = False,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """List AutoDL Pro instances, marking those recorded in this machine's ledger."""
+    from chamber.cloud.autodl import ALIAS_PREFIX, AutodlLedger
+
+    with _autodl_client(credentials_file) as client:
+        tracked = {e["instance_uuid"] for e in AutodlLedger().entries()}
+        shown = 0
+        for inst in client.list_instances():
+            mine = inst.instance_name.startswith(ALIAS_PREFIX)
+            if not (mine or show_all):
+                continue
+            mark = "[chamber]" if mine else "[other]"
+            if inst.instance_uuid in tracked:
+                mark += "[ledger]"
+            typer.echo(
+                f"{mark}\t{inst.instance_uuid}\t{inst.instance_name}\t{inst.status}\t"
+                f"{inst.region_sign}\t{inst.gpu_name}"
+            )
+            shown += 1
+        typer.echo(f"{shown} instance(s)", err=True)
+
+
+def _autodl_start_command(
+    pubkey_file: Path | None, no_pubkey: bool, start_command: str | None
+) -> str | None:
+    from chamber.cloud.autodl import build_pubkey_start_command
+
+    if no_pubkey and pubkey_file is not None:
+        raise ValueError("--pubkey-file and --no-pubkey are mutually exclusive")
+    if no_pubkey:
+        return start_command
+    path = (pubkey_file or Path("~/.ssh/id_ed25519.pub")).expanduser()
+    if pubkey_file is None and not path.exists():
+        return start_command
+    try:
+        key = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
+        raise ValueError(f"cannot read SSH public key {path}") from None
+    # Strip just the file's terminating newline, never embedded lines or extra keys.
+    key = key.removesuffix("\r\n") if key.endswith("\r\n") else key.removesuffix("\n")
+    return build_pubkey_start_command(key, start_command)
+
+
+@autodl_app.command("create")
+def autodl_create(
+    model: Annotated[
+        str,
+        typer.Option("--model", "--gpu", "--gpu-spec", help="GPU alias or exact gpu_spec_uuid."),
+    ] = "5090",
+    gpus: Annotated[int, typer.Option(min=1, help="GPU count.")] = 1,
+    disk_gb: Annotated[
+        int, typer.Option("--disk-gb", min=0, help="Extra system disk space in GB.")
+    ] = 0,
+    image: Annotated[
+        str | None, typer.Option("--image", "--image-uuid", help="Image UUID (default: see specs).")
+    ] = None,
+    cuda_v_from: Annotated[int, typer.Option(min=0, help="Minimum CUDA version code.")] = 120,
+    region: Annotated[
+        list[str] | None,
+        typer.Option("--region", "--data-center", help="Allowed data center (repeatable)."),
+    ] = None,
+    name: Annotated[str | None, typer.Option(help="Instance name, prefixed with chamber-.")] = None,
+    pubkey_file: Annotated[
+        Path | None, typer.Option(help="Public key (default: ~/.ssh/id_ed25519.pub if present).")
+    ] = None,
+    no_pubkey: Annotated[bool, typer.Option("--no-pubkey", help="Skip SSH key setup.")] = False,
+    start_command: Annotated[str | None, typer.Option(help="Run after SSH key setup.")] = None,
+    wait: Annotated[
+        bool, typer.Option("--wait", help="Wait for running and show SSH access.")
+    ] = False,
+    timeout: Annotated[float, typer.Option(min=1, help="Seconds to wait for running.")] = 600,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """Create one billable AutoDL Pro instance and immediately record its UUID."""
+    from chamber.cloud.autodl import ALIAS_PREFIX, DEFAULT_BASE_IMAGE, AutodlError, AutodlLedger
+
+    with _autodl_client(credentials_file) as client:
+        alias = name.strip() if name is not None else secrets.token_hex(4)
+        if not alias or not alias.isprintable():
+            raise ValueError("expected a non-empty, single-line instance name")
+        if not alias.startswith(ALIAS_PREFIX):
+            alias = ALIAS_PREFIX + alias
+        command = _autodl_start_command(pubkey_file, no_pubkey, start_command)
+        ledger = AutodlLedger()
+        ledger.entries()  # Fail before billing if the ledger cannot be opened or parsed.
+        try:
+            uuid = client.create(
+                model,
+                req_gpu_amount=gpus,
+                expand_system_disk_by_gb=disk_gb,
+                image_uuid=image if image is not None else DEFAULT_BASE_IMAGE,
+                cuda_v_from=cuda_v_from,
+                data_center_list=region,
+                instance_name=alias,
+                start_command=command,
+            )
+        except AutodlError as exc:
+            fail(f"autodl: {exc}. Check 'chamber cloud autodl list' for {alias} before retrying.")
+        try:
+            ledger.upsert(alias, instance_uuid=uuid)
+        except AutodlError as exc:
+            fail(
+                f"autodl: created {uuid} but {exc}. To release: chamber cloud autodl release {uuid}"
+            )
+        typer.echo(f"created\t{uuid}\t{alias}")
+        if wait:
+            client.wait_running(uuid, timeout_s=timeout)
+            snapshot = client.snapshot(uuid)
+            typer.echo(json.dumps(snapshot.as_dict(), indent=2, ensure_ascii=False))
+            if snapshot.proxy_host and snapshot.ssh_port:
+                typer.echo(f"ssh\t{snapshot.proxy_host}:{snapshot.ssh_port}")
+
+
+@autodl_app.command("snapshot")
+def autodl_snapshot(
+    instance_uuid: AutodlUuidArg, credentials_file: AutodlCredentialsOpt = None
+) -> None:
+    """Show instance details and SSH endpoint without login secrets."""
+    with _autodl_client(credentials_file) as client:
+        typer.echo(
+            json.dumps(client.snapshot(instance_uuid).as_dict(), indent=2, ensure_ascii=False)
+        )
+
+
+@autodl_app.command("power-on")
+def autodl_power_on(
+    instance_uuid: AutodlUuidArg,
+    start_command: Annotated[str | None, typer.Option(help="Command to run on startup.")] = None,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """Start a stopped instance with GPU billing."""
+    with _autodl_client(credentials_file) as client:
+        client.power_on(instance_uuid, start_command=start_command)
+        typer.echo(f"power-on\t{instance_uuid}")
+
+
+@autodl_app.command("power-off")
+def autodl_power_off(
+    instance_uuid: AutodlUuidArg, credentials_file: AutodlCredentialsOpt = None
+) -> None:
+    """Power off an instance without releasing it."""
+    with _autodl_client(credentials_file) as client:
+        client.power_off(instance_uuid)
+        typer.echo(f"power-off\t{instance_uuid}")
+
+
+@autodl_app.command("save-image")
+def autodl_save_image(
+    instance_uuid: AutodlUuidArg,
+    name: Annotated[str, typer.Option(help="Name for the new private image.")],
+    stop_first: Annotated[
+        bool,
+        typer.Option("--stop-first", help="Power off and wait for shutdown before saving."),
+    ] = False,
+    timeout: AutodlStopTimeout = 120,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """Save a stopped instance as a private image and print its UUID."""
+    with _autodl_client(credentials_file) as client:
+        typer.echo(client.save_image(instance_uuid, name, stop_first=stop_first, timeout_s=timeout))
+
+
+@autodl_app.command("release")
+def autodl_release(
+    instance_uuid: AutodlUuidArg,
+    timeout: AutodlStopTimeout = 120,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """Stop and permanently release one instance by its exact UUID."""
+    from chamber.cloud.autodl import AutodlError, AutodlLedger
+
+    with _autodl_client(credentials_file) as client:
+        client.stop_and_release(instance_uuid, timeout_s=timeout)
+        try:
+            AutodlLedger().remove(instance_uuid)
+        except AutodlError as exc:
+            fail(f"autodl: released {instance_uuid}, but the ledger could not be updated: {exc}")
+        typer.echo(f"released\t{instance_uuid}")
+
+
+@autodl_app.command("cleanup")
+def autodl_cleanup(
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Apply the preview (default: dry run).")
+    ] = False,
+    ledger_only: Annotated[
+        bool, typer.Option("--ledger-only", help="Only instances tracked on this machine.")
+    ] = False,
+    timeout: AutodlStopTimeout = 120,
+    credentials_file: AutodlCredentialsOpt = None,
+) -> None:
+    """Preview release of all live chamber-* instances and removal of stale ledger entries."""
+    from chamber.cloud.autodl import AutodlLedger, cleanup, cleanup_candidates
+
+    with _autodl_client(credentials_file) as client:
+        ledger = AutodlLedger()
+        items = cleanup_candidates(client, ledger, ledger_only=ledger_only)
+        if not items:
+            typer.echo("nothing to clean up")
+            return
+        for item in items:
+            action = "RELEASE" if item.action == "release" else "forget"
+            typer.echo(
+                f"{action}\t{item.instance_uuid}\t{item.alias}\t{item.status}\t({item.source})"
+            )
+        if not yes:
+            typer.echo("dry run: pass --yes to release the instances above and update the ledger")
+            return
+        failed = False
+        for item in cleanup(client, ledger, items, timeout_s=timeout):
+            if item.error:
+                failed = True
+                typer.secho(f"failed: {item.instance_uuid}: {item.error}", err=True, fg="red")
+            else:
+                verb = "released" if item.action == "release" else "forgot"
+                typer.echo(f"{verb}\t{item.instance_uuid}")
+        if failed:
+            raise typer.Exit(1)
+
+
+__all__ = ["ackcs_app", "autodl_app", "blsc_app", "blsc_client", "cloud_app"]

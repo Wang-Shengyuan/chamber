@@ -9,6 +9,7 @@ verifier grading of an oracle vs. a no-op episode, and crash recovery in a warm 
 import asyncio
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -135,6 +136,31 @@ def test_oracle_succeeds_and_noop_fails_on_one_warm_worker(tmp_path: Path) -> No
         assert json.loads(records[0].read_text())["metrics"]["physics_backend"] == "reference"
 
     asyncio.run(main())
+
+
+def test_verifier_exception_is_distinct_from_a_real_zero_on_the_same_worker(tmp_path):
+    task = shutil.copytree(PUSH, tmp_path / "task")
+    (task / "verify").mkdir()
+    (task / "verify/checks.py").write_text(
+        "def verify(ctx):\n"
+        "    if ctx.record['seed'] == 0: raise RuntimeError('broken verifier')\n"
+        "    return {'success': 0}\n"
+    )
+
+    async def run():
+        w = worker(task, tmp_path, num_envs=2, bridge=True)
+        await w.start()
+        try:
+            await w.reset_batch([0, 1])
+            return await w.verify_batch()
+        finally:
+            await w.close()
+
+    invalid, miss = asyncio.run(run())
+    assert invalid.reward == miss.reward == 0
+    assert not invalid.reward_valid and not invalid.trainable and invalid.error_kind
+    assert invalid.error_type == "RuntimeError"
+    assert miss.reward_valid and miss.trainable and miss.error_kind is None
 
 
 def test_vectorized_worker_steps_envs_in_lockstep(tmp_path: Path) -> None:

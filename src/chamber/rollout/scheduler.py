@@ -58,6 +58,7 @@ from chamber.rollout.protocol import (
     StepResult,
     TopologyMode,
     TurnRecord,
+    check_batch_verdicts,
     is_batched,
     reset_metadata,
 )
@@ -732,12 +733,7 @@ class AsyncRolloutPool:
         traj.finish()
         verdict = await slot.worker.verify()
         tm.verify_sec = time.monotonic() - t
-        traj.native_scores = getattr(verdict, "native_scores", {})
-        traj.episode_reward, traj.success, traj.reward_breakdown = (
-            verdict.reward,
-            verdict.success,
-            verdict.breakdown,
-        )
+        traj.record_verdict(verdict)
         tm.total_sec = time.monotonic() - start + tm.boot_sec
         return traj
 
@@ -754,7 +750,7 @@ class AsyncRolloutPool:
             )
         except WorkerCallError as exc:
             raise WorkerCrashedError(f"reset_batch failed: {exc}") from exc
-        for traj, obs in zip(trajs, observations, strict=False):
+        for traj, obs in zip(trajs, observations, strict=True):
             traj.reset_info = reset_metadata(obs.get("info"), traj.request.seed)
         reset = time.monotonic() - t
         n_envs = worker.capabilities.num_envs
@@ -791,7 +787,8 @@ class AsyncRolloutPool:
         t = time.monotonic()
         verdicts = await worker.verify_batch()
         dt_verify = time.monotonic() - t
-        for traj, verdict in zip(trajs, verdicts, strict=False):
+        check_batch_verdicts(verdicts, len(trajs))
+        for traj, verdict in zip(trajs, verdicts, strict=True):
             traj.finish()
             tm = traj.timing
             tm.queue_sec = start - queued_at
@@ -799,12 +796,7 @@ class AsyncRolloutPool:
             tm.verify_sec = dt_verify / len(reqs)
             tm.boot_sec = worker.boot_sec / len(reqs) if fresh else 0.0
             tm.total_sec = time.monotonic() - start + tm.boot_sec
-            traj.native_scores = getattr(verdict, "native_scores", {})
-            traj.episode_reward, traj.success, traj.reward_breakdown = (
-                verdict.reward,
-                verdict.success,
-                verdict.breakdown,
-            )
+            traj.record_verdict(verdict)
         return trajs
 
     # ------------------------------------------------------------------ streaming
@@ -914,6 +906,7 @@ class AsyncRolloutPool:
                         # The consumer is shutting down and may never drain the queue.
                         for traj in batch:
                             traj.error = f"{type(exc).__name__}: {exc}"
+                            traj.reward_valid = traj.trainable = False
                             traj.error_type = type(exc).__name__
                             traj.error_kind = "infra_error"
                             traj.timing.total_sec = time.monotonic() - started

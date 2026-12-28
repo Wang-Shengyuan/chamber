@@ -23,8 +23,8 @@ So a task's `verify/checks.py` holds only its grading logic::
         mesh = ctx.mesh("gear.stl")
         return {"watertight": float(mesh.watertight)}
 
-Any exception in `verify` scores every key 0.0 (the reason goes to `details.json`); the
-runner itself always exits 0 once a reward is written.
+Exceptions still score zero for evaluation. `details.json` distinguishes verifier
+failures and missing or malformed rewards from valid zero scores for training.
 
 Environment (set by `test.sh`): `CHAMBER_KIND`, `CHAMBER_REWARD_KEYS`, `CHAMBER_REWARD_PATH`,
 `CHAMBER_ARTIFACTS_DIR`, `CHAMBER_VERIFY_ENTRY` (the checks file), `CHAMBER_SCENE_CONFIG`
@@ -155,6 +155,7 @@ class VerifyContext:
     stages: list[str] = field(default_factory=list)
     notes: dict[str, Any] = field(default_factory=dict)
     _evidence: list[dict[str, Any]] = field(default_factory=list)
+    reward_valid: bool = True
 
     # ------------------------------------------------------------------ record
 
@@ -312,14 +313,12 @@ def declarative_rewards(ctx: VerifyContext) -> dict[str, float]:
     return out
 
 
-def _clamp(value: Any) -> float:
-    if isinstance(value, bool):
-        return float(value)
+def _clamp(value: Any) -> float | None:
     try:
         number = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return max(0.0, min(1.0, number)) if math.isfinite(number) else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(0.0, min(1.0, number)) if math.isfinite(number) else None
 
 
 def finalize(ctx: VerifyContext, result: Any) -> dict[str, float]:
@@ -334,10 +333,15 @@ def finalize(ctx: VerifyContext, result: Any) -> dict[str, float]:
     for stage in ctx.stages:
         if stage in keys and stage not in values:
             values[stage] = float(ctx.stage_reached(stage))
-    rewards = {k: values.get(k, 0.0) for k in keys}
+    rewards = {k: values.get(k) or 0.0 for k in keys}
     if SUCCESS in keys and SUCCESS not in values:
         parts = [rewards[k] for k in keys if k != SUCCESS]
-        rewards[SUCCESS] = 1.0 if parts and all(v >= FULL for v in parts) else 0.0
+        if parts:
+            values[SUCCESS] = rewards[SUCCESS] = float(all(v >= FULL for v in parts))
+    invalid = [k for k in keys if values.get(k) is None]
+    if invalid or not keys:
+        ctx.reward_valid = False
+        ctx.note("invalid_reward_keys", invalid)
     return {k: round(v, 6) for k, v in rewards.items()}
 
 
@@ -378,17 +382,29 @@ def grade(ctx: VerifyContext, entry: Path | None) -> dict[str, float]:
     elif ctx.scene_decl.success is not None or ctx.scene_decl.stages:
         result = declarative_rewards(ctx)
     elif ctx.kind == "world":
-        result = {SUCCESS: 1.0 if ctx.metrics.get(SUCCESS) == 1.0 else 0.0}
+        success = ctx.metrics.get(SUCCESS)
+        result = {SUCCESS: float(success == 1.0) if _clamp(success) is not None else None}
         ctx.note("graded_by", "world metrics")
     else:
         raise FileNotFoundError("nothing to grade: no verify/checks.py and no scene success:")
     return finalize(ctx, result)
 
 
-def write_reward(ctx: VerifyContext, rewards: dict[str, float], status: str) -> None:
+def write_reward(
+    ctx: VerifyContext, rewards: dict[str, float], status: str, error_type: str | None = None
+) -> None:
     ctx.reward_path.parent.mkdir(parents=True, exist_ok=True)
     ctx.reward_path.write_text(json.dumps(rewards) + "\n")
-    details = {**ctx.notes, "status": status, "rewards": rewards}
+    valid = ctx.reward_valid and status == "ok"
+    details = {
+        **ctx.notes,
+        "status": status,
+        "rewards": rewards,
+        "reward_valid": valid,
+        "trainable": valid,
+        "error_kind": None if valid else "infra_error",
+        "error_type": None if valid else error_type or "InvalidRewardError",
+    }
     (ctx.verifier_dir / "details.json").write_text(
         json.dumps(details, indent=2, sort_keys=True, default=str) + "\n"
     )
@@ -408,17 +424,20 @@ def run(env: Mapping[str, str] | None = None) -> dict[str, float]:
             artifacts_dir=Path(env.get("CHAMBER_ARTIFACTS_DIR") or DEFAULT_ARTIFACTS_DIR),
         )
         rewards = dict.fromkeys(keys, 0.0)
-        write_reward(ctx, rewards, f"scene config unusable: {type(exc).__name__}: {exc}")
+        error_type = type(exc).__name__
+        write_reward(ctx, rewards, f"scene config unusable: {error_type}: {exc}", error_type)
         return rewards
     entry = Path(env.get(VERIFY_ENTRY_ENV) or DEFAULT_VERIFY_ENTRY)
+    error_type = None
     try:
         rewards = grade(ctx, entry)
         status = "ok"
     except Exception as exc:  # noqa: BLE001 - every failure grades 0 with its reason
+        error_type = type(exc).__name__
         rewards = dict.fromkeys(ctx.reward_keys, 0.0)
-        status = f"{type(exc).__name__}: {exc}"
+        status = f"{error_type}: {exc}"
         ctx.note("traceback", traceback.format_exc(limit=5)[-3000:])
-    write_reward(ctx, rewards, status)
+    write_reward(ctx, rewards, status, error_type)
     return rewards
 
 

@@ -214,7 +214,10 @@ class RolloutOutput(WireModel):
     raw_score: float | None = None
     policy_calls: int | None = None
     error: None = None
-    error_kind: None = None
+    error_kind: str | None = None
+    error_type: str | None = None
+    reward_valid: bool = True
+    trainable: bool = True
 
     def episode(self):
         data = self.model_dump()

@@ -14,13 +14,13 @@ for raw local runs, any artifacts dir with `episode_record.json` or
 * `agent/vlm_trajectory.json` (model messages), the task's `task.toml` /
   `instruction.md` (from `result.json` or `--task-dir`).
 
-Outcome: rewards from the verifier (else the verified record, else the recording) give
-`success` (`rewards[success_key] >= threshold`) or `failure`; a trial with no reward
-and an exception (or a recording that says `error`) is `error`. Failure episodes are
-first-class: `filter_episodes(..., "failure")` mines them for RL / DPO feedback.
+Outcome: Harbor trials require a valid verifier reward. Raw local recordings may
+use the record or recording instead. Invalid trials remain visible as errors and
+cannot be exported as passing examples or as genuine policy failures.
 """
 
 import json
+import math
 import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -82,6 +82,9 @@ class Episode:
     meta: dict[str, Any] = field(default_factory=dict)
     vlm_trajectory: dict[str, Any] | None = None
     task_meta: dict[str, Any] = field(default_factory=dict)
+    reward_valid: bool = True
+    trainable: bool = True
+    error_kind: str | None = None
 
     @property
     def has_full_steps(self) -> bool:
@@ -101,6 +104,9 @@ class Episode:
             "reward": self.reward,
             "rewards": self.rewards,
             "reward_source": self.reward_source,
+            "reward_valid": self.reward_valid,
+            "trainable": self.trainable,
+            "error_kind": self.error_kind,
             "seed": self.seed,
             "track": self.track,
             "engine": self.engine,
@@ -238,9 +244,38 @@ def _exception(info: Any) -> str | None:
 
 def _as_float(value: Any) -> float | None:
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _harbor_reward_valid(result: dict[str, Any]) -> bool:
+    if "verifier_result" in result:
+        verifier = result["verifier_result"]
+        if not isinstance(verifier, dict) or not verifier.get("rewards"):
+            return False  # A leftover file cannot repair an explicitly missing result.
+    if "reward_valid" in result:
+        return result["reward_valid"] is True
+    # Older exports may only carry the exception policy. An agent timeout can
+    # still be graded, whereas a verifier timeout invalidates even a written score.
+    for part in (result, *(result.get("step_results") or [])):
+        if not isinstance(part, dict):
+            return False
+        if not (exc := part.get("exception_info")):
+            continue
+        if not isinstance(exc, dict):
+            return False
+        from harbor.models.trial.error_policy import policy_for
+
+        policy = exc.get("policy") or exc.get("policy_override") or {}
+        if not isinstance(policy, dict):
+            return False
+        default = policy_for(exc.get("exception_type", "")).has_valid_reward
+        override = policy.get("has_valid_reward")
+        if (default if override is None else override) is not True:
+            return False
+    return True
 
 
 def _keyframes(artifacts: Path | None, record: dict[str, Any] | None) -> list[Path]:
@@ -290,14 +325,19 @@ def load_trial(
             record = loaded if isinstance(loaded, dict) else None
     traj_verified = verify_trajectory(traj_dir, secret) if traj_dir else None
 
-    # Rewards: verifier > verified record > (untrusted) recording.
+    # Never let a stale reward file or a recording override a failed Harbor verifier.
     rewards: dict[str, Any] | None = None
     source = None
-    reward_json = _json(trial_dir / "verifier" / "reward.json")
-    if isinstance(reward_json, dict) and reward_json:
-        rewards, source = reward_json, "verifier/reward.json"
-    elif ((result.get("verifier_result") or {}).get("rewards")) is not None:
-        rewards, source = result["verifier_result"]["rewards"], "result.json"
+    verifier = result.get("verifier_result") or {}
+    reward_path = trial_dir / "verifier" / "reward.json"
+    details_path = reward_path.with_name("details.json")
+    details = _json(details_path) if details_path.is_file() else {}
+    if not isinstance(verifier, dict) or not isinstance(details, dict):
+        verifier, details = {}, {"reward_valid": False}
+    if reward_path.is_file():
+        rewards, source = _json(reward_path), "verifier/reward.json"
+    elif result:
+        rewards, source = verifier.get("rewards"), "result.json"
     elif record is not None and verified and record.get("metrics"):
         rewards, source = record["metrics"], "episode_record (verified)"
     elif record is not None and record.get("metrics") and verified is None:
@@ -306,16 +346,23 @@ def load_trial(
         rewards, source = meta["rewards"], "trajectory/episode_meta.json (unverified)"
 
     exception = _exception(result.get("exception_info")) or (meta.get("error") or None)
-    if rewards is not None:
-        value = _as_float(rewards.get(success_key, 0.0)) or 0.0
-        outcome: Outcome = "success" if value >= threshold else "failure"
-    elif exception or meta.get("outcome") == "error":
-        outcome, value = "error", 0.0
-    elif meta:
-        outcome, value = "failure", 0.0  # Recorded but never graded (e.g. killed world).
+    flags = (result, verifier, details, meta)
+    value = _as_float(rewards.get(success_key)) if isinstance(rewards, dict) else None
+    valid = (
+        value is not None
+        and _harbor_reward_valid(result)
+        and all(s.get("reward_valid", True) is True for s in (verifier, details, meta))
+        and details.get("status", "ok") == "ok"
+        and meta.get("outcome") != "error"
+        and (not result or all(_as_float(v) is not None for v in rewards.values()))
+    )
+    trainable = valid and all(s.get("trainable", True) is True for s in flags)
+    error_kind = None
+    if not valid:
+        error_kind = next((s["error_kind"] for s in flags if s.get("error_kind")), "infra_error")
+        outcome, value, rewards = "error", 0.0, {}
     else:
-        outcome, value = "error", 0.0
-    rewards = rewards or {}
+        outcome = "success" if value >= threshold else "failure"
 
     # Task resolution: result.json task path, then --task-dir by name.
     task_dir: Path | None = None
@@ -368,6 +415,9 @@ def load_trial(
         reward=value,
         rewards=rewards,
         reward_source=source,
+        reward_valid=valid,
+        trainable=trainable,
+        error_kind=error_kind,
         instruction=instruction,
         task_dir=task_dir,
         engine=task_meta.get("engine") or meta.get("engine"),
@@ -426,7 +476,12 @@ def collect(
 def filter_episodes(episodes: Sequence[Episode], outcome: str = "all") -> list[Episode]:
     if outcome not in FILTERS:
         raise ValueError(f"filter must be one of {FILTERS}, got {outcome!r}")
-    return [e for e in episodes if outcome == "all" or e.outcome == outcome]
+    return [
+        e
+        for e in episodes
+        if outcome == "all"
+        or (e.outcome == outcome and (outcome == "error" or (e.reward_valid and e.trainable)))
+    ]
 
 
 def counts(episodes: Sequence[Episode]) -> dict[str, int]:

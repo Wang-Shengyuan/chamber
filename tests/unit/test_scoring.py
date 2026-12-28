@@ -75,6 +75,35 @@ def test_harness_denominator_and_checkpoint_before_next_episode(tmp_path):
     assert summary["completed"] == summary["failed_count"] == 1
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_breakdown_is_invalid_before_and_after_dense_selection(bad):
+    with pytest.raises(ValueError, match="progress"):
+        AdapterHandler(object(), max_steps=1)._grade({"success": False, "progress": bad})
+    for key in ("progress", None):
+        ep = EpisodeResult()
+        verdict = SimpleNamespace(success=True, reward=1, breakdown={"progress": bad})
+        apply_verdict(ep, verdict, EpisodeConfig(dense_reward_key=key))
+        assert not ep.reward_valid and not ep.trainable and ep.error_kind
+        assert not ep.success and ep.reward == 0
+        json.dumps(ep.breakdown, allow_nan=False)
+
+
+def test_invalid_native_grade_is_recorded_as_error_with_full_official_denominator(tmp_path):
+    suite = dataset(tmp_path)
+    win, invalid, missing = [RolloutRequest(suite / "slide-a", i) for i in range(3)]
+    journal = Checkpoint({"out": tmp_path}, [win, invalid, missing])
+    journal.record(win, EpisodeResult(success=True, reward=1), None, 1)
+    ep = EpisodeResult()
+    apply_verdict(ep, VerifyResult(0, False, native_scores={"valid": False}), EpisodeConfig())
+    journal.record(invalid, ep, None, 1)
+    _, row = read_records(journal.path)
+    assert row["status"] == "error" and row["error_kind"]
+    assert not row["reward_valid"] and not row["trainable"]
+    report = score_runs([tmp_path], suite)
+    assert report["success_rate"] == pytest.approx(1 / 3)
+    assert report["completed_success_rate"] == 1 and report["official_score"]["total"] == 3
+
+
 def _stub_rollout_episodes(monkeypatch, wins, completed):
     """Keep the real runners, checkpoint and scoring. Stub only workers and episode outcomes."""
     from chamber.rollout import harness

@@ -5,6 +5,7 @@ import dataclasses
 import datetime as _dt
 import json
 import logging
+import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -14,7 +15,14 @@ from urllib.parse import urlsplit
 from chamber.rollout.action_spec import ActionSpec
 from chamber.rollout.harnesses import DIRECT_HARNESSES, HARNESSES, Harness, controller_options
 from chamber.rollout.policies import images_of, parse_action_text, png_data_url, split_reasoning
-from chamber.rollout.protocol import PolicyError, RolloutRequest, StepResult, reset_metadata
+from chamber.rollout.protocol import (
+    ErrorKind,
+    PolicyError,
+    RolloutRequest,
+    StepResult,
+    VerifyResult,
+    reset_metadata,
+)
 from chamber.rollout.transport import PostJson, _is_context_length, post_json
 from chamber.rollout.wire import WorkerCallError, WorkerCrashedError, breaks_world, step_timings
 from chamber.rollout.worker_group import wait_cleanup
@@ -258,6 +266,10 @@ class EpisodeResult:
     completion_tokens: int | None = None
     token_usage: dict[str, int] = field(default_factory=dict)
     native_scores: dict[str, Any] = field(default_factory=dict)
+    reward_valid: bool = True
+    trainable: bool = True
+    error_kind: ErrorKind | None = None
+    error_type: str | None = None
 
     def metrics(self) -> dict[str, Any]:
         """Common fields for trainer annotations, episode stats and ATIF."""
@@ -272,6 +284,8 @@ class EpisodeResult:
                     "worker",
                     "bytes",
                     "effective_config_summary",
+                    "error_kind",
+                    "error_type",
                 )
                 if getattr(self, k) is not None
             },
@@ -279,6 +293,8 @@ class EpisodeResult:
             "format_errors": self.format_errors,
             "sim_steps": self.sim_steps,
             "stop_reason": self.stop_reason,
+            "reward_valid": self.reward_valid,
+            "trainable": self.trainable,
             **({"token_usage": self.token_usage} if self.token_usage else {}),
             **({"exit_code": self.harness_exit_code} if self.harness_exit_code is not None else {}),
             **({"raw_score": self.breakdown["raw_score"]} if "raw_score" in self.breakdown else {}),
@@ -288,15 +304,18 @@ class EpisodeResult:
 
 def apply_verdict(episode: EpisodeResult, verdict: Any, cfg: EpisodeConfig) -> None:
     """The worker's verdict as the episode's reward (dense key, format shaping)."""
-    episode.success = bool(verdict.success)
-    episode.breakdown = dict(verdict.breakdown)
-    episode.native_scores = dict(getattr(verdict, "native_scores", {}))
+    result = VerifyResult.checked(verdict, episode.reset_info)
     key = cfg.dense_reward_key
-    episode.reward = float(
-        verdict.breakdown[key] if key and key in verdict.breakdown else verdict.reward
-    )
-    if cfg.format_penalty and episode.turns:
-        episode.reward -= cfg.format_penalty * episode.format_errors / episode.turns
+    reward = float(result.breakdown[key] if key and key in result.breakdown else result.reward)
+    if cfg.format_penalty and episode.turns and result.reward_valid:
+        reward -= cfg.format_penalty * episode.format_errors / episode.turns
+    if not math.isfinite(reward):
+        result = VerifyResult.invalid("InvalidRewardError")
+    episode.reward = reward if result.reward_valid else 0.0
+    episode.success, episode.breakdown = result.success, result.breakdown
+    episode.native_scores = result.native_scores
+    episode.reward_valid, episode.trainable = result.reward_valid, result.trainable
+    episode.error_kind, episode.error_type = result.error_kind, result.error_type
 
 
 def _now() -> _dt.datetime:

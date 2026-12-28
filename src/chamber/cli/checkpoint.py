@@ -388,6 +388,8 @@ class Checkpoint:
     def record(self, req, episode, error, wall):
         counters = episode if episode is not None else error
         info = getattr(counters, "reset_info", None) or {}
+        if error is None and not getattr(episode, "reward_valid", True):
+            error = getattr(episode, "error_type", None) or "InvalidRewardError"
         ok = episode is not None and error is None
         item = self.item(req)
         validate_reset_seeds(info, req.seed)
@@ -419,6 +421,8 @@ class Checkpoint:
             "attempt_index": attempt,
             "success": episode.success if ok else False,
             "reward": reward if ok else 0.0,
+            "reward_valid": ok,
+            "trainable": ok and getattr(episode, "trainable", True),
             "raw_score": breakdown.get("raw_score") if ok else None,
             "native_scores": getattr(episode, "native_scores", {}) if ok else {},
             "turns": getattr(counters, "num_turns", getattr(counters, "turns", 0)),

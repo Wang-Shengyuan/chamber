@@ -27,8 +27,9 @@ Pure data plus `typing.Protocol`s (stdlib only), shared by evaluation and RL pos
 """
 
 import dataclasses
+import math
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -186,6 +187,22 @@ class RolloutTiming:
 # --------------------------------------------------------------------------- trajectories
 
 
+def reward_flags(*sources: Mapping[str, Any]) -> tuple[bool, bool]:
+    """A verifier or SDK can veto credit or training. Absent flags are legacy verdicts."""
+    valid = all(
+        isinstance(s, Mapping) and s.get("valid", True) == 1 and s.get("reward_valid", True) == 1
+        for s in sources
+    )
+    return valid, valid and all(s.get("trainable", True) == 1 for s in sources)
+
+
+def finite_rewards(values: Iterable[float]) -> bool:
+    try:
+        return all(math.isfinite(v) for v in values)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 @dataclass
 class TurnRecord:
     """One observe -> infer -> act turn."""
@@ -241,6 +258,8 @@ class RolloutTrajectory:
     error_kind: ErrorKind | None = None
     native_scores: dict[str, Any] = field(default_factory=dict)
     error_type: str | None = None
+    reward_valid: bool = True
+    trainable: bool = True
 
     @property
     def done(self) -> bool:
@@ -257,8 +276,24 @@ class RolloutTrajectory:
             self.truncated = True
             self.end_reason = "policy_budget"
 
+    def record_verdict(self, verdict: "VerifyResult") -> None:
+        result = VerifyResult.checked(verdict, self.reset_info, *(t.info for t in self.turns))
+        self.native_scores = result.native_scores
+        self.episode_reward, self.success = result.reward, result.success
+        self.reward_breakdown = result.breakdown
+        self.reward_valid, self.trainable = result.reward_valid, result.trainable
+        self.error_kind, self.error_type = result.error_kind, result.error_type
+        if not result.reward_valid:
+            self.error = result.error_type or "InvalidRewardError"
+            self.end_reason = "error"
+        elif self.end_reason == "success" and not self.success:
+            self.end_reason = "terminated"
+
     def __post_init__(self) -> None:
         self.reset_info = reset_metadata(self.reset_info, self.request.seed)
+        if self.error is not None or not self.reward_valid:
+            self.reward_valid = self.trainable = False
+            self.error_kind = self.error_kind or "infra_error"
         self.validate()
 
     def validate(self) -> None:
@@ -298,6 +333,8 @@ class RolloutTrajectory:
     def episode_metrics(self) -> dict[str, Any]:
         """Direct policies record one valid turn per applied response."""
         metrics = {
+            "reward_valid": self.reward_valid,
+            "trainable": self.trainable,
             "valid_agent_turns": self.num_turns,
             "format_errors": 0,
             "sim_steps": self.sim_steps,
@@ -455,6 +492,71 @@ class VerifyResult:
     success: bool
     breakdown: dict[str, float] = field(default_factory=dict)
     native_scores: dict[str, Any] = field(default_factory=dict)
+    reward_valid: bool = True
+    trainable: bool = True
+    error_kind: ErrorKind | None = None
+    error_type: str | None = None
+    lane: int | None = None
+
+    @classmethod
+    def invalid(cls, error_type: str, keys: Sequence[str] = ()) -> "VerifyResult":
+        return cls(
+            0.0,
+            False,
+            dict.fromkeys(keys, 0.0),
+            reward_valid=False,
+            trainable=False,
+            error_kind="infra_error",
+            error_type=error_type,
+        )
+
+    @classmethod
+    def checked(cls, verdict: Any, *info: Mapping[str, Any]) -> "VerifyResult":
+        """Normalize wire replies and in-process workers before using any reward."""
+        if isinstance(verdict, Mapping):
+            data = verdict
+        else:
+            fields = (*cls.__dataclass_fields__, "valid", "info")
+            data = {k: getattr(verdict, k) for k in fields if hasattr(verdict, k)}
+        breakdown = data.get("breakdown", {})
+        native = data.get("native_scores") or {}
+        if (
+            not isinstance(breakdown, Mapping)
+            or not isinstance(native, Mapping)
+            or data.get("success") not in (True, False)
+            or not finite_rewards((data.get("reward"), *breakdown.values()))
+        ):
+            result = cls.invalid("InvalidRewardError")
+            result.lane = data.get("lane")
+            return result
+        valid, trainable = reward_flags(data, breakdown, native, data.get("info") or {}, *info)
+        return cls(
+            float(data["reward"]) if valid else 0.0,
+            valid and bool(data["success"]),
+            dict(breakdown),
+            dict(native),
+            reward_valid=valid,
+            trainable=trainable,
+            error_kind=data.get("error_kind") or (None if valid else "env_unstable"),
+            error_type=data.get("error_type") or (None if valid else "InvalidRewardError"),
+            lane=data.get("lane"),
+        )
+
+
+def check_batch_verdicts(verdicts: Sequence[Any], count: int) -> None:
+    """Validate the entire reply before assigning positional grades to live lanes."""
+    if len(verdicts) != count:
+        raise RolloutError(f"verify_batch returned {len(verdicts)} verdicts for {count} lanes")
+    # Older workers only implement the positional contract. Once an identity
+    # is supplied, every verdict must identify the expected lane.
+    lanes = [
+        v.get("lane") if isinstance(v, Mapping) else getattr(v, "lane", None) for v in verdicts
+    ]
+    if all(lane is None for lane in lanes):
+        return
+    for i, lane in enumerate(lanes):
+        if type(lane) is not int or lane != i:
+            raise RolloutError(f"verify_batch returned lane {lane!r} at index {i}")
 
 
 @runtime_checkable

@@ -412,12 +412,7 @@ class _ScalarWireOps:
 
     @staticmethod
     def _verify(reply: Mapping[str, Any]) -> VerifyResult:
-        return VerifyResult(
-            float(reply["reward"]),
-            bool(reply["success"]),
-            dict(reply.get("breakdown", {})),
-            dict(reply.get("native_scores") or {}),
-        )
+        return VerifyResult.checked(reply)
 
     async def reset(self, seed: int, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
         reply = await self.call(
@@ -754,7 +749,8 @@ class SubprocessWorldWorker(_ScalarWireOps):
         ]
 
     async def verify_batch(self) -> list[VerifyResult]:
-        return [self._verify(r) for r in (await self.call({"op": "verify_batch"}))["results"]]
+        reply = await self.call({"op": "verify_batch"}, timeout_s=self.verify_timeout_s)
+        return [self._verify(r) for r in reply["results"]]
 
     def abort(self) -> bool:
         if self.alive:

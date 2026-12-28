@@ -661,7 +661,6 @@ class RolloutServer:
                 "raw_score": breakdown.get("raw_score"),
                 "policy_calls": ep.turns,
                 "error": None,
-                "error_kind": None,
             }
         ).model_dump()
 

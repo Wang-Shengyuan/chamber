@@ -605,6 +605,8 @@ class ChamberSkycapGenerator:
                 episodes.append(episode)
                 attempts.record(_EpisodeResult.of(episode))
                 reward, stop_reason = episode.reward, episode.stop_reason
+                if not episode.reward_valid or not episode.trainable:
+                    stop_reason = "error"
                 if stop_reason in ("context_length", "agent_timeout"):
                     reward = 0.0  # As Harbor's sibling does.
                 finished = await trajectory.finish(
@@ -635,6 +637,8 @@ class ChamberSkycapGenerator:
                 self.records.add(phase, trajectory_id, attempt, trajectory)
 
         split = self.hooks.split
+        if stop_reason == "error":
+            return TrialOutcome(trajectory_id=trajectory_id, stop_reason="error")
         if stop_reason == "agent_timeout":
             # Masked by compose whatever skycap captured (Harbor's sibling: not retried).
             return TrialOutcome(

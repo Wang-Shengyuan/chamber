@@ -95,7 +95,7 @@ def _snapshot_metadata(observation: Mapping[str, Any]) -> dict[str, Any]:
         state = observation["robot_state"]
         robot = {k: state[k] for k in ("frame", "base_pose") if k in state}
         if "arms" in state:
-            fields = ("joint_positions", "gripper_position", "ee_pose")
+            fields = ("joint_positions", "gripper_position", "gripper_command", "ee_pose")
             robot["arms"] = {
                 name: {k: arm[k] for k in fields if k in arm} for name, arm in state["arms"].items()
             }
