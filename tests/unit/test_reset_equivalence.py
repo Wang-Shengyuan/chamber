@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import tempfile
 
 import numpy as np
 import pytest
@@ -159,6 +160,7 @@ def test_changed_warm_pid_fails_probe():
 
 
 def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     task = make_slider_suite(tmp_path) / "slide-a"
     actions = tmp_path / "actions.json"
     actions.write_text("[[1], [1]]")
@@ -169,6 +171,7 @@ def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
     assert report["passed"] and report["warm_pid"] > 0
     assert CliRunner().invoke(app, [*args, "--reset-options", "[]"]).exit_code == 1
     assert CliRunner().invoke(app, [*args, "--adapter-kwargs", "[]"]).exit_code == 1
+    assert not list(tmp_path.glob("chamber-reset-*"))
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     (tmp_path / "custom").mkdir()
     (tmp_path / "custom/world.py").write_text(
@@ -176,6 +179,82 @@ def test_runtime_cli_with_real_worker_processes(tmp_path, monkeypatch):
         + "\ndef test_factory(target, speed):\n    return Slider(target, speed)\n"
     )
     override = ["--adapter", "custom.world:test_factory", "--adapter-kwargs", '{"speed":0.2}']
-    result = CliRunner().invoke(app, [*args, *override])
+    logs = tmp_path / "logs"
+    result = CliRunner().invoke(app, [*args, *override, "--log-dir", str(logs)])
     assert result.exit_code == 0, (result.output, result.exception)
     assert json.loads(result.stdout)["passed"]
+    (run,) = logs.iterdir()
+    assert str(run) in result.stderr
+    assert not run.stat().st_mode & 0o077
+    for phase in ("cold", "warm"):
+        assert list((run / phase).glob("*.log"))
+    again = CliRunner().invoke(app, [*args, "--log-dir", str(logs)])
+    assert again.exit_code == 0
+    assert len(list(logs.iterdir())) == 2
+
+
+def test_reset_probe_retains_drift_logs_without_polluting_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    task = make_slider_suite(tmp_path) / "slide-a"
+    adapter = task.parent / "adapter.py"
+    adapter.write_text(
+        adapter.read_text()
+        + """
+class DriftingSlider(Slider):
+    resets = 0
+
+    def reset(self, seed, options=None):
+        obs = super().reset(seed, options)
+        self.resets += 1
+        obs["proprio"] = [self.resets]
+        return obs
+
+make_world = DriftingSlider
+"""
+    )
+    actions = tmp_path / "actions.json"
+    actions.write_text("[[1], [1]]")
+    result = CliRunner().invoke(
+        app, ["verify-warm-reset", str(task), "--actions", str(actions), "--sandbox", "local"]
+    )
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["differences"]["warm"] == {"step": 0, "field": "proprio"}
+    (logs,) = tmp_path.glob("chamber-reset-*")
+    assert str(logs) in result.stderr
+    assert list((logs / "warm").glob("*.log"))
+
+
+@pytest.mark.parametrize("phase", ["cold", "warm"])
+def test_reset_probe_reports_boot_error_and_retains_private_log(tmp_path, monkeypatch, phase):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    task = make_slider_suite(tmp_path) / "slide-a"
+    adapter = task.parent / "adapter.py"
+    marker = tmp_path / "booted"
+    if phase == "cold":
+        marker.touch()
+    # On the warm path the first process boots normally and leaves the marker.
+    adapter.write_text(
+        adapter.read_text()
+        + f"""
+from pathlib import Path
+import sys
+
+marker = Path({str(marker)!r})
+if marker.exists():
+    print("Authorization: Bearer private-value", file=sys.stderr)
+    import missing_reset_dependency
+marker.touch()
+"""
+    )
+    actions = tmp_path / "actions.json"
+    actions.write_text("[[1], [1]]")
+    result = CliRunner().invoke(
+        app, ["verify-warm-reset", str(task), "--actions", str(actions), "--sandbox", "local"]
+    )
+    assert result.exit_code == 1
+    assert "ModuleNotFoundError" in result.output and "missing_reset_dependency" in result.output
+    assert "private-value" not in result.output and "see None" not in result.output
+    (log,) = tmp_path.glob(f"chamber-reset-*/{phase}/*.log")
+    assert str(log) in result.output
+    assert not log.parent.parent.stat().st_mode & 0o077
+    assert "missing_reset_dependency" in log.read_text()

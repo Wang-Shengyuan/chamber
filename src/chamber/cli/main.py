@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Annotated, Any, Literal
 
 import typer
@@ -2277,13 +2278,20 @@ def verify_warm_reset(
     ] = "{}",
     world_python: Path | None = None,
     sandbox: str = "auto",
+    log_dir: Annotated[
+        Path | None,
+        typer.Option(
+            file_okay=False,
+            help="Keep a private run directory here. By default only failed probes keep logs.",
+        ),
+    ] = None,
 ) -> None:
     """Run a simulator and compare warm replays to an independent cold episode."""
     from chamber.cli.rollout import _gpu_pool
     from chamber.rollout.equivalence import probe_reset_equivalence
     from chamber.rollout.warm_pool import WarmWorldPool, WorkerSpec, subprocess_worker_factory
 
-    async def probe():
+    async def probe(logs: Path):
         sequence = json.loads(actions.read_text())
         options = json.loads(reset_options)
         if not isinstance(sequence, list) or not isinstance(options, dict):
@@ -2298,10 +2306,12 @@ def verify_warm_reset(
             adapter=adapter,
             adapter_kwargs=kwargs or None,
         )
-        factory = subprocess_worker_factory()
         devices = _gpu_pool(None, 1, None)
-        cold = WarmWorldPool(spec, factory, devices, mode="eval")
-        warm = WarmWorldPool(spec, factory, devices)
+        # Both pools start at worker ID 1. Keep their stderr separate.
+        cold = WarmWorldPool(
+            spec, subprocess_worker_factory(log_dir=logs / "cold"), devices, mode="eval"
+        )
+        warm = WarmWorldPool(spec, subprocess_worker_factory(log_dir=logs / "warm"), devices)
         # Boot warm only after the cold process has released its GPU lease.
         async with cold:
             try:
@@ -2317,10 +2327,23 @@ def verify_warm_reset(
             finally:
                 await warm.close()
 
+    logs = None
+    keep_logs = True
     try:
-        result = asyncio.run(probe())
+        if log_dir is not None:
+            log_dir.mkdir(parents=True, exist_ok=True)
+        # Worker stderr is raw. Isolate each run even under a shared --log-dir.
+        logs = Path(mkdtemp(prefix="chamber-reset-", dir=log_dir))
+        result = asyncio.run(probe(logs))
+        keep_logs = log_dir is not None or not result["passed"]
     except (OSError, ValueError, RuntimeError) as exc:
         _fail(str(exc))
+    finally:
+        if logs is not None:
+            if keep_logs and any(logs.glob("*/*.log")):
+                typer.echo(f"Worker logs: {logs}", err=True)
+            else:
+                shutil.rmtree(logs, ignore_errors=True)
     typer.echo(json.dumps(result))
     raise typer.Exit(int(not result["passed"]))
 
