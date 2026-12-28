@@ -353,14 +353,15 @@ def serve_worker(
 # --------------------------------------------------------------------------- pool side
 
 
-def resolve_reset_timeout(reset_timeout_s: float | None, fallback_s: float) -> float:
-    """Explicit reset budget, then the host environment, then the task or call default."""
-    source = "reset_timeout_s"
+def _resolve_timeout(
+    timeout_s: float | None, fallback_s: float, *, name: str, env_var: str
+) -> float:
+    source = name
     value: float | str = fallback_s
-    if reset_timeout_s is not None:
-        value = reset_timeout_s
-    elif "CHAMBER_RESET_TIMEOUT_S" in os.environ:
-        source = "CHAMBER_RESET_TIMEOUT_S"
+    if timeout_s is not None:
+        value = timeout_s
+    elif env_var in os.environ:
+        source = env_var
         value = os.environ[source]
     error = f"{source} must be finite and > 0, got {value!r}"
     try:
@@ -372,12 +373,33 @@ def resolve_reset_timeout(reset_timeout_s: float | None, fallback_s: float) -> f
     return seconds
 
 
+def resolve_reset_timeout(reset_timeout_s: float | None, fallback_s: float) -> float:
+    """Explicit reset budget, then the host environment, then the task or call default."""
+    return _resolve_timeout(
+        reset_timeout_s,
+        fallback_s,
+        name="reset_timeout_s",
+        env_var="CHAMBER_RESET_TIMEOUT_S",
+    )
+
+
+def resolve_verify_timeout(verify_timeout_s: float | None, fallback_s: float) -> float:
+    """Explicit verify budget, then the host environment, then the task or call default."""
+    return _resolve_timeout(
+        verify_timeout_s,
+        fallback_s,
+        name="verify_timeout_s",
+        env_var="CHAMBER_VERIFY_TIMEOUT_S",
+    )
+
+
 class _ScalarWireOps:
     """Shared request/response conversion for a whole worker or one lane."""
 
     worker_id: str
     capabilities: WorkerCapabilities
     reset_timeout_s: float
+    verify_timeout_s: float | None = None
 
     async def call(
         self, message: Mapping[str, Any], timeout_s: float | None = None
@@ -423,7 +445,7 @@ class _ScalarWireOps:
         return self._step(await self.call({"op": "step_chunk", "actions": list(actions)}))
 
     async def verify(self) -> VerifyResult:
-        return self._verify(await self.call({"op": "verify"}))
+        return self._verify(await self.call({"op": "verify"}, timeout_s=self.verify_timeout_s))
 
 
 class SubprocessWorldWorker(_ScalarWireOps):
@@ -445,6 +467,7 @@ class SubprocessWorldWorker(_ScalarWireOps):
         startup_timeout_s: float = 300.0,
         call_timeout_s: float = 120.0,
         reset_timeout_s: float | None = None,
+        verify_timeout_s: float | None = None,
         close_timeout_s: float = 30.0,
         private_shm: bool = False,
     ) -> None:
@@ -457,6 +480,7 @@ class SubprocessWorldWorker(_ScalarWireOps):
         self.startup_timeout_s = startup_timeout_s
         self.call_timeout_s = call_timeout_s
         self.reset_timeout_s = resolve_reset_timeout(reset_timeout_s, call_timeout_s)
+        self.verify_timeout_s = resolve_verify_timeout(verify_timeout_s, call_timeout_s)
         self.close_timeout_s = close_timeout_s
         self.capabilities = WorkerCapabilities()
         self.boot_sec = 0.0
@@ -738,6 +762,7 @@ class LaneWorker(_ScalarWireOps):
         self.boot_sec = parent.boot_sec
         self.capabilities = replace(parent.capabilities, num_envs=1, independent_lanes=False)
         self.reset_timeout_s = parent.reset_timeout_s
+        self.verify_timeout_s = parent.verify_timeout_s
         self.pid = parent.pid
 
     async def call(self, message, timeout_s=None):

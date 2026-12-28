@@ -37,6 +37,7 @@ class WorkerSpec:
     gpus: int = 1
     startup_timeout_s: float = 300.0
     reset_timeout_s: float | None = None
+    verify_timeout_s: float | None = None
     options: Mapping[str, Any] = field(default_factory=dict)
     num_envs: int = 1
     max_envs: int = 1
@@ -74,6 +75,7 @@ class WorkerSpec:
         adapter: str | None = None,
         adapter_kwargs: Mapping[str, Any] | None = None,
         reset_timeout_s: float | None = None,
+        verify_timeout_s: float | None = None,
         **overrides: Any,
     ) -> "WorkerSpec":
         """The `chamber.rollout.task_worker` recipe of a task, with its VRAM demand.
@@ -98,7 +100,7 @@ class WorkerSpec:
         may only narrow. For RL trajectories beyond the official horizon, pass
         `WorkerSpec.from_task(task_dir, max_steps=2500)` directly.
         """
-        from chamber.rollout.wire import resolve_reset_timeout
+        from chamber.rollout.wire import resolve_reset_timeout, resolve_verify_timeout
 
         task = resolve_task(task_dir)
         task_dir, runtime = task.path, task.runtime
@@ -117,6 +119,10 @@ class WorkerSpec:
         if external or "reset_timeout_s" in runtime:
             default = runtime.get("reset_timeout_s", 300.0 if external else 120.0)
             overrides["reset_timeout_s"] = resolve_reset_timeout(reset_timeout_s, default)
+        if verify_timeout_s is not None or "verify_timeout_s" in runtime:
+            overrides["verify_timeout_s"] = resolve_verify_timeout(
+                verify_timeout_s, runtime.get("verify_timeout_s", 120.0)
+            )
         if isinstance(task, ExternalEFE):
             # An upstream EFE task: its own image runs `chamber.rollout.workers.efe`.
             from chamber.rollout.task_env import load_task_launch
@@ -161,6 +167,7 @@ class WorkerSpec:
         fields: dict[str, Any] = {
             "name": name or task_dir.name,
             "reset_timeout_s": reset_timeout_s,
+            "verify_timeout_s": verify_timeout_s,
             "vram_gb": res.vram_gb + vram_per_env_gb * (num_envs - 1),
             "gpus": max(1, res.gpus) if res.vram_gb > 0 else res.gpus,
             "num_envs": num_envs,
@@ -425,6 +432,7 @@ def subprocess_worker_factory(
             log_path=log,
             startup_timeout_s=spec.startup_timeout_s,
             reset_timeout_s=spec.reset_timeout_s,
+            verify_timeout_s=spec.verify_timeout_s,
             private_shm=private_shm,
         )
 

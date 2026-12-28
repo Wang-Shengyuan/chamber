@@ -2185,6 +2185,7 @@ def rollout_plan(task_dirs: list[Path], *, config: RolloutJobConfig) -> dict:
                     graphics=worker.graphics,
                     startup_timeout_s=worker.startup_timeout_s,
                     reset_timeout_s=worker.reset_timeout_s,
+                    verify_timeout_s=worker.verify_timeout_s,
                     required_env=worker.required_env,
                 )
             else:

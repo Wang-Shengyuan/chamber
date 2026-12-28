@@ -193,29 +193,51 @@ def test_runtime_precedence_graphics_and_local_warning(tmp_path, monkeypatch) ->
 graphics = "egl"
 startup_timeout_s = 480
 reset_timeout_s = 900
+verify_timeout_s = 720
 required_env = ["ASSET_DIR"]
 warm_reset = false
 """
     )
     monkeypatch.delenv("CHAMBER_RESET_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("CHAMBER_VERIFY_TIMEOUT_S", raising=False)
     spec = WorkerSpec.from_task(task)
-    assert (spec.startup_timeout_s, spec.reset_timeout_s, spec.warm_reset) == (480, 900, False)
+    assert (
+        spec.startup_timeout_s,
+        spec.reset_timeout_s,
+        spec.verify_timeout_s,
+        spec.warm_reset,
+    ) == (480, 900, 720, False)
     monkeypatch.setenv("CHAMBER_RESET_TIMEOUT_S", "650")
+    monkeypatch.setenv("CHAMBER_VERIFY_TIMEOUT_S", "540")
     assert WorkerSpec.from_task(task).reset_timeout_s == 650
-    explicit = WorkerSpec.from_task(task, startup_timeout_s=20, reset_timeout_s=30)
-    assert (explicit.startup_timeout_s, explicit.reset_timeout_s) == (20, 30)
+    assert WorkerSpec.from_task(task).verify_timeout_s == 540
+    explicit = WorkerSpec.from_task(
+        task, startup_timeout_s=20, reset_timeout_s=30, verify_timeout_s=45
+    )
+    assert (
+        explicit.startup_timeout_s,
+        explicit.reset_timeout_s,
+        explicit.verify_timeout_s,
+    ) == (20, 30, 45)
     devices = GpuPool([GpuDevice(6, None, 32)])
     lease = asyncio.run(devices.acquire("worker", "agent", 1, 4))
     try:
         with pytest.warns(RuntimeWarning, match="ASSET_DIR"):
             worker = subprocess_worker_factory(base_env={})(spec, lease, "worker")
+        assert worker.verify_timeout_s == 720
         assert worker.env["MUJOCO_EGL_DEVICE_ID"] == worker.env["EGL_DEVICE_ID"] == "6"
         env = {"EGL_DEVICE_ID": "2", "ASSET_DIR": "/data"}
         worker = subprocess_worker_factory(base_env=env)(spec, lease, "worker")
         assert worker.env["EGL_DEVICE_ID"] == "2"
     finally:
         devices.release_nowait(lease)
-    for invalid in ("graphics=3", "reset_timeout_s=0", "warm_reset=1", "required_env='X'"):
+    for invalid in (
+        "graphics=3",
+        "reset_timeout_s=0",
+        "verify_timeout_s=0",
+        "warm_reset=1",
+        "required_env='X'",
+    ):
         path.write_text("[runtime]\n" + invalid)
         with pytest.raises(ValueError, match="runtime"):
             WorkerSpec.from_task(task)
